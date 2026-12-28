@@ -1,9 +1,8 @@
-"""Build qaseda_voice_test.ipynb, embedding tts_worker.py so the notebook is self-contained."""
+"""Build the two voice test notebooks, embedding their worker scripts so each is self-contained."""
 import json
 from pathlib import Path
 
 HERE = Path(__file__).parent
-WORKER = (HERE / "tts_worker.py").read_text(encoding="utf-8")
 
 INTRO = """# تجربة استنساخ الصوت باللهجة البغدادية
 
@@ -42,9 +41,8 @@ run(sys.executable, "-m", "pip", "install", "-q", "uv")
 if not Path(PY).exists():
     run(sys.executable, "-m", "uv", "venv", "--python", "3.12", str(WORK / "env"))
 print("⏳ ديتنصب، انتظر...")
-run(sys.executable, "-m", "uv", "pip", "install", "--python", PY, "habibi-tts==0.1.4", "f5-tts==1.2.1",
-    "torch==2.8.*", "torchaudio==2.8.*", "torchcodec==0.7.*")
-(WORK / "tts_worker.py").write_text(WORKER_SOURCE, encoding="utf-8")
+run(sys.executable, "-m", "uv", "pip", "install", "--python", PY, *PACKAGES)
+(WORK / WORKER_NAME).write_text(WORKER_SOURCE, encoding="utf-8")
 print("✅ جاهز")
 """
 
@@ -137,6 +135,45 @@ speak([(f"{n}. {t}", respell(t, gaf, cheh), respell(ref_text, gaf, cheh)) for n,
 """
 
 
+OMNI_TEN = """#@title 3) اسمع الجمل بالنموذج الجديد { display-mode: "form" }
+import json
+
+def speak(texts, languages, out, takes=1, speed=1.0):
+    if not (WORK / "ref.wav").exists():
+        raise SystemExit("❌ ارفع تسجيلك بالخطوة 2 أولاً.")
+    jobs = WORK / "jobs.json"
+    jobs.write_text(json.dumps(dict(ref_audio=str(WORK / "ref.wav"), ref_text=ref_text, texts=texts,
+                                    languages=languages, takes=takes, speed=speed), ensure_ascii=False), encoding="utf-8")
+    print("⏳ ديشتغل. أول مرة ياخذ وقت أطول لأن ينزّل النموذج...")
+    run(PY, str(WORK / "omni_worker.py"), str(jobs), str(out))
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    names = {"acm": "أ (عراقي)", None: "ب (تلقائي)"}
+    for n, text in enumerate(texts, 1):
+        print(f"\\n{n}. {text}")
+        for f in report:
+            if f["n"] == n:
+                print("   نسخة", names[f["language"]]); display(Audio(f["path"]))
+
+speak([
+    "گلتله لازم أگعد من وكت.",
+    "باچر الصبح أشرب چاي بالبيت.",
+    "شگد سعر هذا؟ لا عيني، هذا كلش غالي.",
+    "وين چنت البارحة؟ خابرتك عشر مرات وما جاوبتني.",
+    "اشترينا پاچة من السوگ، وتعشينا كلنا سوا.",
+    "شلونك اليوم؟ شنو أخبارك، صارلي هواية ما شفتك.",
+], ["acm", None], WORK / "test")
+"""
+
+OMNI_CUSTOM = """#@title 4) اكتب أي شي تريده { display-mode: "form" }
+text = "باچر الصبح لازم أگعد من وكت، عندي شغل هواية." #@param {type:"string"}
+version = "أ (عراقي)" #@param ["أ (عراقي)", "ب (تلقائي)"]
+speed = 1.0 #@param {type:"slider", min:0.7, max:1.2, step:0.05}
+if not text.strip():
+    raise SystemExit("❌ اكتب نص أولاً.")
+speak([text.strip()], ["acm" if version.startswith("أ") else None], WORK / "custom", takes=3, speed=speed)
+"""
+
+
 def lines(s):
     return s.strip("\n").splitlines(keepends=True)
 
@@ -145,13 +182,27 @@ def code(s):
     return dict(cell_type="code", execution_count=None, metadata={"cellView": "form"}, outputs=[], source=lines(s))
 
 
-setup = SETUP.replace("WORKER_SOURCE", repr(WORKER))
-cells = [dict(cell_type="markdown", metadata={}, source=lines(INTRO)), *map(code, (setup, UPLOAD, LETTERS, CUSTOM, SENTENCES))]
-nb = dict(
-    nbformat=4,
-    nbformat_minor=0,
-    metadata=dict(accelerator="GPU", colab=dict(gpuType="T4", provenance=[]),
-                  kernelspec=dict(name="python3", display_name="Python 3")),
-    cells=cells,
-)
-(HERE / "qaseda_voice_test.ipynb").write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
+def build(name, worker, packages, steps):
+    setup = SETUP
+    for key, value in {
+        "*PACKAGES": ", ".join(json.dumps(p) for p in packages),
+        "WORKER_NAME": json.dumps(worker),
+        "WORKER_SOURCE": repr((HERE / worker).read_text(encoding="utf-8")),
+        "/content/voice": f"/content/{Path(worker).stem}",
+    }.items():
+        setup = setup.replace(key, value)
+    intro = dict(cell_type="markdown", metadata={}, source=lines(INTRO))
+    nb = dict(
+        nbformat=4,
+        nbformat_minor=0,
+        metadata=dict(accelerator="GPU", colab=dict(gpuType="T4", provenance=[]),
+                      kernelspec=dict(name="python3", display_name="Python 3")),
+        cells=[intro, *map(code, (setup, UPLOAD, *steps))],
+    )
+    (HERE / name).write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+TORCH = ["torch==2.8.*", "torchaudio==2.8.*"]
+build("qaseda_voice_test.ipynb", "tts_worker.py",
+      ["habibi-tts==0.1.4", "f5-tts==1.2.1", *TORCH, "torchcodec==0.7.*"], (LETTERS, CUSTOM, SENTENCES))
+build("qaseda_voice_test_2.ipynb", "omni_worker.py", ["omnivoice==0.2.1", *TORCH], (OMNI_TEN, OMNI_CUSTOM))
