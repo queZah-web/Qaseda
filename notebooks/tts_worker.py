@@ -1,7 +1,8 @@
 """Clone a voice with Habibi-TTS and synthesize Iraqi sentences.
 
 Usage: tts_worker.py jobs.json out_dir
-jobs.json: {"ref_audio", "ref_text", "models": ["IRQ", "Unified"], "texts": [...]}
+jobs.json: {"ref_audio", "models": ["IRQ", "Unified"], "items": [{"text", "ref_text"}],
+            "takes": 1, "speed": 1.0, "steps": 32}
 """
 import json
 import sys
@@ -37,22 +38,35 @@ def main(jobs_path, out_dir):
     jobs = json.loads(Path(jobs_path).read_text(encoding="utf-8"))
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    ref_audio, ref_text = preprocess_ref_audio_text(jobs["ref_audio"], jobs["ref_text"], show_info=quiet)
+    items = [
+        (item["text"], *preprocess_ref_audio_text(jobs["ref_audio"], item["ref_text"], show_info=quiet))
+        for item in jobs["items"]
+    ]
     vocoder = load_vocoder()
     report = {"missing": {}, "files": []}
     for name in jobs["models"]:
         folder, ckpt, dialect_id = MODELS[name]
         vocab = str(cached_path(f"{REPO}/{folder}/vocab.txt"))
-        report["missing"][name] = missing_letters([ref_text, *jobs["texts"]], vocab)
+        report["missing"][name] = missing_letters([t for text, _, ref_text in items for t in (text, ref_text)], vocab)
         model = load_model(DiT, ARCH, str(cached_path(f"{REPO}/{folder}/{ckpt}")), vocab_file=vocab)
-        for i, text in enumerate(jobs["texts"], 1):
-            torch.manual_seed(0)
-            wave, rate, _ = infer_process(
-                ref_audio, ref_text, text, model, vocoder, show_info=quiet, progress=None, dialect_id=dialect_id
-            )
-            path = out / f"{i:02d}_{name}.wav"
-            sf.write(path, wave, rate)
-            report["files"].append({"n": i, "model": name, "text": text, "path": str(path)})
+        for i, (text, ref_audio, ref_text) in enumerate(items, 1):
+            for take in range(1, jobs.get("takes", 1) + 1):
+                torch.manual_seed(take)
+                wave, rate, _ = infer_process(
+                    ref_audio,
+                    ref_text,
+                    text,
+                    model,
+                    vocoder,
+                    show_info=quiet,
+                    progress=None,
+                    nfe_step=jobs.get("steps", 32),
+                    speed=jobs.get("speed", 1.0),
+                    dialect_id=dialect_id,
+                )
+                path = out / f"{i:02d}_{name}_{take}.wav"
+                sf.write(path, wave, rate)
+                report["files"].append({"n": i, "model": name, "take": take, "text": text, "path": str(path)})
         del model
         torch.cuda.empty_cache()
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")

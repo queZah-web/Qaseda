@@ -53,7 +53,7 @@ UPLOAD = """#@title 2) ارفع تسجيلك: صوت أو فيديو { display-m
 ref_text = "هلو، شلونكم؟ آني اليوم بالبيت، وراح أحچي وياكم شوية بلهجتي البغدادية. الجو كلش حلو، وأريد أطلع أتمشى يم الشط وأشرب چاي." #@param {type:"string"}
 #@markdown إذا الملف طويل، حدد المقطع: يبدي من أي ثانية، وكم ثانية طوله (4 إلى 11):
 start_second = 0 #@param {type:"number"}
-clip_seconds = 11 #@param {type:"number"}
+clip_seconds = 11.8 #@param {type:"number"}
 #@markdown شيل الصح إذا تريد مقطع ثاني من نفس الملف بدون ما ترفعه مرة ثانية:
 upload_new_file = True #@param {type:"boolean"}
 from google.colab import files
@@ -76,29 +76,51 @@ if not 4 <= secs <= 11.8:
 print(f"✅ طول التسجيل {secs:.1f} ثانية. اسمعه وتأكد إن النص فوق يطابقه كلمة بكلمة.")
 """
 
-GENERATE = """#@title 3) اسمع 10 جمل بصوتك { display-mode: "form" }
+LETTERS = """#@title 3) اختبار الحروف: اسمع واختار { display-mode: "form" }
 import json
 
-def speak(texts, models, out):
+def respell(s, g, ch):
+    return s.replace("گ", g).replace("چ", ch).replace("پ", "ب")
+
+def speak(items, out, takes=1, speed=1.0):
     if not (WORK / "ref.wav").exists():
         raise SystemExit("❌ ارفع تسجيلك بالخطوة 2 أولاً.")
     jobs = WORK / "jobs.json"
-    jobs.write_text(json.dumps(dict(ref_audio=str(WORK / "ref.wav"), ref_text=ref_text, models=models,
-                                    texts=texts), ensure_ascii=False), encoding="utf-8")
-    print("⏳ ديشتغل. أول مرة ياخذ وقت أطول لأن ينزّل النموذج...")
+    jobs.write_text(json.dumps(dict(ref_audio=str(WORK / "ref.wav"), models=["IRQ"], takes=takes, speed=speed, steps=48,
+                                    items=[dict(text=t, ref_text=r) for _, t, r in items]),
+                               ensure_ascii=False), encoding="utf-8")
+    print("⏳ ديشتغل، انتظر...")
     run(PY, str(WORK / "tts_worker.py"), str(jobs), str(out))
     report = json.loads((out / "report.json").read_text(encoding="utf-8"))
-    for model, letters in report["missing"].items():
-        if letters:
-            print(f"⚠️ النموذج {model} ما يعرف هاي الحروف: {' '.join(letters)}")
-    names = {"IRQ": "أ (العراقي)", "Unified": "ب (الموحّد)"}
-    for n, text in enumerate(texts, 1):
-        print(f"\\n{n}. {text}")
+    if report["missing"]["IRQ"]:
+        print("⚠️ حروف ما يعرفها النموذج:", " ".join(report["missing"]["IRQ"]))
+    for n, (label, _, _) in enumerate(items, 1):
+        print(f"\\n{label}")
         for f in report["files"]:
             if f["n"] == n:
-                print("   نسخة", names[f["model"]]); display(Audio(f["path"]))
+                display(Audio(f["path"]))
 
-SENTENCES = [
+G_TEXT = "گلتله لازم أگعد من وكت."
+CH_TEXT = "باچر الصبح أشرب چاي بالبيت."
+speak([(f"حرف گ مكتوب: {g}", respell(G_TEXT, g, "ج"), respell(ref_text, g, "ج")) for g in ("گ", "ق", "ك", "غ")]
+      + [(f"حرف چ مكتوب: {c}", respell(CH_TEXT, "ق", c), respell(ref_text, "ق", c)) for c in ("چ", "ج", "تش", "ك")],
+      WORK / "letters")
+"""
+
+CUSTOM = """#@title 4) اكتب أي شي تريده { display-mode: "form" }
+text = "باچر الصبح لازم أگعد من وكت، عندي شغل هواية." #@param {type:"string"}
+#@markdown اختار الأحسن من الخطوة 3:
+gaf = "ق" #@param ["گ", "ق", "ك", "غ"]
+cheh = "ج" #@param ["چ", "ج", "تش", "ك"]
+#@markdown السرعة: أقل من 1 يعني أبطأ، وممكن يصير اللفظ أوضح:
+speed = 0.9 #@param {type:"slider", min:0.7, max:1.2, step:0.05}
+if not text.strip():
+    raise SystemExit("❌ اكتب نص أولاً.")
+speak([(text, respell(text.strip(), gaf, cheh), respell(ref_text, gaf, cheh))], WORK / "custom", takes=3, speed=speed)
+"""
+
+SENTENCES = """#@title 5) اسمع 10 جمل باختياراتك من الخطوة 4 { display-mode: "form" }
+TEN = [
     "شلونك اليوم؟ شنو أخبارك، صارلي هواية ما شفتك.",
     "آني هسه بالبيت، أريد أشرب چاي وأرتاح شوية.",
     "باچر الصبح لازم أگعد من وكت، عندي شغل هواية.",
@@ -110,15 +132,8 @@ SENTENCES = [
     "اشترينا پاچة من السوگ، وتعشينا كلنا سوا.",
     "والله العظيم ما أدري شگول، خليني أفكر وأرد عليك.",
 ]
-speak(SENTENCES, ["IRQ", "Unified"], WORK / "test")
-"""
-
-CUSTOM = """#@title 4) اكتب أي شي تريده { display-mode: "form" }
-text = "هلو، هذا صوتي آني." #@param {type:"string"}
-model = "IRQ" #@param ["IRQ", "Unified"]
-if not text.strip():
-    raise SystemExit("❌ اكتب نص أولاً.")
-speak([text.strip()], [model], WORK / "custom")
+speak([(f"{n}. {t}", respell(t, gaf, cheh), respell(ref_text, gaf, cheh)) for n, t in enumerate(TEN, 1)],
+      WORK / "ten", speed=speed)
 """
 
 
@@ -131,7 +146,7 @@ def code(s):
 
 
 setup = SETUP.replace("WORKER_SOURCE", repr(WORKER))
-cells = [dict(cell_type="markdown", metadata={}, source=lines(INTRO)), *map(code, (setup, UPLOAD, GENERATE, CUSTOM))]
+cells = [dict(cell_type="markdown", metadata={}, source=lines(INTRO)), *map(code, (setup, UPLOAD, LETTERS, CUSTOM, SENTENCES))]
 nb = dict(
     nbformat=4,
     nbformat_minor=0,
