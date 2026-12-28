@@ -1,0 +1,131 @@
+"""Build qaseda_voice_test.ipynb, embedding tts_worker.py so the notebook is self-contained."""
+import json
+from pathlib import Path
+
+HERE = Path(__file__).parent
+WORKER = (HERE / "tts_worker.py").read_text(encoding="utf-8")
+
+INTRO = """# تجربة استنساخ الصوت باللهجة البغدادية
+
+شغّل الخطوات بالترتيب: اضغط زر التشغيل ▶ يم كل خطوة، وانتظر تخلص قبل اللي بعدها.
+
+**قبل ما تبدي:** من القائمة Runtime ← Change runtime type، اختار **T4 GPU** واحفظ.
+
+**سجّل هذا النص بصوتك** بمسجّل الموبايل، بمكان هادئ وبطريقة حچيك الطبيعية (7 إلى 11 ثانية):
+
+> هلو، شلونكم؟ آني اليوم بالبيت، وراح أحچي وياكم شوية بلهجتي البغدادية. الجو كلش حلو، وأريد أطلع أتمشى يم الشط وأشرب چاي.
+
+استخدم صوتك إنت، أو صوت شخص موافق. التسجيل ينرفع لجلسة Colab المؤقتة بحسابك على Google.
+"""
+
+SETUP = """#@title 1) التجهيز (ياخذ كم دقيقة) { display-mode: "form" }
+import subprocess, sys
+from pathlib import Path
+
+def run(*cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        print((r.stdout + r.stderr)[-3000:])
+        raise SystemExit("❌ صار خطأ. انسخ الكلام اللي فوق ودزه إلي.")
+    return r.stdout
+
+if subprocess.run(["which", "nvidia-smi"], capture_output=True).returncode:
+    raise SystemExit("❌ ماكو GPU. من القائمة Runtime ← Change runtime type اختار T4 GPU وشغّل هاي الخطوة مرة ثانية.")
+
+WORK = Path("/content/voice"); WORK.mkdir(exist_ok=True)
+PY = str(WORK / "env/bin/python")
+run(sys.executable, "-m", "pip", "install", "-q", "uv")
+if not Path(PY).exists():
+    run(sys.executable, "-m", "uv", "venv", "--python", "3.12", str(WORK / "env"))
+print("⏳ ديتنصب، انتظر...")
+run(sys.executable, "-m", "uv", "pip", "install", "--python", PY, "habibi-tts==0.1.4", "f5-tts==1.2.1",
+    "torch==2.8.*", "torchaudio==2.8.*", "torchcodec==0.7.*")
+(WORK / "tts_worker.py").write_text(WORKER_SOURCE, encoding="utf-8")
+print("✅ جاهز")
+"""
+
+UPLOAD = """#@title 2) ارفع تسجيلك { display-mode: "form" }
+#@markdown إذا گلت شي يختلف عن النص المكتوب، عدّله هنا حتى يطابق تسجيلك بالضبط:
+ref_text = "هلو، شلونكم؟ آني اليوم بالبيت، وراح أحچي وياكم شوية بلهجتي البغدادية. الجو كلش حلو، وأريد أطلع أتمشى يم الشط وأشرب چاي." #@param {type:"string"}
+from google.colab import files
+from IPython.display import Audio, display
+
+up = files.upload()
+if not up:
+    raise SystemExit("❌ ما انرفع ملف. شغّل الخطوة مرة ثانية.")
+raw = WORK / "raw_upload"; raw.write_bytes(next(iter(up.values())))
+ref = WORK / "ref.wav"
+trim = "silenceremove=start_periods=1:start_threshold=-45dB,areverse"
+run("ffmpeg", "-y", "-i", str(raw), "-vn", "-ac", "1", "-ar", "24000", "-af", f"{trim},{trim}", str(ref))
+secs = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(ref)))
+display(Audio(str(ref)))
+if not 4 <= secs <= 11.8:
+    ref.unlink()
+    raise SystemExit(f"❌ طول التسجيل {secs:.1f} ثانية. لازم يكون بين 4 و 11 ثانية. سجّل مرة ثانية وارفعه.")
+print(f"✅ طول التسجيل {secs:.1f} ثانية")
+"""
+
+GENERATE = """#@title 3) اسمع 10 جمل بصوتك { display-mode: "form" }
+import json
+
+def speak(texts, models, out):
+    if not (WORK / "ref.wav").exists():
+        raise SystemExit("❌ ارفع تسجيلك بالخطوة 2 أولاً.")
+    jobs = WORK / "jobs.json"
+    jobs.write_text(json.dumps(dict(ref_audio=str(WORK / "ref.wav"), ref_text=ref_text, models=models,
+                                    texts=texts), ensure_ascii=False), encoding="utf-8")
+    print("⏳ ديشتغل. أول مرة ياخذ وقت أطول لأن ينزّل النموذج...")
+    run(PY, str(WORK / "tts_worker.py"), str(jobs), str(out))
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    for model, letters in report["missing"].items():
+        if letters:
+            print(f"⚠️ النموذج {model} ما يعرف هاي الحروف: {' '.join(letters)}")
+    names = {"IRQ": "أ (العراقي)", "Unified": "ب (الموحّد)"}
+    for n, text in enumerate(texts, 1):
+        print(f"\\n{n}. {text}")
+        for f in report["files"]:
+            if f["n"] == n:
+                print("   نسخة", names[f["model"]]); display(Audio(f["path"]))
+
+SENTENCES = [
+    "شلونك اليوم؟ شنو أخبارك، صارلي هواية ما شفتك.",
+    "آني هسه بالبيت، أريد أشرب چاي وأرتاح شوية.",
+    "باچر الصبح لازم أگعد من وكت، عندي شغل هواية.",
+    "گلتله لا تروح، بس هو ما سمع كلامي.",
+    "شگد سعر هذا؟ لا عيني، هذا كلش غالي.",
+    "وين چنت البارحة؟ خابرتك عشر مرات وما جاوبتني.",
+    "ماكو أحلى من گعدة العصر يم دجلة، وريحة السمچ المسگوف.",
+    "يمعود لا تضوج، كلشي يصير زين إن شاء الله.",
+    "اشترينا پاچة من السوگ، وتعشينا كلنا سوا.",
+    "والله العظيم ما أدري شگول، خليني أفكر وأرد عليك.",
+]
+speak(SENTENCES, ["IRQ", "Unified"], WORK / "test")
+"""
+
+CUSTOM = """#@title 4) اكتب أي شي تريده { display-mode: "form" }
+text = "هلو، هذا صوتي آني." #@param {type:"string"}
+model = "IRQ" #@param ["IRQ", "Unified"]
+if not text.strip():
+    raise SystemExit("❌ اكتب نص أولاً.")
+speak([text.strip()], [model], WORK / "custom")
+"""
+
+
+def lines(s):
+    return s.strip("\n").splitlines(keepends=True)
+
+
+def code(s):
+    return dict(cell_type="code", execution_count=None, metadata={"cellView": "form"}, outputs=[], source=lines(s))
+
+
+setup = SETUP.replace("WORKER_SOURCE", repr(WORKER))
+cells = [dict(cell_type="markdown", metadata={}, source=lines(INTRO)), *map(code, (setup, UPLOAD, GENERATE, CUSTOM))]
+nb = dict(
+    nbformat=4,
+    nbformat_minor=0,
+    metadata=dict(accelerator="GPU", colab=dict(gpuType="T4", provenance=[]),
+                  kernelspec=dict(name="python3", display_name="Python 3")),
+    cells=cells,
+)
+(HERE / "qaseda_voice_test.ipynb").write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
