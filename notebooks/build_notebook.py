@@ -19,11 +19,15 @@ INTRO = """# تجربة استنساخ الصوت باللهجة البغداد�
 """
 
 SETUP = """#@title 1) التجهيز (ياخذ كم دقيقة) { display-mode: "form" }
-import subprocess, sys
+import os, subprocess, sys
 from pathlib import Path
 
+# Colab's own uv, Python and matplotlib settings break the separate environment.
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("UV_") and k not in ("PYTHONPATH", "PYTHONHOME")}
+ENV["MPLBACKEND"] = "Agg"
+
 def run(*cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, env=ENV)
     if r.returncode:
         print((r.stdout + r.stderr)[-3000:])
         raise SystemExit("❌ صار خطأ. انسخ الكلام اللي فوق ودزه إلي.")
@@ -44,25 +48,32 @@ run(sys.executable, "-m", "uv", "pip", "install", "--python", PY, "habibi-tts==0
 print("✅ جاهز")
 """
 
-UPLOAD = """#@title 2) ارفع تسجيلك { display-mode: "form" }
+UPLOAD = """#@title 2) ارفع تسجيلك: صوت أو فيديو { display-mode: "form" }
 #@markdown إذا گلت شي يختلف عن النص المكتوب، عدّله هنا حتى يطابق تسجيلك بالضبط:
 ref_text = "هلو، شلونكم؟ آني اليوم بالبيت، وراح أحچي وياكم شوية بلهجتي البغدادية. الجو كلش حلو، وأريد أطلع أتمشى يم الشط وأشرب چاي." #@param {type:"string"}
+#@markdown إذا الملف طويل، حدد المقطع: يبدي من أي ثانية، وكم ثانية طوله (4 إلى 11):
+start_second = 0 #@param {type:"number"}
+clip_seconds = 11 #@param {type:"number"}
+#@markdown شيل الصح إذا تريد مقطع ثاني من نفس الملف بدون ما ترفعه مرة ثانية:
+upload_new_file = True #@param {type:"boolean"}
 from google.colab import files
 from IPython.display import Audio, display
 
-up = files.upload()
-if not up:
-    raise SystemExit("❌ ما انرفع ملف. شغّل الخطوة مرة ثانية.")
-raw = WORK / "raw_upload"; raw.write_bytes(next(iter(up.values())))
+raw = WORK / "raw_upload"
+if upload_new_file or not raw.exists():
+    up = files.upload()
+    if not up:
+        raise SystemExit("❌ ما انرفع ملف. شغّل الخطوة مرة ثانية.")
+    raw.write_bytes(next(iter(up.values())))
 ref = WORK / "ref.wav"
 trim = "silenceremove=start_periods=1:start_threshold=-45dB,areverse"
-run("ffmpeg", "-y", "-i", str(raw), "-vn", "-ac", "1", "-ar", "24000", "-af", f"{trim},{trim}", str(ref))
+run("ffmpeg", "-y", "-ss", str(start_second), "-t", str(clip_seconds), "-i", str(raw), "-vn", "-ac", "1", "-ar", "24000", "-af", f"{trim},{trim}", str(ref))
 secs = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(ref)))
 display(Audio(str(ref)))
 if not 4 <= secs <= 11.8:
     ref.unlink()
-    raise SystemExit(f"❌ طول التسجيل {secs:.1f} ثانية. لازم يكون بين 4 و 11 ثانية. سجّل مرة ثانية وارفعه.")
-print(f"✅ طول التسجيل {secs:.1f} ثانية")
+    raise SystemExit(f"❌ طول التسجيل {secs:.1f} ثانية. لازم يكون بين 4 و 11 ثانية. غيّر المقطع أو سجّل مرة ثانية.")
+print(f"✅ طول التسجيل {secs:.1f} ثانية. اسمعه وتأكد إن النص فوق يطابقه كلمة بكلمة.")
 """
 
 GENERATE = """#@title 3) اسمع 10 جمل بصوتك { display-mode: "form" }
