@@ -1,0 +1,7 @@
+<resources>
+    <string name="app">قائد الهجوم</string>
+    <string name="why">يلتقط صورة لشاشة لعبتك ويضغط عليها لينفذ الهجوم. يعمل فقط داخل اللعبة التي تختارها، وفقط عندما تضغط زر الهجوم. الصور تبقى في هاتفك.</string>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#D92D1C</item><item name="android:statusBarColor">#4C7A28</item><item name="android:windowBackground">@android:color/white</item>
+    </style>
+</resources>

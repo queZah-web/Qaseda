@@ -241,12 +241,11 @@
 
   /* بحث تطوري عن أفضل خطة. مولّد حتى تستطيع الواجهة عرض التقدم دون تجميد. */
   function* search(base, army, cfg, opt) {
-    const { seed = 7, budget = 320 } = opt || {};
+    const { seed = 7, budget = 320, maxMs = Infinity } = opt || {}, end = Date.now() + maxMs;
     const r = rng(seed), list = armyList(army, cfg);
     if (!list.length || !base.some(b => b.t !== 'wall')) return null;
     const wait = { giant: 0, bomber: 2.5, warrior: 6, archer: 9, balloon: 1, dragon: 0 };
-    const seen = [];
-    const rate = plan => { const res = simulate(base, plan, cfg, 0); const e = { plan, res }; seen.push(e); return e; };
+        const rate = plan => { const res = simulate(base, plan, cfg, 0); return { plan, res }; };
     const split = n => n > 3 && r() < .5 ? [Math.ceil(n / 2), Math.floor(n / 2)] : [n];
     const seedPlan = p => list.flatMap(({ u, n }) => split(n).map((k, i) => ({ u, n: k, p: p + i * (r() < .4 ? .5 : .08), spread: .02 + r() * .16, at: wait[u] + r() * 4 + i * 5 })));
     const mutate = (plan, heat) => {
@@ -263,13 +262,13 @@
     };
     let top = [];
     const first = Math.min(48, budget >> 2);
-    for (let i = 0; i < budget; i++) {
+    for (let i = 0; i < budget && (i === 0 || Date.now() < end); i++) {
       const plan = i < first ? seedPlan((i % 16) / 16 + r() * .04) : mutate(top[Math.floor(r() * r() * top.length)].plan, 1 - .75 * i / budget);
       top.push(rate(plan)); top.sort((a, b) => b.res.score - a.res.score); top.length = Math.min(top.length, 8);
       yield { done: i + 1, total: budget, best: top[0].res };
     }
     /* نختار الخطة الثابتة: التي تنجح أيضاً عندما تتغير مواضع الجنود قليلاً */
-    for (const e of top) { e.mean = (e.res.score + [1, 2, 3].reduce((s, k) => s + simulate(base, e.plan, cfg, k).score, 0)) / 4; yield { done: budget, total: budget, best: top[0].res }; }
+    for (const e of top) { e.mean = Date.now() >= end ? e.res.score : (e.res.score + [1, 2, 3].reduce((s, k) => s + simulate(base, e.plan, cfg, k).score, 0)) / 4; yield { done: budget, total: budget, best: top[0].res }; }
     top.sort((a, b) => b.mean - a.mean);
     const plan = top[0].plan.map(g => ({ ...g, p: +((((g.p % 1) + 1) % 1).toFixed(4)), spread: +g.spread.toFixed(4), at: +g.at.toFixed(2) })).sort((a, b) => a.at - b.at);
     return { plan, result: simulate(base, plan, cfg, 0) };

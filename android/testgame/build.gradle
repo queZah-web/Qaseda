@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' }
+// لعبة صغيرة لاختبار «قائد الهجوم» فقط
+android {
+    namespace 'com.qaseda.testgame'
+    compileSdk 34
+    defaultConfig { applicationId 'com.qaseda.testgame'; minSdk 30; targetSdk 34; versionCode 1; versionName '1.0' }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('web')
+}
+def web = tasks.register('copyWeb', Copy) {
+    from(rootProject.file('..')) { include 'engine.js', 'presets.js', 'art.js' }
+    into layout.buildDirectory.dir('web')
+}
+tasks.named('preBuild') { dependsOn web }
