@@ -12,7 +12,7 @@ import java.util.List;
 
 /** ما تعلمه التطبيق: اللعبة المختارة، عينات الصور، وهدف الهجوم. */
 final class Store {
-    static final String[][] TROOPS = {{"warrior", "Barbarian"}, {"archer", "Archer"}, {"giant", "Giant"}, {"goblin", "Goblin"}, {"bomber", "Wall Breaker"}, {"balloon", "Balloon"}, {"wizard", "Wizard"}, {"dragon", "Dragon"}};
+    static final String[][] TROOPS = {{"warrior", "Barbarian"}, {"archer", "Archer"}, {"giant", "Giant"}, {"goblin", "Goblin"}, {"bomber", "Wall Breaker"}, {"balloon", "Balloon"}, {"wizard", "Wizard"}, {"dragon", "Dragon"}, {"skip", "تجاهل (سبيل أو بطل)"}};
     static final String[][] BUILDINGS = {{"castle", "القلعة"}, {"cannon", "دفاع: مدفع"}, {"tower", "دفاع: برج"}, {"mortar", "دفاع: هاون"}, {"airdef", "دفاع: مضاد جوي"}, {"store", "ذهب"}, {"elixir", "إكسير"}, {"dark", "دارك إكسير"}, {"house", "مبنى عادي"}};
     static final class Sample { File file; String type; int shortSide; }
 

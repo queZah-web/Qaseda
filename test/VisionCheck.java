@@ -40,6 +40,15 @@ public class VisionCheck {
         }
         for (Vision.Hit h : free) System.out.println("  false " + h.type + " " + h.x * k + "," + h.y * k + " " + h.score);
         ok(hit >= want * .85, "buildings " + hit + "/" + want); ok(free.size() <= 1, "false hits " + free.size());
+        // بلا أي تعليم: نفس القاعدة من شكلها فقط
+        for (String n : new String[]{"fort", "citadel"}) {
+            Vision.Img q = Vision.shrink(img(n.equals("fort") ? N : A), k / Vision.FINE); long t1 = System.nanoTime(); List<Vision.Hit> ob = Vision.objects(q, (int) (285 * Vision.FINE), Vision.FINE); long ms = (System.nanoTime() - t1) / 1000000;
+            int all = 0, got = 0; List<Vision.Hit> extra = new ArrayList<>(ob); String castle = "";
+            for (String[] s : rows(d + n + ".txt")) if (s[0].equals("b")) { all++; Vision.Hit m = null; for (Vision.Hit h : extra) if (Math.hypot(h.x * k - f(s[2]), h.y * k - f(s[3])) < f(s[4]) * .6f) m = h; if (m != null) { got++; extra.remove(m); } else System.out.println("  unseen " + s[1] + " " + s[2] + "," + s[3]); if (s[1].equals("castle")) castle = s[2] + "," + s[3]; }
+            for (Vision.Hit h : extra) System.out.println("  extra " + h.x * k + "," + h.y * k + " " + h.score);
+            ok(got >= all * .8 && extra.size() <= 3, n + " untaught buildings " + got + "/" + all + " extra " + extra.size() + " in " + ms + " ms");
+            boolean cs0 = false; for (Vision.Hit h : Vision.merge(new ArrayList<>(), ob)) if (h.type.equals("castle")) cs0 = Math.hypot(h.x * k - f(castle.split(",")[0]), h.y * k - f(castle.split(",")[1])) < 40; ok(cs0, n + " castle guessed");
+        }
         Geo g = new Geo(c); float[] p = g.toScreen(5, 17), q = g.toGrid(p[0], p[1]);
         ok(Math.abs(q[0] - 5) < .01 && Math.abs(q[1] - 17) < .01, "grid round trip");
         // منطقة الإنزال تُحسب من المباني وحدها: كل نقاطها خارج القاعدة الحقيقية وداخل الخريطة
@@ -53,6 +62,14 @@ public class VisionCheck {
         float[] sh = Vision.shift(im, new Vision.Img(im.w, im.h, mv), 285); ok(Vision.same(im, im, 285) && !Vision.same(im, new Vision.Img(im.w, im.h, mv), 285), "still map detected"); ok(Math.abs(sh[0] - 23) < 2 && Math.abs(sh[1] + 41) < 2, "map shift " + sh[0] + "," + sh[1] + " votes " + sh[2]);
         Map<String, Integer> R = new TreeMap<>(); for (Vision.Hit h : Vision.resources(Vision.shrink(img(A), k), 285, new HashSet<>())) R.merge(h.type, 1, Integer::sum);
         ok(R.toString().equals("{dark=1, elixir=1, store=1}"), "resources by colour, untaught " + R);
+        // نفس القاعدة أصغر على الشاشة، كما في أبعد تقريب
+        { BufferedImage S = new BufferedImage(A.getWidth(), A.getHeight(), BufferedImage.TYPE_INT_RGB); java.awt.Graphics2D gr = S.createGraphics(); gr.setColor(new java.awt.Color(0x4f8a2c)); gr.fillRect(0, 0, S.getWidth(), S.getHeight()); gr.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC); gr.drawImage(A.getSubimage(0, 0, 1600, 570), 200, 60, 1200, 427, null);
+          int all = 0, got = 0; List<Vision.Hit> ob = Vision.objects(Vision.shrink(img(S), k / Vision.FINE), (int) (285 * Vision.FINE), Vision.FINE); int n0 = ob.size();
+          for (String[] s : rows(d + "citadel.txt")) if (s[0].equals("b")) { all++; for (Vision.Hit h : ob) if (Math.hypot(h.x * k - 200 - f(s[2]) * .75, h.y * k - 60 - f(s[3]) * .75) < f(s[4]) * .5f) { got++; ob.remove(h); break; } }
+          ok(got >= all * .8 && ob.size() <= 4, "small untaught buildings " + got + "/" + all + " extra " + ob.size()); }
+        // رقم لم يُقرأ: البطاقة تُكتشف من مكانها
+        { List<Cards.Count> cs1 = new ArrayList<>(); int i1 = 0; for (String[] s : rows(d + "citadel.txt")) if (s[0].equals("t")) { float rr = f(s[4]) / 1.7f; if (i1 != 2 && i1 != 5) cs1.add(new Cards.Count(9, f(s[2]) - rr * .78f, f(s[3]) - rr * .93f, rr * .28f)); i1++; }
+          ok(Cards.fill(cs1, Vision.shrink(img(A), k), k, A.getHeight()).size() == 6, "unread cards found, none invented"); }
         // الأعداد في زاوية البطاقة: المربع المستنتج يجب أن يتوسط الجندي
         List<Cards.Count> cs = new ArrayList<>(); List<float[]> mid = new ArrayList<>();
         for (String[] s : rows(d + "citadel.txt")) if (s[0].equals("t")) { float rr = f(s[4]) / 1.7f; mid.add(new float[]{f(s[2])}); cs.add(new Cards.Count(9, f(s[2]) - rr * .78f, f(s[3]) - rr * .93f, rr * .28f)); }

@@ -18,7 +18,9 @@
     return out;
   }
   function planAttack(input) {
-    const cfg = E.makeConfig(), base = snap(input.seen || []);
+    const cfg = E.makeConfig(), all = input.seen || [], armed = all.some(b => (E.DEFAULTS.buildings[b.t] || {}).dps);
+    // لا نعرف أي مبنى هو الدفاع: نفترض الأسوأ، وإلا خرجت خطة تتجاهل النيران كلها
+    const base = snap(armed ? all : all.map(b => b.t === 'house' ? { ...b, t: 'tower' } : b));
     if (!base.some(b => b.t !== 'wall')) return { error: 'base' };
     const best = E.bestPlan(base, input.army || {}, cfg, { budget: input.budget || 160, maxMs: input.maxMs || Infinity, goal: input.goal });
     if (!best) return { error: 'army' };

@@ -29,6 +29,22 @@ final class Cards {
         out.removeIf(c -> Math.abs(c.y - y) > c.h * 1.5f);
         return out;
     }
+    /** بطاقات لم يُقرأ رقمها: البطاقات على مسافات متساوية، فننظر في كل مكان فارغ. عددها -1 أي غير معروف. */
+    static List<Count> fill(List<Count> l, Vision.Img im, float k, float bottom) {
+        if (l.size() < 3) return l;
+        List<Count> s = new ArrayList<>(l), out = new ArrayList<>(l); s.sort((a, b) -> Float.compare(a.x, b.x));
+        float p = 1e9f, y = 0, h = 0; for (int i = 1; i < s.size(); i++) if (s.get(i).x - s.get(i - 1).x > s.get(i).h * 2) p = Math.min(p, s.get(i).x - s.get(i - 1).x);
+        for (Count c : s) { y += c.y / s.size(); h += c.h / s.size(); }
+        if (p > 1e8f) return l;
+        List<Float> sat = new ArrayList<>(); for (Count c : s) sat.add(look(im, k, c.x, y, h, p)); Collections.sort(sat); float min = sat.get(sat.size() / 2) * .6f;
+        for (int e = -1; e <= 1; e += 2) for (float x = e < 0 ? s.get(0).x - p : s.get(s.size() - 1).x + p; x > p * .3f && x < im.w * k - p * .3f && look(im, k, x, y, h, p) >= min; x += e * p) out.add(new Count(-1, x, y, h));
+        for (int i = 1; i < s.size(); i++) { int n = Math.round((s.get(i).x - s.get(i - 1).x) / p); for (int j = 1; j < n; j++) { float x = s.get(i - 1).x + (s.get(i).x - s.get(i - 1).x) * j / n; if (look(im, k, x, y, h, p) >= min) out.add(new Count(-1, x, y, h)); } }
+        return out;
+    }
+    /** تشبع ألوان ما تحت الرقم. */
+    private static float look(Vision.Img im, float k, float x, float y, float h, float p) { float w = Math.min(p, h * 7) * .5f; return Vision.saturation(im, x / k, (y + h * .6f + w / 2) / k, w / k, w / k); }
+    /** دور تقريبي لجندي مجهول: القليل ضخم وينزل أولاً، والكثير صغير ويتبعه. */
+    static String role(int n) { return n < 0 ? "warrior" : n <= 2 ? "dragon" : n <= 10 ? "giant" : "warrior"; }
     /** أقرب عدد إلى بطاقة، أو -1. */
     static int near(List<Count> l, float x, float y, float w, float h) {
         Count best = null; double bd = 1e9;

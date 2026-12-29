@@ -7,6 +7,8 @@ import java.util.List;
 final class Vision {
     /** نصغّر كل لقطة حتى يصبح ضلعها القصير بهذا الطول: أسرع وأقل تأثراً بالتشويش. */
     static final int SHORT = 360;
+    /** دقة كشف المباني مقارنة بـ SHORT. */
+    static final float FINE = 1.75f;
 
     static final class Img {
         final int w, h; final int[] px;
@@ -186,4 +188,73 @@ final class Vision {
         }
         return out;
     }
+
+    /** كل ما هو مبني فوق الأرض، بلا أي تعليم: نعرف لون الأرض لأنه الأكثر، وما عداه كتل. الأسوار رفيعة فتُستبعد. */
+    static List<Hit> objects(Img im, int bottom) {
+        int W = im.w, H = Math.min(bottom, im.h), N = W * H; List<Hit> out = new ArrayList<>(); if (H < 20) return out;
+        int[] hue = new int[36], bin = new int[4096]; int vivid = 0;
+        for (int i = 0; i < N; i++) { int p = im.px[i], h = hue(p); if (h >= 0) { hue[h / 10]++; vivid++; } bin[bin(p)]++; }
+        int top = 0; for (int i = 1; i < 36; i++) if (hue[i] > hue[top]) top = i;
+        boolean tinted = vivid > N * .4f && hue[top] > N * .2f; // أرض عشبية أو رملية. الثلج يُعرف من أكثر الألوان تكراراً
+        int mid = top * 10 + 5;
+        // بُعد كل نقطة عن أقرب أرض (مسافة شطرنجية تقريبية 3-4)
+        int[] d = new int[N];
+        for (int i = 0; i < N; i++) {
+            int p = im.px[i], h = hue(p), g = Math.abs(h - mid); g = Math.min(g, 360 - g);
+            d[i] = (tinted && h >= 0 && g <= 16) || bin[bin(p)] > N * .04f ? 0 : 1 << 20;
+        }
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int i = y * W + x, m = d[i]; if (x > 0) m = Math.min(m, d[i - 1] + 3); if (y > 0) { m = Math.min(m, d[i - W] + 3); if (x > 0) m = Math.min(m, d[i - W - 1] + 4); if (x < W - 1) m = Math.min(m, d[i - W + 1] + 4); } d[i] = m; }
+        for (int y = H - 1; y >= 0; y--) for (int x = W - 1; x >= 0; x--) { int i = y * W + x, m = d[i]; if (x < W - 1) m = Math.min(m, d[i + 1] + 3); if (y < H - 1) { m = Math.min(m, d[i + W] + 3); if (x < W - 1) m = Math.min(m, d[i + W + 1] + 4); if (x > 0) m = Math.min(m, d[i + W - 1] + 4); } d[i] = m; }
+        // قمم المسافة = أواسط المباني، حتى لو تلاصقت
+        List<Hit> peaks = new ArrayList<>();
+        for (int y = 2; y < H - 2; y++) for (int x = 2; x < W - 2; x++) {
+            int v = d[y * W + x]; if (v < 21 || v > 260) continue;
+            boolean max = true; for (int j = -2; j <= 2 && max; j++) for (int i = -2; i <= 2; i++) if (d[(y + j) * W + x + i] > v) { max = false; break; }
+            if (max) peaks.add(new Hit(v < 46 && wall(d, W, H, x, y, v / 3f) ? "wall" : "", x, y, v / 3f * 2.2f, v / 3f * 2.2f, v / 3f));
+        }
+        // سُمك السور هو الأكثر تكراراً بين القطع الممتدة. ما كان أسمك منه بوضوح فهو مبنى ملاصق للسور
+        List<Float> thick = new ArrayList<>(); for (Hit h : peaks) if (h.type.equals("wall")) thick.add(h.score); java.util.Collections.sort(thick);
+        float limit = thick.size() < 5 ? 0 : thick.get(thick.size() / 2) * 1.2f; peaks.removeIf(h -> h.type.equals("wall") && h.score <= limit);
+        peaks.sort((a, b) -> Float.compare(b.score, a.score));
+        next:
+        for (Hit h : peaks) { for (Hit o : out) if (Math.hypot(h.x - o.x, h.y - o.y) < Math.max(18, o.score * 1.7f)) continue next; out.add(h); }
+        return out;
+    }
+    /** السور يمتد من جهتين: دائرة حول القمة تقطع شيئاً مبنياً في قوسين منفصلين أو أكثر. */
+    private static boolean wall(int[] d, int W, int H, int cx, int cy, float r) {
+        int arcs = 0; boolean was = false;
+        for (int i = 0; i <= 48; i++) {
+            double t = i * Math.PI / 24; int x = (int) Math.round(cx + Math.cos(t) * r * 2.5), y = (int) Math.round(cy + Math.sin(t) * r * 2.5);
+            boolean on = x >= 0 && y >= 0 && x < W && y < H && d[y * W + x] > 3; if (i > 0 && on && !was) arcs++; was = on;
+        }
+        return arcs >= 2;
+    }
+    static List<Hit> objects(Img im, int bottom, float f) { List<Hit> o = new ArrayList<>(); for (Hit h : objects(im, bottom)) o.add(new Hit(h.type, h.x / f, h.y / f, h.w / f, h.h / f, h.score / f)); return o; }
+    private static int bin(int p) { return (p >> 20 & 15) << 8 | (p >> 12 & 15) << 4 | p >> 4 & 15; }
+    /** درجة اللون 0..359، أو -1 إن كان رمادياً. */
+    private static int hue(int p) {
+        int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255, x = Math.max(r, Math.max(g, b)), n = Math.min(r, Math.min(g, b)), c = x - n;
+        if (x < 30 || c * 5 < x) return -1;
+        float h = x == r ? (g - b) / (float) c : x == g ? 2 + (b - r) / (float) c : 4 + (r - g) / (float) c;
+        return ((int) (h * 60) + 360) % 360;
+    }
+    /** يضيف ما لم تعرفه العينات كمبنى عادي، ويعتبر أكبر مبنى قرب الوسط قلعة إن لم تُعرف القلعة. */
+    static List<Hit> merge(List<Hit> known, List<Hit> objects) {
+        List<Hit> out = new ArrayList<>(known);
+        next:
+        for (Hit o : objects) { for (Hit h : known) if (Math.abs(h.x - o.x) < (h.w + o.w) * .4f && Math.abs(h.y - o.y) < (h.h + o.h) * .4f) continue next; out.add(new Hit("house", o.x, o.y, o.w, o.h, .3f)); }
+        for (Hit h : out) if (h.type.equals("castle")) return out;
+        if (out.size() < 4) return out;
+        float x = 0, y = 0; List<Float> w = new ArrayList<>(); for (Hit h : out) { x += h.x / out.size(); y += h.y / out.size(); w.add(h.w); }
+        java.util.Collections.sort(w); float usual = w.get(w.size() / 2), spread = 0; for (Hit h : out) spread = Math.max(spread, (float) Math.hypot(h.x - x, h.y - y));
+        int best = -1; for (int i = 0; i < out.size(); i++) { Hit h = out.get(i); if (h.type.equals("house") && h.w > usual * 1.25f && Math.hypot(h.x - x, h.y - y) < spread * .5f && (best < 0 || h.w > out.get(best).w)) best = i; }
+        if (best >= 0) { Hit h = out.get(best); out.set(best, new Hit("castle", h.x, h.y, h.w, h.h, h.score)); }
+        return out;
+    }
+    /** ما بقي في مكانه على الشاشة رغم تحرك الخريطة هو زر أو عداد، لا مبنى. */
+    static List<Hit> fixed(List<Hit> before, List<Hit> after) {
+        List<Hit> out = new ArrayList<>(); for (Hit a : before) for (Hit b : after) if (Math.hypot(a.x - b.x, a.y - b.y) < 2.5 && Math.abs(a.w - b.w) < 4) { out.add(a); break; }
+        return out;
+    }
+    static List<Hit> without(List<Hit> all, List<Hit> bad) { List<Hit> out = new ArrayList<>(all); out.removeIf(h -> { for (Hit b : bad) if (Math.hypot(h.x - b.x, h.y - b.y) < 3) return true; return false; }); return out; }
 }

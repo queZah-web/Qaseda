@@ -5,6 +5,7 @@
   const G = 24;          // عدد مربعات الخريطة في كل ضلع
   const EDGE = 2;        // هامش الإنزال حول القاعدة
   const DT = 0.1;        // خطوة المحاكاة بالثواني
+  const GAP = 0.05;      // بين جندي والذي بعده في الدفعة نفسها
   const LIMIT = 180;     // مدة المعركة بالثواني
 
   /* hits: g = أرضي، a = جوي، ga = الاثنان */
@@ -105,7 +106,7 @@
       for (const g of plan) for (let k = 0; k < g.n; k++) {
         const off = g.n > 1 ? (k / (g.n - 1) - 0.5) * g.spread : 0;
         const [x, y] = edgePoint(g.p + off);
-        this.queue.push({ u: g.u, at: g.at + k * 0.12, x: x + (r() - .5) * .5, y: y + (r() - .5) * .5, jx: (r() - .5) * .6, jy: (r() - .5) * .6 });
+        this.queue.push({ u: g.u, at: g.at + k * GAP, x: x + (r() - .5) * .5, y: y + (r() - .5) * .5, jx: (r() - .5) * .6, jy: (r() - .5) * .6 });
       }
       this.queue.sort((a, b) => a.at - b.at);
       this.next = 0; this.units = []; this.alive = 0; this.paths = new Map();
@@ -255,17 +256,17 @@
     const r = rng(seed), list = armyList(army, cfg);
     if (!list.length || !base.some(b => b.t !== 'wall')) return null;
     const run = (plan, k) => { const res = simulate(base, plan, cfg, k); if (goal === 'loot') res.score = res.loot * 5 + res.score * .3; return res; };
-    const wait = { goblin: 11, wizard: 8, giant: 0, bomber: 2.5, warrior: 6, archer: 9, balloon: 1, dragon: 0 };
+    const wait = { goblin: 5, wizard: 3, giant: 0, bomber: 1.5, warrior: 2, archer: 3.5, balloon: .5, dragon: 0 };
         const rate = plan => { const res = run(plan, 0); return { plan, res }; };
     const split = n => n > 3 && r() < .5 ? [Math.ceil(n / 2), Math.floor(n / 2)] : [n];
-    const seedPlan = p => list.flatMap(({ u, n }) => split(n).map((k, i) => ({ u, n: k, p: p + i * (r() < .4 ? .5 : .08), spread: .02 + r() * .16, at: wait[u] + r() * 4 + i * 5 })));
+    const seedPlan = p => list.flatMap(({ u, n }) => split(n).map((k, i) => ({ u, n: k, p: p + i * (r() < .4 ? .5 : .08), spread: .02 + r() * .16, at: wait[u] + r() * 1.5 + i * 2 })));
     const mutate = (plan, heat) => {
       const q = plan.map(g => ({ ...g }));
       if (r() < .15) { const s = (r() - .5) * .3; q.forEach(g => { g.p += s; }); }
       for (const g of q) {
         if (r() < .4) g.p += (r() - .5) * .5 * heat;
         if (r() < .3) g.spread = Math.min(.5, Math.max(0, g.spread + (r() - .5) * .3 * heat));
-        if (r() < .4) g.at = Math.min(60, Math.max(0, g.at + (r() - .5) * 24 * heat));
+        if (r() < .4) g.at = Math.min(12, Math.max(0, g.at + (r() - .5) * 8 * heat));
       }
       const g = q[Math.floor(r() * q.length)], mate = q.find(o => o !== g && o.u === g.u);
       if (mate && g.n > 1 && r() < .3) { g.n--; mate.n++; }

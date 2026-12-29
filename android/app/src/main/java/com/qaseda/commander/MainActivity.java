@@ -45,8 +45,8 @@ public class MainActivity extends Activity {
         note(store.loot() ? "الموارد أولاً: ذهب، إكسير، دارك إكسير." : "النجوم أولاً: أكبر تدمير ممكن.");
         act(store.loot() ? "غيّره إلى النجوم" : "غيّره إلى الموارد", GREEN, () -> { store.p.edit().putBoolean("loot", !store.loot()).apply(); draw(); });
 
-        head("4. عرّفه على لعبتك مرة واحدة");
-        note("افتح شاشة المعركة في لعبتك واضغط ☰ في اللوحة العائمة:\n• تعرّف على الجيش: يجد البطاقات ويقرأ الأعداد بنفسه، ويسألك فقط عن اسم الجندي الجديد.\n• علّم مبنى: ارسم مربعاً حول كل نوع دفاع. الذهب والإكسير يحاول معرفتها من لونها، وتعليمها أدق.\nبعدها اضغط «هاجم»: يصغّر الخريطة ويحركها ويختار أماكن الإنزال بنفسه.");
+        head("4. هاجم");
+        note("افتح شاشة المعركة واضغط «هاجم». يجد الجيش والمباني بنفسه، بلا أسماء ولا تعليم.\n\nلخطة أذكى (اختياري)، اضغط ☰:\n• تعرّف على الجيش: سمِّ الجنود، واختر «تجاهل» للسبيلات حتى لا يرميها على الحافة.\n• علّم مبنى: ارسم مربعاً حول كل نوع دفاع.");
         samples("الجنود", true); samples("المباني", false);
         act("افتح لعبتي", RED, () -> { Intent i = store.game().isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(store.game()); if (i != null) startActivity(i); else Toast.makeText(this, "اختر اللعبة أولاً", Toast.LENGTH_SHORT).show(); });
         act("انسَ كل ما تعلمته", 0xFF777D83, () -> new AlertDialog.Builder(this).setMessage("حذف كل الصور المحفوظة؟").setPositiveButton("احذف", (x, y) -> { store.forget(); draw(); }).setNegativeButton("إلغاء", null).show());
