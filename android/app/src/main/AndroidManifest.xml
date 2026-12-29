@@ -1,5 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- لا يوجد إذن إنترنت: صور الشاشة لا يمكن أن تغادر الهاتف -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- نحذف إذن الإنترنت الذي تضيفه مكتبة قراءة النص: صور الشاشة لا يمكن أن تغادر الهاتف -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove"/>
     <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
     <application android:label="@string/app" android:icon="@drawable/icon" android:theme="@style/App" android:supportsRtl="true" android:allowBackup="false">
         <activity android:name=".MainActivity" android:exported="true">

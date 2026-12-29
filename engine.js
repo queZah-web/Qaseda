@@ -15,16 +15,20 @@
       tower:   { name: 'برج سهام',    size: 2, hp: 1400, dps: 65, range: 7.5, every: 0.5, hits: 'ga' },
       mortar:  { name: 'هاون',        size: 2, hp: 1200, dps: 22, range: 9, min: 3, every: 4, splash: 1.6, hits: 'g' },
       airdef:  { name: 'مضاد جوي',    size: 2, hp: 1500, dps: 240, range: 8, every: 1, hits: 'a' },
-      store:   { name: 'مخزن',        size: 3, hp: 2200 },
+      store:   { name: 'مخزن ذهب',    size: 3, hp: 2200, loot: 3 },
+      elixir:  { name: 'مخزن إكسير',  size: 3, hp: 2200, loot: 3 },
+      dark:    { name: 'دارك إكسير',  size: 2, hp: 1800, loot: 4 },
       house:   { name: 'بيت',         size: 2, hp: 900 },
       wall:    { name: 'سور',         size: 1, hp: 1500 }
     },
-    /* goal: any = أقرب مبنى، def = الدفاعات أولاً، wall = الأسوار أولاً */
+    /* goal: any = أقرب مبنى، def = الدفاعات أولاً، wall = الأسوار أولاً، loot = الموارد أولاً */
     troops: {
       warrior: { name: 'محارب',       space: 1, hp: 110, dps: 22, speed: 2.2, range: 0.9, every: 1, goal: 'any' },
       archer:  { name: 'رامية',       space: 1, hp: 48,  dps: 20, speed: 2.6, range: 3.5, every: 1, goal: 'any' },
       giant:   { name: 'عملاق',       space: 5, hp: 900, dps: 30, speed: 1.5, range: 1, every: 2, goal: 'def' },
       bomber:  { name: 'مفجّر أسوار', space: 2, hp: 70,  dps: 30, speed: 3, range: 0.9, every: 1, goal: 'wall', wallDmg: 1700, splash: 1.6 },
+      goblin:  { name: 'غوبلن',       space: 1, hp: 60,  dps: 28, speed: 3.6, range: 0.9, every: 1, goal: 'loot' },
+      wizard:  { name: 'ساحر',        space: 4, hp: 170, dps: 75, speed: 2, range: 3, every: 1.5, splash: 0.8, goal: 'any' },
       balloon: { name: 'منطاد',       space: 5, hp: 420, dps: 95, speed: 1.3, range: 0.6, every: 3, splash: 1.2, goal: 'def', air: true },
       dragon:  { name: 'تنين',        space: 20, hp: 2600, dps: 150, speed: 1.8, range: 2.5, every: 1.2, splash: 0.8, goal: 'any', air: true }
     }
@@ -112,6 +116,12 @@
     get stars() {
       return (this.percent >= 50 ? 1 : 0) + (this.castle && this.castle.hp <= 0 ? 1 : 0) + (this.real.length && this.percent === 100 ? 1 : 0);
     }
+    /* نسبة الموارد التي دُمرت مخازنها */
+    get loot() {
+      let all = 0, got = 0;
+      for (const b of this.real) if (b.d.loot) { all += b.d.loot; if (b.hp <= 0) got += b.d.loot; }
+      return all ? Math.floor(100 * got / all) : 0;
+    }
     gap(u, b) {
       const dx = Math.max(b.x - u.x, 0, u.x - b.x - b.s), dy = Math.max(b.y - u.y, 0, u.y - b.y - b.s);
       return Math.hypot(dx, dy);
@@ -122,7 +132,7 @@
         for (const b of this.blds) if (b.hp > 0 && ok(b)) { const d = this.gap(u, b); if (d < bd) { bd = d; best = b; } }
         return best;
       };
-      return (u.d.goal === 'def' && near(b => b.d.dps)) || (u.d.goal === 'wall' && near(b => b.t === 'wall')) || near(b => b.t !== 'wall');
+      return (u.d.goal === 'def' && near(b => b.d.dps)) || (u.d.goal === 'wall' && near(b => b.t === 'wall')) || (u.d.goal === 'loot' && near(b => b.d.loot)) || near(b => b.t !== 'wall');
     }
     /* خريطة أقصر طريق إلى مبنى، مع كلفة إضافية لكسر السور */
     path(b) {
@@ -229,7 +239,7 @@
     run() { while (!this.over) { this.step(); this.fx.length = 0; } return this.result(); }
     result() {
       const s = this.stars, left = this.units.reduce((n, u) => n + (u.hp > 0 ? u.d.space : 0), 0);
-      return { stars: s, percent: this.percent, time: Math.round(this.time), left, score: s * 100 + this.percent + left * .1 + (LIMIT - this.time) * .05 };
+      return { stars: s, percent: this.percent, loot: this.loot, time: Math.round(this.time), left, score: s * 100 + this.percent + left * .1 + (LIMIT - this.time) * .05 };
     }
   }
 
@@ -241,11 +251,12 @@
 
   /* بحث تطوري عن أفضل خطة. مولّد حتى تستطيع الواجهة عرض التقدم دون تجميد. */
   function* search(base, army, cfg, opt) {
-    const { seed = 7, budget = 320, maxMs = Infinity } = opt || {}, end = Date.now() + maxMs;
+    const { seed = 7, budget = 320, maxMs = Infinity, goal = 'stars' } = opt || {}, end = Date.now() + maxMs;
     const r = rng(seed), list = armyList(army, cfg);
     if (!list.length || !base.some(b => b.t !== 'wall')) return null;
-    const wait = { giant: 0, bomber: 2.5, warrior: 6, archer: 9, balloon: 1, dragon: 0 };
-        const rate = plan => { const res = simulate(base, plan, cfg, 0); return { plan, res }; };
+    const run = (plan, k) => { const res = simulate(base, plan, cfg, k); if (goal === 'loot') res.score = res.loot * 5 + res.score * .3; return res; };
+    const wait = { goblin: 11, wizard: 8, giant: 0, bomber: 2.5, warrior: 6, archer: 9, balloon: 1, dragon: 0 };
+        const rate = plan => { const res = run(plan, 0); return { plan, res }; };
     const split = n => n > 3 && r() < .5 ? [Math.ceil(n / 2), Math.floor(n / 2)] : [n];
     const seedPlan = p => list.flatMap(({ u, n }) => split(n).map((k, i) => ({ u, n: k, p: p + i * (r() < .4 ? .5 : .08), spread: .02 + r() * .16, at: wait[u] + r() * 4 + i * 5 })));
     const mutate = (plan, heat) => {
@@ -268,10 +279,10 @@
       yield { done: i + 1, total: budget, best: top[0].res };
     }
     /* نختار الخطة الثابتة: التي تنجح أيضاً عندما تتغير مواضع الجنود قليلاً */
-    for (const e of top) { e.mean = Date.now() >= end ? e.res.score : (e.res.score + [1, 2, 3].reduce((s, k) => s + simulate(base, e.plan, cfg, k).score, 0)) / 4; yield { done: budget, total: budget, best: top[0].res }; }
+    for (const e of top) { e.mean = Date.now() >= end ? e.res.score : (e.res.score + [1, 2, 3].reduce((s, k) => s + run(e.plan, k).score, 0)) / 4; yield { done: budget, total: budget, best: top[0].res }; }
     top.sort((a, b) => b.mean - a.mean);
     const plan = top[0].plan.map(g => ({ ...g, p: +((((g.p % 1) + 1) % 1).toFixed(4)), spread: +g.spread.toFixed(4), at: +g.at.toFixed(2) })).sort((a, b) => a.at - b.at);
-    return { plan, result: simulate(base, plan, cfg, 0) };
+    return { plan, result: run(plan, 0) };
   }
   function bestPlan(base, army, cfg, opt) {
     const s = search(base, army, cfg || makeConfig(), opt);

@@ -20,9 +20,9 @@
   function planAttack(input) {
     const cfg = E.makeConfig(), base = snap(input.seen || []);
     if (!base.some(b => b.t !== 'wall')) return { error: 'base' };
-    const best = E.bestPlan(base, input.army || {}, cfg, { budget: input.budget || 160, maxMs: input.maxMs || Infinity });
+    const best = E.bestPlan(base, input.army || {}, cfg, { budget: input.budget || 160, maxMs: input.maxMs || Infinity, goal: input.goal });
     if (!best) return { error: 'army' };
-    return { percent: best.result.percent, stars: best.result.stars, placed: base.length, orders: E.toOrders(best.plan, cfg) };
+    return { percent: best.result.percent, stars: best.result.stars, loot: best.result.loot, placed: base.length, orders: E.toOrders(best.plan, cfg) };
   }
   const api = { snap, planAttack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Bridge = api;

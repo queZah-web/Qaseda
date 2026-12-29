@@ -12,6 +12,7 @@ public class VisionCheck {
     static void ok(boolean c, String m) { System.out.println((c ? "ok   " : "FAIL ") + m); if (!c) bad++; }
     static Vision.Img img(BufferedImage b) { return new Vision.Img(b.getWidth(), b.getHeight(), b.getRGB(0, 0, b.getWidth(), b.getHeight(), null, 0, b.getWidth())); }
     static List<String[]> rows(String f) throws Exception { List<String[]> l = new ArrayList<>(); for (String s : Files.readAllLines(new File(f).toPath())) l.add(s.split(" ")); return l; }
+    static int size(String t) { return t.equals("castle") ? 4 : t.equals("store") || t.equals("elixir") ? 3 : 2; }
     static float f(String s) { return Float.parseFloat(s); }
     public static void main(String[] a) throws Exception {
         String d = a[0] + "/";
@@ -40,10 +41,23 @@ public class VisionCheck {
         for (Vision.Hit h : free) System.out.println("  false " + h.type + " " + h.x * k + "," + h.y * k + " " + h.score);
         ok(hit >= want * .85, "buildings " + hit + "/" + want); ok(free.size() <= 1, "false hits " + free.size());
         Geo g = new Geo(c); float[] p = g.toScreen(5, 17), q = g.toGrid(p[0], p[1]);
-        ok(Math.abs(q[0] - 5) < .01 && Math.abs(q[1] - 17) < .01, "grid round trip"); ok(Geo.valid(c, B.getWidth(), B.getHeight()), "corners valid");
-        ok(!Geo.valid(new float[]{0, 0, 900, 700, 900, 0, 0, 700}, 1600, 720), "crossed corners refused");
-        float lim = 400; float[] z = g.drop(23.3, 23.3, (x, y) -> y < lim); ok(z != null && z[1] < lim, "drop avoids troop bar");
-        ok(g.drop(5, .7, (x, y) -> false) == null, "no safe place");
+        ok(Math.abs(q[0] - 5) < .01 && Math.abs(q[1] - 17) < .01, "grid round trip");
+        // منطقة الإنزال تُحسب من المباني وحدها: كل نقاطها خارج القاعدة الحقيقية وداخل الخريطة
+        List<float[]> bs = new ArrayList<>(); for (Vision.Hit h : bl) bs.add(new float[]{h.x * k, h.y * k, h.w * k, size(h.type)});
+        Geo au = Geo.around(bs); int legal = 0, tot = 0;
+        for (double e = .7; e < 23.3; e += .5) for (double[] s : new double[][]{{e, .7}, {23.3, e}, {e, 23.3}, {.7, e}}) { float[] z = au.toScreen(s[0], s[1]), v = g.toGrid(z[0], z[1]); tot++; if (v[0] >= 0 && v[1] >= 0 && v[0] < 24 && v[1] < 24 && !(v[0] > 2 && v[1] > 2 && v[0] < 22 && v[1] < 22)) legal++; }
+        ok(legal > tot * .8, "auto drop zone legal, inside the map " + legal + "/" + tot);
+        ok(au.nearest(new float[]{800, 700}, (x, y) -> y < 400)[1] < 400, "drop avoids troop bar"); ok(au.nearest(new float[]{0, 0}, (x, y) -> false) == null, "no safe place");
+        // انزياح معروف
+        int[] mv = new int[im.w * im.h]; for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) mv[y * im.w + x] = x - 23 >= 0 && x - 23 < im.w && y + 41 < im.h ? im.px[(y + 41) * im.w + x - 23] : 0xff4f8a2c;
+        float[] sh = Vision.shift(im, new Vision.Img(im.w, im.h, mv), 285); ok(Vision.same(im, im, 285) && !Vision.same(im, new Vision.Img(im.w, im.h, mv), 285), "still map detected"); ok(Math.abs(sh[0] - 23) < 2 && Math.abs(sh[1] + 41) < 2, "map shift " + sh[0] + "," + sh[1] + " votes " + sh[2]);
+        Map<String, Integer> R = new TreeMap<>(); for (Vision.Hit h : Vision.resources(Vision.shrink(img(A), k), 285, new HashSet<>())) R.merge(h.type, 1, Integer::sum);
+        ok(R.toString().equals("{dark=1, elixir=1, store=1}"), "resources by colour, untaught " + R);
+        // الأعداد في زاوية البطاقة: المربع المستنتج يجب أن يتوسط الجندي
+        List<Cards.Count> cs = new ArrayList<>(); List<float[]> mid = new ArrayList<>();
+        for (String[] s : rows(d + "citadel.txt")) if (s[0].equals("t")) { float rr = f(s[4]) / 1.7f; mid.add(new float[]{f(s[2])}); cs.add(new Cards.Count(9, f(s[2]) - rr * .78f, f(s[3]) - rr * .93f, rr * .28f)); }
+        float worst = 0; List<float[]> bx = Cards.boxes(cs, A.getWidth(), A.getHeight(), Vision.shrink(img(A), k), k); for (int i = 0; i < bx.size(); i++) worst = Math.max(worst, Math.abs((bx.get(i)[0] + bx.get(i)[2]) / 2 - mid.get(i)[0]));
+        ok(bx.size() == mid.size() && worst < 14, "card boxes centred, worst " + worst + "px");
         System.exit(bad == 0 ? 0 : 1);
     }
 }

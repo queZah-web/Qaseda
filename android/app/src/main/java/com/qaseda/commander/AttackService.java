@@ -24,7 +24,6 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,14 +36,17 @@ import org.json.JSONObject;
 public class AttackService extends AccessibilityService {
     private static final String TAG = "Qaseda";
     private static final float CARD = .68f, BUILDING = .66f;
+    /** بُعد الإنزال عن القاعدة: المحسوب أولاً، ثم أقرب، ثم أبعد. */
+    private static final float[] REACH = {1, .93f, 1.07f, .87f, 1.14f, .8f};
+    private static final float[] SCALES = {1, .85f, .72f, .6f, 1.2f};
     private static final class Stop extends Exception { Stop(String m) { super(m); } }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private Store store; private WindowManager wm; private Planner planner;
+    private Store store; private WindowManager wm; private Planner planner; private Ocr ocr;
     private LinearLayout panel, menu; private TextView status; private Button main; private TeachView teach;
     private WindowManager.LayoutParams place; private volatile boolean running; private volatile Rect panelRect = new Rect(); private volatile String lastPkg = "";
 
-    @Override protected void onServiceConnected() { store = new Store(this); wm = getSystemService(WindowManager.class); planner = new Planner(this); buildPanel(); refresh(); }
+    @Override protected void onServiceConnected() { store = new Store(this); wm = getSystemService(WindowManager.class); planner = new Planner(this); ocr = new Ocr(); buildPanel(); refresh(); }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         CharSequence p = e.getPackageName();
         if (p != null && !p.toString().equals(getPackageName())) lastPkg = p.toString();
@@ -55,6 +57,7 @@ public class AttackService extends AccessibilityService {
         running = false; ui.removeCallbacks(refresh); closeTeach();
         if (panel != null) wm.removeView(panel);
         if (planner != null) planner.close();
+        if (ocr != null) ocr.close();
         super.onDestroy();
     }
 
@@ -89,8 +92,8 @@ public class AttackService extends AccessibilityService {
         panel.addView(head);
         status = Ui.text(this, "", 14, Color.WHITE); status.setMaxWidth(Ui.dp(this, 200)); status.setPadding(d, 0, d, d); status.setVisibility(View.GONE); panel.addView(status);
         menu = new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL); menu.setVisibility(View.GONE);
-        String[] n = {"علّم جندياً", "علّم مبنى", "حدد مكان الإنزال"};
-        for (int i = 0; i < 3; i++) { TeachView.Mode m = TeachView.Mode.values()[i]; Button b = Ui.button(this, n[i], 0xFF4C7A28); b.setOnClickListener(v -> teach(m)); menu.addView(b); }
+        String[] n = {"تعرّف على الجيش", "علّم مبنى"};
+        for (int i = 0; i < n.length; i++) { TeachView.Mode m = TeachView.Mode.values()[i]; Button b = Ui.button(this, n[i], 0xFF4C7A28); b.setOnClickListener(v -> teach(m)); menu.addView(b); }
         panel.addView(menu);
         place = window(-2, -2, 0); place.x = Ui.dp(this, 8); place.y = Ui.dp(this, 90);
         float[] s = new float[4];
@@ -112,16 +115,23 @@ public class AttackService extends AccessibilityService {
         menu.setVisibility(View.GONE); status.setVisibility(View.GONE);
         new Thread(() -> {
             try {
-                Bitmap b = shoot();
-                ui.post(() -> { if (teach != null) return; teach = new TeachView(this, b, m, store, this::closeTeach); refresh(); wm.addView(teach, window(-1, -1, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)); });
-            } catch (Exception e) { say(e instanceof Stop ? e.getMessage() : "تعذر تصوير الشاشة"); }
+                List<float[]> found = new ArrayList<>(); Bitmap b;
+                if (m == TeachView.Mode.BUILDING) { say("أصغّر الخريطة…"); hands = true; try { zoomOut(getResources().getDisplayMetrics().widthPixels, screenH()); } finally { hands = false; } Thread.sleep(1200); b = shoot(); say(""); }
+                else { say("أقرأ الجيش…"); b = shoot(); found = unknown(b); say(found.isEmpty() ? "" : "وجدت " + found.size() + " جديد"); }
+                final List<float[]> ask = found;
+                ui.post(() -> { if (teach != null) return; status.setVisibility(View.GONE); teach = new TeachView(this, b, m, store, ask, this::closeTeach); refresh(); wm.addView(teach, window(-1, -1, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)); });
+            } catch (Exception e) { Log.e(TAG, "teach", e); say(e instanceof Stop ? e.getMessage() : "تعذر تصوير الشاشة"); }
         }).start();
     }
     private void closeTeach() { if (teach != null) { wm.removeView(teach); teach = null; refresh(); } }
 
     /* ---- العين واليد ---- */
     private long lastShot;
+    /** أندرويد يرفض اللقطة أحياناً (سرعة أو ضغط)، فنعيد المحاولة. */
     private Bitmap shoot() throws Exception {
+        for (int i = 0; ; i++) try { return shootOnce(); } catch (Stop e) { if (i == 3) throw e; Thread.sleep(500); }
+    }
+    private Bitmap shootOnce() throws Exception {
         // أندرويد يسمح بلقطة واحدة في الثانية تقريباً
         long wait = lastShot + 1100 - SystemClock.uptimeMillis(); if (wait > 0) Thread.sleep(wait);
         CompletableFuture<Bitmap> f = new CompletableFuture<>();
@@ -143,18 +153,44 @@ public class AttackService extends AccessibilityService {
             return b;
         } finally { lastShot = SystemClock.uptimeMillis(); ui.post(() -> panel.setAlpha(1)); }
     }
-    private void check() throws Stop { if (!running) throw new Stop("توقف الهجوم"); if (!inGame()) throw new Stop("خرجت من اللعبة، فتوقفت"); }
+    private volatile boolean hands; // حركة طلبها المستخدم من شاشة التعليم
+    private void check() throws Stop { if (!running && !hands) throw new Stop("توقف الهجوم"); if (!inGame()) throw new Stop("خرجت من اللعبة، فتوقفت"); }
     private void tap(float x, float y) throws Exception {
-        check();
         Path p = new Path(); p.moveTo(x, y);
-        CompletableFuture<Boolean> f = new CompletableFuture<>();
-        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 45)).build(), new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription g) { f.complete(true); }
-            @Override public void onCancelled(GestureDescription g) { f.complete(false); }
-        }, ui);
-        // إذا لمس المستخدم الشاشة تُلغى الضغطة؛ نتابع بما بعدها
-        if (ok) f.get(10, TimeUnit.SECONDS);
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 45)).build());
         Thread.sleep(35);
+    }
+    /** يعيد هل اكتملت الحركة. لمس المستخدم للشاشة يلغيها. */
+    private boolean gesture(GestureDescription g) throws Exception {
+        check(); CompletableFuture<Boolean> f = new CompletableFuture<>();
+        if (!dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { f.complete(true); }
+            @Override public void onCancelled(GestureDescription d) { f.complete(false); }
+        }, ui)) f.complete(false);
+        return f.get(15, TimeUnit.SECONDS);
+    }
+    private int screenH() { android.util.DisplayMetrics m = new android.util.DisplayMetrics(); getDisplay0().getRealMetrics(m); return m.heightPixels; }
+    private Display getDisplay0() { return getSystemService(android.hardware.display.DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY); }
+    /** إصبعان يقتربان: أبعد تقريب، فتكون المباني بنفس الحجم كل مرة. */
+    /** خارج اللوحة العائمة، محسوبة بأكبر حجم قد يصل إليه نصها. */
+    private boolean clear(float x, float y) { Rect r = new Rect(panelRect); r.right = Math.max(r.right, r.left + Ui.dp(this, 225)); r.bottom = Math.max(r.bottom, r.top + Ui.dp(this, 170)); r.inset(-Ui.dp(this, 16), -Ui.dp(this, 16)); return !r.contains((int) x, (int) y); }
+    private void zoomOut(int w, int h) throws Exception {
+        float cy = h * .4f, far = Math.min(w * .36f, h * .6f), near = Ui.dp(this, 32);
+        // لوحتنا العائمة تبتلع اللمس، فنختار ارتفاعاً لا تغطي فيه أياً من الإصبعين
+        for (float y : new float[]{.4f, .5f, .6f, .3f, .2f, .12f, .68f}) if (clear(w / 2f - far, h * y) && clear(w / 2f + far, h * y)) { cy = h * y; break; }
+        for (int i = 0, done = 0; i < 5 && done < 2; i++) {
+            Path a = new Path(), b = new Path(); a.moveTo(w / 2f - far, cy); a.lineTo(w / 2f - near, cy); b.moveTo(w / 2f + far, cy); b.lineTo(w / 2f + near, cy);
+            boolean ok = gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(a, 0, 450)).addStroke(new GestureDescription.StrokeDescription(b, 0, 450)).build()); if (ok) done++; Log.i(TAG, "pinch " + ok); Thread.sleep(250);
+        }
+        Thread.sleep(300);
+    }
+    /** سحب بلا اندفاع: نثبت الإصبع في النهاية قبل رفعه. */
+    private void drag(float x, float y, float dx, float dy) throws Exception {
+        Path p = new Path(); p.moveTo(x, y); p.lineTo(x + dx, y + dy);
+        GestureDescription.StrokeDescription go = new GestureDescription.StrokeDescription(p, 0, 450, true);
+        gesture(new GestureDescription.Builder().addStroke(go).build());
+        Path q = new Path(); q.moveTo(x + dx, y + dy);
+        gesture(new GestureDescription.Builder().addStroke(go.continueStroke(q, 0, 220, false)).build()); Thread.sleep(250);
     }
 
     /* ---- الهجوم ---- */
@@ -166,71 +202,176 @@ public class AttackService extends AccessibilityService {
             finally { running = false; ui.post(() -> main.setText("هاجم")); }
         }).start();
     }
-    private static final class Troop { Vision.Hit card; float sat; List<float[]> drops = new ArrayList<>(); }
+    /** بطاقات لها عدد لكنها لا تشبه أي جندي معروف. */
+    private List<float[]> unknown(Bitmap shot) throws Exception {
+        float k = Math.min(shot.getWidth(), shot.getHeight()) / (float) Vision.SHORT; Vision.Img im = Vision.shrink(Store.image(shot), k);
+        List<Vision.Hit> known = cards(im); List<float[]> out = new ArrayList<>();
+        next:
+        for (float[] b : Cards.boxes(ocr.counts(shot), shot.getWidth(), shot.getHeight(), im, k)) {
+            for (Vision.Hit h : known) if (Math.abs(h.x * k - (b[0] + b[2]) / 2) < (b[2] - b[0]) * .7f) continue next;
+            out.add(b);
+        }
+        return out;
+    }
+    private List<Vision.Hit> cards(Vision.Img im) {
+        List<Vision.Hit> l = new ArrayList<>();
+        for (Store.Sample s : store.samples(true)) { Vision.Img t = Store.load(s); if (t != null) for (Vision.Hit h : Vision.find(im, t, s.type, im.h / 2, im.h, CARD)) if (Vision.hasTroops(im, h, t)) l.add(h); }
+        return Vision.strongest(l);
+    }
+
+    /* ---- الهجوم ---- */
+    private static final class Troop { String type; Vision.Hit card; float sat; int n; List<float[]> drops = new ArrayList<>(); }
+    private static final int GUESS = 5; // عندما لا يُقرأ العدد: ننزل هذا أولاً ثم الباقي حتى تفرغ البطاقة
+
+    /** حالة هجوم واحد. «العالم» = إحداثيات الشاشة عند أول لقطة؛ off = كم تحركت الخريطة بعدها. */
+    private final class Raid {
+        int W, H; float k, barTop, offX, offY; Vision.Img last; Bitmap lastShot; Geo geo; float cx, cy;
+        final Map<String, Troop> troops = new LinkedHashMap<>(); String held = "";
+
+        void see() throws Exception { lastShot = shoot(); last = Vision.shrink(Store.image(lastShot), k); }
+        /** يصور حتى تتوقف الخريطة عن الحركة. */
+        void settle() throws Exception {
+            see();
+            for (int i = 0; i < 5; i++) { Vision.Img was = last; see(); if (Vision.same(was, last, (int) (barTop / k))) return; float[] d = Vision.shift(was, last, (int) (barTop / k)); if (d[2] >= 3 && Math.hypot(d[0], d[1]) < 1.5) return; }
+        }
+        boolean safe(float x, float y) {
+            Rect r = panelRect; int m = Ui.dp(AttackService.this, 12);
+            return x > W * .02f && y > H * .02f && x < W * .98f && y < barTop && !(x > r.left - m && x < r.right + m && y > r.top - m && y < r.bottom + m);
+        }
+        /** يحرك محتوى الخريطة ثم يقيس كم تحركت فعلاً. يعيد هل تحركت. */
+        boolean pan(float dx, float dy) throws Exception {
+            dx = Math.max(-W * .5f, Math.min(W * .5f, dx)); dy = Math.max(-H * .45f, Math.min(H * .45f, dy));
+            float mx = W / 2f - dx / 2, my = barTop / 2 - dy / 2; // حول الوسط، بعيداً عن شريط الجنود
+            my = Math.max(H * .05f, Math.min(barTop - 4, my)); float ey = Math.max(H * .05f, Math.min(barTop - 4, my + dy));
+            for (float x : new float[]{0, .12f, -.12f, .24f, -.24f, .34f}) { float q = mx + x * W; if (q > W * .04f && q + dx > W * .04f && q < W * .96f && q + dx < W * .96f && clear(q, my)) { mx = q; break; } }
+            Vision.Img before = last; drag(mx, my, dx, ey - my); settle();
+            int bottom = (int) (barTop / k); float[] d = Vision.shift(before, last, bottom);
+            if (Math.hypot(d[0], d[1]) <= 4) { Thread.sleep(1200); settle(); d = Vision.shift(before, last, bottom); } // هاتف بطيء، أو حد الخريطة
+            if (d[2] < 2) throw new Stop("تاهت الخريطة أثناء التحريك. أعد المحاولة");
+            offX += d[0] * k; offY += d[1] * k;
+            Log.i(TAG, "pan " + Math.round(d[0] * k) + "," + Math.round(d[1] * k) + " votes=" + (int) d[2]);
+            return Math.hypot(d[0], d[1]) > 4;
+        }
+        void army() throws Exception {
+            List<Cards.Count> counts; try { counts = ocr.counts(lastShot); } catch (Exception e) { Log.w(TAG, "ocr", e); counts = new ArrayList<>(); }
+            barTop = H; StringBuilder s = new StringBuilder();
+            for (Vision.Hit h : cards(last)) {
+                if (troops.containsKey(h.type)) continue;
+                Troop t = new Troop(); t.type = h.type; t.card = h; t.sat = Vision.saturation(last, h.x, h.y, h.w, h.h);
+                t.n = Cards.near(counts, h.x * k, h.y * k, h.w * k, h.h * k);
+                if (t.n == 0) continue;
+                troops.put(h.type, t); barTop = Math.min(barTop, (h.y - h.h / 2) * k); s.append(s.length() == 0 ? "" : ", ").append(Store.name(h.type)).append(t.n < 0 ? " x?" : " x" + t.n);
+            }
+            for (Cards.Count c : counts) barTop = Math.min(barTop, c.y - c.h);
+            barTop -= H * .03f;
+            if (troops.isEmpty()) throw new Stop("لا أعرف هذا الجيش بعد. اضغط ☰ ثم «تعرّف على الجيش»");
+            say("Army: " + s);
+        }
+        List<Vision.Hit> buildings(float scale) {
+            List<Vision.Hit> l = new ArrayList<>(); java.util.Set<String> known = new java.util.HashSet<>(); int bottom = (int) (barTop / k);
+            for (Store.Sample s : store.samples(false)) { Vision.Img t = Store.load(s); known.add(s.type); if (t != null) l.addAll(Vision.find(last, scale > 1 ? grow(t, scale) : Vision.shrink(t, 1 / scale), s.type, 0, bottom, BUILDING)); }
+            l.addAll(Vision.resources(last, bottom, known)); return Vision.strongest(l);
+        }
+        void scan(List<Vision.Hit> world, float scale) {
+            for (Vision.Hit h : buildings(scale)) world.add(new Vision.Hit(h.type, h.x - offX / k, h.y - offY / k, h.w, h.h, h.score));
+        }
+        /** ينقل النقطة إلى مكان ظاهر وآمن، ولو بتحريك الخريطة. يعيد نقطة الشاشة أو null. */
+        float[] reach(float[] w) throws Exception {
+            for (int i = 0; i < 3; i++) {
+                float x = w[0] + offX, y = w[1] + offY;
+                if (safe(x, y)) return new float[]{x, y};
+                float dx = x < W * .1f ? W * .25f - x : x > W * .9f ? W * .75f - x : 0, dy = y < H * .08f ? H * .22f - y : y > barTop ? barTop * .75f - y : 0;
+                if (dx == 0 && dy == 0) dx = W * .3f; // مغطاة باللوحة العائمة
+                if (!pan(dx, dy)) break;
+            }
+            // حد الخريطة: أقرب مكان آمن على نفس الحافة
+            float[] p = geo.nearest(w, (x, y) -> safe(x + offX, y + offY)); return p == null ? null : new float[]{p[0] + offX, p[1] + offY};
+        }
+        void select(Troop t) throws Exception { if (!held.equals(t.type)) { tap(t.card.x * k, t.card.y * k); held = t.type; Thread.sleep(80); } }
+        /** هل تغير الرقم على البطاقة؟ يُستخدم عندما لا يُقرأ الرقم. */
+        boolean changed(Bitmap was, Troop t) {
+            int x = Math.max(0, (int) ((t.card.x - t.card.w) * k)), y = Math.max(0, (int) ((t.card.y - t.card.h) * k)), w = Math.min(W - x, (int) (t.card.w * 2 * k)), h = Math.min(H - y, (int) (t.card.h * 2 * k));
+            return Vision.changed(Store.image(Bitmap.createBitmap(was, x, y, w, h)), Store.image(Bitmap.createBitmap(lastShot, x, y, w, h)));
+        }
+        int left(Troop t) throws Exception {
+            if (Vision.saturation(last, t.card.x, t.card.y, t.card.w, t.card.h) < t.sat * .5f) return 0;
+            try { return Cards.near(ocr.counts(lastShot), t.card.x * k, t.card.y * k, t.card.w * k, t.card.h * k); } catch (java.util.concurrent.TimeoutException e) { return -1; }
+        }
+    }
+    private static Vision.Img grow(Vision.Img s, float f) {
+        int w = Math.round(s.w * f), h = Math.round(s.h * f); int[] o = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[y * w + x] = s.px[Math.min(s.h - 1, (int) (y / f)) * s.w + Math.min(s.w - 1, (int) (x / f))];
+        return new Vision.Img(w, h, o);
+    }
 
     private void run() throws Exception {
-        List<Store.Sample> troopS = store.samples(true), buildS = store.samples(false);
-        if (troopS.isEmpty()) throw new Stop("علّمني جنودك أولاً من زر ☰");
-        if (buildS.isEmpty()) throw new Stop("علّمني مباني العدو أولاً من زر ☰");
-        check(); say("أنظر إلى الشاشة…");
-        Bitmap shot = shoot(); int W = shot.getWidth(), H = shot.getHeight();
-        float[] corners = store.corners(W, H);
-        if (corners == null) throw new Stop("حدد مكان الإنزال أولاً من زر ☰");
-        float k = Math.min(W, H) / (float) Vision.SHORT;
-        Vision.Img im = Vision.shrink(Store.image(shot), k); Geo geo = new Geo(corners);
+        Raid a = new Raid(); check(); say("أنظر إلى الشاشة…"); ui.post(this::track);
+        Bitmap first = shoot(); a.W = first.getWidth(); a.H = first.getHeight(); a.k = Math.min(a.W, a.H) / (float) Vision.SHORT;
+        a.lastShot = first; a.last = Vision.shrink(Store.image(first), a.k);
+        a.army();
 
-        // 1) الجنود في النصف السفلي
-        List<Vision.Hit> cards = new ArrayList<>();
-        for (Store.Sample s : troopS) { Vision.Img t = Store.load(s); if (t != null) for (Vision.Hit h : Vision.find(im, t, s.type, im.h / 2, im.h, CARD)) if (Vision.hasTroops(im, h, t)) cards.add(h); }
-        Map<String, Troop> troops = new LinkedHashMap<>(); JSONObject army = new JSONObject(); float top = H; StringBuilder seen = new StringBuilder();
-        for (Vision.Hit h : Vision.strongest(cards)) {
-            if (troops.containsKey(h.type) || store.count(h.type) == 0) continue;
-            Troop t = new Troop(); t.card = h; t.sat = Vision.saturation(im, h.x, h.y, h.w, h.h); troops.put(h.type, t);
-            army.put(h.type, store.count(h.type)); top = Math.min(top, (h.y - h.h / 2) * k); seen.append(seen.length() == 0 ? "" : "، ").append(Store.name(h.type));
+        // 1) أبعد تقريب، ثم مسح الخريطة كلها
+        zoomOut(a.W, a.H); a.settle();
+        List<Vision.Hit> world = new ArrayList<>(); float scale = 1; int most = -1;
+        for (float s : SCALES) { int n = a.buildings(s).size(); if (n > most) { most = n; scale = s; } if (n >= 8) break; }
+        a.scan(world, scale); float ph = a.H * .3f;
+        if (a.pan(0, -ph)) a.scan(world, scale);
+        if (a.pan(0, ph * 2)) a.scan(world, scale);
+        boolean l = false, r = false; for (Vision.Hit h : world) { l |= h.x < a.last.w * .12f; r |= h.x > a.last.w * .88f; }
+        if (l && a.pan(a.W * .3f, 0)) a.scan(world, scale);
+        if (r && a.pan(-a.W * (l ? .6f : .3f), 0)) a.scan(world, scale);
+        world = Vision.strongest(world);
+        if (world.isEmpty()) throw new Stop("لم أتعرف على أي مبنى. اضغط ☰ ثم «علّم مبنى»");
+
+        // 2) منطقة الإنزال من أماكن المباني
+        List<float[]> b = new ArrayList<>(); int def = 0, gold = 0, elixir = 0, dark = 0;
+        for (Vision.Hit h : world) {
+            b.add(new float[]{h.x * a.k, h.y * a.k, h.w * a.k, Store.size(h.type)});
+            if (h.type.equals("store")) gold++; else if (h.type.equals("elixir")) elixir++; else if (h.type.equals("dark")) dark++; else if (!h.type.equals("castle") && !h.type.equals("house")) def++;
         }
-        if (troops.isEmpty()) throw new Stop("لم أجد جنودك في الشاشة. افتح شاشة المعركة أو علّمني من جديد");
+        a.geo = Geo.around(b); JSONArray base = new JSONArray();
+        for (Vision.Hit h : world) { float[] g = a.geo.toGrid(h.x * a.k, h.y * a.k); base.put(new JSONObject().put("t", h.type).put("x", g[0]).put("y", g[1])); }
+        check(); say("رأيت " + world.size() + " مبنى: دفاع " + def + "، ذهب " + gold + "، إكسير " + elixir + "، دارك " + dark + ". أخطط…");
 
-        // 2) المباني داخل منطقة الإنزال
-        List<Vision.Hit> found = new ArrayList<>();
-        for (Store.Sample s : buildS) { Vision.Img t = Store.load(s); if (t != null) found.addAll(Vision.find(im, t, s.type, 0, im.h, BUILDING)); }
-        JSONArray base = new JSONArray();
-        for (Vision.Hit h : Vision.strongest(found)) {
-            float[] g = geo.toGrid(h.x * k, h.y * k);
-            if (g[0] > 0 && g[1] > 0 && g[0] < Geo.G && g[1] < Geo.G) base.put(new JSONObject().put("t", h.type).put("x", g[0]).put("y", g[1]));
-        }
-        if (base.length() == 0) throw new Stop("لم أجد مباني العدو. علّمني مباني أكثر");
-        check(); say("رأيت: " + seen + "، و" + base.length() + " مبنى. أخطط…");
-
-        // 3) الخطة
-        JSONObject plan = planner.plan(new JSONObject().put("seen", base).put("army", army).put("budget", 160).put("maxMs", 8000));
+        JSONObject army = new JSONObject(); for (Troop t : a.troops.values()) army.put(t.type, t.n < 0 ? GUESS : t.n);
+        JSONObject plan = planner.plan(new JSONObject().put("seen", base).put("army", army).put("budget", 160).put("maxMs", 8000).put("goal", store.loot() ? "loot" : "stars"));
         if (plan.has("error")) throw new Stop("لم أستطع وضع خطة. علّمني مباني أكثر");
-        check(); say("أهاجم… (المتوقع " + plan.getInt("percent") + "%)");
+        check(); say("أهاجم… (المتوقع " + plan.getInt("percent") + "%)"); Thread.sleep(400); ui.post(this::track); Thread.sleep(100);
 
-        // 4) التنفيذ، مع تجنب شريط الجنود واللوحة العائمة
-        ui.post(this::track); Thread.sleep(60);
-        final float barTop = top - H * .03f; final int m = Ui.dp(this, 12);
-        Geo.Safe safe = (x, y) -> { Rect r = panelRect; return x > 8 && y > 8 && x < W - 8 && y < barTop && !(x > r.left - m && x < r.right + m && y > r.top - m && y < r.bottom + m); };
-        JSONArray orders = plan.getJSONArray("orders"); long start = SystemClock.uptimeMillis(); String held = "";
+        // 3) أول جندي يختبر المكان: إن لم ينقص العدد فالمكان ممنوع، فنجرب أقرب أو أبعد
+        JSONArray orders = plan.getJSONArray("orders"); float out = 1; long start = 0;
         for (int i = 0; i < orders.length(); i++) {
-            JSONObject o = orders.getJSONObject(i); Troop t = troops.get(o.getString("troop")); float[] p = geo.drop(o.getDouble("x"), o.getDouble("y"), safe);
-            if (t == null) continue;
-            if (p == null) throw new Stop("مكان الإنزال مغطى. حرّك اللوحة أو حدد المكان من جديد");
+            JSONObject o = orders.getJSONObject(i); Troop t = a.troops.get(o.getString("troop")); if (t == null) continue;
+            float[] w = a.geo.toScreen(o.getDouble("x"), o.getDouble("y"));
+            if (i == 0) {
+                a.select(t); a.see(); int before = a.left(t); boolean landed = false;
+                for (float by : REACH) {
+                    out = by;
+                    float[] p = a.reach(a.geo.outward(w, out)); if (p == null) throw new Stop("لا يوجد مكان إنزال ظاهر. حرّك اللوحة العائمة وأعد المحاولة");
+                    Bitmap was = a.lastShot; tap(p[0], p[1]);
+                    for (int look = 0; look < 2 && !landed; look++) { Thread.sleep(300 + look * 900L); a.see(); int now = a.left(t); landed = before >= 0 && now >= 0 ? now < before : a.changed(was, t); Log.i(TAG, "probe " + out + " " + before + "->" + now + " " + landed); }
+                    if (landed) break;
+                }
+                if (!landed) out = 1;
+                t.drops.add(w); start = SystemClock.uptimeMillis() - (long) (o.getDouble("at") * 1000); continue;
+            }
             long due = start + (long) (o.getDouble("at") * 1000);
             while (SystemClock.uptimeMillis() < due) { check(); Thread.sleep(Math.max(1, Math.min(100, due - SystemClock.uptimeMillis()))); }
-            if (!held.equals(o.getString("troop"))) { held = o.getString("troop"); tap(t.card.x * k, t.card.y * k); Thread.sleep(70); }
-            tap(p[0], p[1]); t.drops.add(p);
+            float[] p = a.reach(a.geo.outward(w, out)); if (p == null) continue;
+            a.select(t); tap(p[0], p[1]); t.drops.add(w);
         }
 
-        // 5) من بقي في الشريط ينزل أيضاً: البطاقة الملونة تعني أن فيها جنوداً
-        for (int round = 0; round < 3; round++) {
-            Vision.Img now = Vision.shrink(Store.image(shoot()), k); check(); boolean left = false;
-            for (Troop t : troops.values()) {
-                if (t.drops.isEmpty() || Vision.saturation(now, t.card.x, t.card.y, t.card.w, t.card.h) < t.sat * .5f) continue;
-                left = true; tap(t.card.x * k, t.card.y * k); Thread.sleep(70);
-                for (int i = 0; i < 8; i++) { float[] p = t.drops.get(i % t.drops.size()); tap(p[0], p[1]); }
+        // 4) من بقي في الشريط ينزل أيضاً، وببعد مختلف في كل جولة
+        int rest = 0;
+        for (int round = 0; round < 6; round++) {
+            a.see(); check(); rest = 0;
+            for (Troop t : a.troops.values()) {
+                int n = a.left(t); if (n == 0 || t.drops.isEmpty()) continue;
+                rest += Math.max(1, n); a.held = "";
+                for (int i = 0; i < (n < 0 ? 8 : Math.min(n, 30)); i++) { float[] p = a.reach(a.geo.outward(t.drops.get(i % t.drops.size()), out * REACH[round])); if (p != null) { a.select(t); tap(p[0], p[1]); } }
             }
-            if (!left) break;
+            if (rest == 0) break;
         }
-        say("نزل الجيش كله. المتوقع " + plan.getInt("percent") + "%");
+        say(rest == 0 ? "نزل الجيش كله. المتوقع " + plan.getInt("percent") + "%" : "انتهى الهجوم، وربما بقي بعض الجنود في الشريط");
     }
 }

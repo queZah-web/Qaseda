@@ -8,13 +8,9 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.Editable;
-import android.text.InputType;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -45,24 +41,15 @@ public class MainActivity extends Activity {
         act(on ? "إعدادات الخدمة" : "افتح الإعدادات", GREEN, () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         if (!on) act("معلومات التطبيق", GREEN, () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
 
-        head("3. عدد جنودك"); note("اكتب 0 للنوع الذي لا تملكه.");
-        for (String[] t : Store.TROOPS) {
-            LinearLayout r = new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
-            r.addView(Ui.text(this, t[1], 17, INK), new LinearLayout.LayoutParams(0, -2, 1));
-            EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER); e.setText(String.valueOf(store.count(t[0]))); e.setGravity(Gravity.CENTER); e.setContentDescription("عدد " + t[1]); e.setMinHeight(Ui.dp(this, 48)); e.setSelectAllOnFocus(true);
-            e.addTextChangedListener(new TextWatcher() {
-                public void beforeTextChanged(CharSequence s, int a, int b, int c) { } public void onTextChanged(CharSequence s, int a, int b, int c) { }
-                public void afterTextChanged(Editable s) { int n = 0; try { n = Integer.parseInt(s.toString()); } catch (NumberFormatException x) { /* فارغ = 0 */ } store.count(t[0], n); }
-            });
-            r.addView(e, new LinearLayout.LayoutParams(Ui.dp(this, 90), -2)); page.addView(r);
-        }
+        head("3. هدف الهجوم");
+        note(store.loot() ? "الموارد أولاً: ذهب، إكسير، دارك إكسير." : "النجوم أولاً: أكبر تدمير ممكن.");
+        act(store.loot() ? "غيّره إلى النجوم" : "غيّره إلى الموارد", GREEN, () -> { store.p.edit().putBoolean("loot", !store.loot()).apply(); draw(); });
 
-        head("4. علّم التطبيق شكل لعبتك");
-        note("افتح شاشة المعركة في لعبتك. ستظهر لوحة عائمة. اضغط ☰ ثم:\n• علّم جندياً: ارسم مربعاً حول كل بطاقة جندي.\n• علّم مبنى: ارسم مربعاً حول كل نوع مبنى.\n• حدد مكان الإنزال: المس الزوايا الأربع حول القاعدة.\nأبقِ الخريطة بنفس التقريب دائماً. ثم اضغط «هاجم».");
+        head("4. عرّفه على لعبتك مرة واحدة");
+        note("افتح شاشة المعركة في لعبتك واضغط ☰ في اللوحة العائمة:\n• تعرّف على الجيش: يجد البطاقات ويقرأ الأعداد بنفسه، ويسألك فقط عن اسم الجندي الجديد.\n• علّم مبنى: ارسم مربعاً حول كل نوع دفاع. الذهب والإكسير يحاول معرفتها من لونها، وتعليمها أدق.\nبعدها اضغط «هاجم»: يصغّر الخريطة ويحركها ويختار أماكن الإنزال بنفسه.");
         samples("الجنود", true); samples("المباني", false);
-        note(store.hasCorners() ? "مكان الإنزال: محدد." : "مكان الإنزال: لم يُحدد بعد.");
         act("افتح لعبتي", RED, () -> { Intent i = store.game().isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(store.game()); if (i != null) startActivity(i); else Toast.makeText(this, "اختر اللعبة أولاً", Toast.LENGTH_SHORT).show(); });
-        act("انسَ كل ما تعلمته", 0xFF777D83, () -> new AlertDialog.Builder(this).setMessage("حذف كل الصور والحدود المحفوظة؟").setPositiveButton("احذف", (x, y) -> { store.forget(); draw(); }).setNegativeButton("إلغاء", null).show());
+        act("انسَ كل ما تعلمته", 0xFF777D83, () -> new AlertDialog.Builder(this).setMessage("حذف كل الصور المحفوظة؟").setPositiveButton("احذف", (x, y) -> { store.forget(); draw(); }).setNegativeButton("إلغاء", null).show());
 
         ScrollView s = new ScrollView(this); s.setFitsSystemWindows(true); s.addView(page); setContentView(s);
     }
@@ -79,7 +66,7 @@ public class MainActivity extends Activity {
             if (i++ % 4 == 0) { row = new LinearLayout(this); page.addView(row); }
             LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER);
             ImageView v = new ImageView(this); v.setImageBitmap(BitmapFactory.decodeFile(s.file.getPath())); c.addView(v, Ui.dp(this, 56), Ui.dp(this, 56));
-            c.addView(Ui.text(this, Store.name(s.type), 13, INK)); c.setPadding(0, 6, Ui.dp(this, 12), 6);
+            c.addView(Ui.text(this, Store.name(s.type), 13, INK), new LinearLayout.LayoutParams(-2, -2)); c.setPadding(0, 6, Ui.dp(this, 12), 6);
             c.setOnClickListener(x -> new AlertDialog.Builder(this).setMessage("حذف صورة «" + Store.name(s.type) + "»؟").setPositiveButton("احذف", (p, q) -> { s.file.delete(); draw(); }).setNegativeButton("إلغاء", null).show());
             row.addView(c);
         }
