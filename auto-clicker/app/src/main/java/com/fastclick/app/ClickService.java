@@ -1,0 +1,514 @@
+package com.fastclick.app;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.annotation.SuppressLint;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.WindowManager.LayoutParams;
+import android.view.accessibility.AccessibilityEvent;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The floating panel, the click targets, and the engine that performs the clicks. */
+public class ClickService extends AccessibilityService {
+    static ClickService instance;
+    /** Lets an open settings screen know that the service has just been enabled. */
+    static Runnable onConnected;
+
+    private static final int BATCH_MS = 100, SCAN_PAUSE_MS = 25, WATCHDOG_MS = 3000;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final List<TextView> targets = new ArrayList<>();
+    private Handler scanner;
+    private HandlerThread scanThread;
+    private WindowManager wm;
+    private Prefs prefs;
+    private float density;
+
+    private LinearLayout panel;
+    private TextView handle;
+    private LinearLayout play, mode, add, remove, settings, close;
+    private CropView crop;
+
+    /** Changes on every start and stop, so callbacks from an older run are ignored. */
+    private volatile int run;
+    private volatile boolean running;
+    private int clicks, nextPoint;
+
+    // ---- Lifecycle ----
+
+    @Override
+    protected void onServiceConnected() {
+        instance = this;
+        prefs = new Prefs(this);
+        wm = getSystemService(WindowManager.class);
+        density = getResources().getDisplayMetrics().density;
+        scanThread = new HandlerThread("scanner");
+        scanThread.start();
+        scanner = new Handler(scanThread.getLooper());
+        buildPanel();
+        for (Point p : prefs.points()) addTarget(p.x, p.y);
+        refresh();
+        if (onConnected != null) onConnected.run();
+    }
+
+    @Override
+    public boolean onUnbind(Intent i) {
+        stop(null);
+        instance = null;
+        closeCrop();
+        for (View t : targets) wm.removeView(t);
+        targets.clear();
+        if (panel != null) wm.removeView(panel);
+        panel = null;
+        if (scanThread != null) scanThread.quitSafely();
+        stopService(new Intent(this, CaptureService.class));
+        return super.onUnbind(i);
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+
+    @Override public void onInterrupt() {}
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (panel == null) return;
+        stop(null);
+        closeCrop();
+        float now = getResources().getDisplayMetrics().density;
+        if (now != density) {
+            density = now;
+            wm.removeView(panel);
+            buildPanel();
+        }
+        Point s = CaptureService.screenSize(this);
+        for (View t : targets) moveInside(t, s);
+        moveInside(panel, s);
+        refresh();
+    }
+
+    /** Volume-down is an emergency stop: it works even when clicks land everywhere. */
+    @Override
+    protected boolean onKeyEvent(KeyEvent e) {
+        if (running && e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN && e.getAction() == KeyEvent.ACTION_DOWN) {
+            stop("تم الإيقاف");
+            return true;
+        }
+        return false;
+    }
+
+    // ---- Floating panel ----
+
+    private int dp(float v) {
+        return Math.round(v * density);
+    }
+
+    private LayoutParams overlay(int w, int h, int x, int y) {
+        LayoutParams p = new LayoutParams(w, h, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                LayoutParams.FLAG_NOT_FOCUSABLE | LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.x = x;
+        p.y = y;
+        if (Build.VERSION.SDK_INT >= 30) {
+            p.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            p.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        return p;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void buildPanel() {
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xEE171E2B);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), 0x44FFFFFF);
+        panel.setBackground(bg);
+        panel.setPadding(dp(3), 0, dp(3), dp(4));
+
+        handle = new TextView(this);
+        handle.setGravity(Gravity.CENTER);
+        handle.setTextColor(0xFFB8C2D3);
+        handle.setTextSize(12);
+        panel.addView(handle, new LinearLayout.LayoutParams(dp(52), dp(28)));
+        play = button(R.drawable.ic_play, "تشغيل", null);
+        // React on touch-down: very fast clicks can cancel a finger's touch before it lifts.
+        play.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                if (running) stop(null); else start();
+            }
+            return true;
+        });
+        mode = button(R.drawable.ic_point, "نقاط", v -> {
+            prefs.imageMode(!prefs.imageMode());
+            refresh();
+            toast(prefs.imageMode() ? "الوضع: اضغط على الصورة إذا ظهرت" : "الوضع: اضغط على النقاط");
+        });
+        add = button(R.drawable.ic_add, "إضافة", v -> {
+            if (prefs.imageMode()) {
+                withCapture(this::beginCrop);
+            } else {
+                Point s = CaptureService.screenSize(this);
+                int shift = targets.size() % 5 * dp(56);
+                addTarget(s.x / 2, s.y / 3 + shift);
+                savePoints();
+            }
+        });
+        remove = button(R.drawable.ic_remove, "حذف", v -> {
+            if (targets.isEmpty()) return;
+            wm.removeView(targets.remove(targets.size() - 1));
+            savePoints();
+        });
+        settings = button(R.drawable.ic_settings, "إعدادات", v -> startActivity(
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        close = button(R.drawable.ic_close, "إخفاء", v -> showPanel(false));
+        LayoutParams p = overlay(-2, -2, dp(8), dp(140));
+        makeDraggable(handle, panel, p, () -> {});
+        // The panel grows back when clicking stops; keep all of its buttons reachable.
+        panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) {
+                main.post(() -> {
+                    if (v == panel) moveInside(v, CaptureService.screenSize(this));
+                });
+            }
+        });
+        wm.addView(panel, p);
+    }
+
+    private LinearLayout button(int icon, String label, View.OnClickListener click) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setGravity(Gravity.CENTER);
+        ImageView i = new ImageView(this);
+        i.setImageResource(icon);
+        b.addView(i, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(10);
+        t.setGravity(Gravity.CENTER);
+        b.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        b.setContentDescription(label);
+        b.setOnClickListener(click);
+        panel.addView(b, new LinearLayout.LayoutParams(dp(52), dp(48)));
+        return b;
+    }
+
+    private static void look(LinearLayout b, int icon, String label, int tint) {
+        ((ImageView) b.getChildAt(0)).setImageResource(icon);
+        ((ImageView) b.getChildAt(0)).setColorFilter(tint);
+        ((TextView) b.getChildAt(1)).setText(label);
+        b.setContentDescription(label);
+    }
+
+    /** Brings every overlay in line with the current state. */
+    private void refresh() {
+        if (panel == null) return;
+        boolean image = prefs.imageMode(), show = prefs.panelVisible() && crop == null;
+        panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        look(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل",
+                running ? 0xFFFF6B6B : 0xFF22C58B);
+        look(mode, image ? R.drawable.ic_image : R.drawable.ic_point, image ? "صورة" : "نقاط", 0xFFFFC857);
+        int idle = running ? View.GONE : View.VISIBLE;
+        for (View b : new View[] {mode, add, settings, close}) b.setVisibility(idle);
+        remove.setVisibility(running || image ? View.GONE : View.VISIBLE);
+        handle.setText(running ? String.valueOf(clicks) : "• • •");
+        for (TextView t : targets) {
+            t.setVisibility(show && !image ? View.VISIBLE : View.GONE);
+            t.setAlpha(running ? 0.35f : 1);
+            // Targets must let the clicks through to the app below.
+            LayoutParams p = (LayoutParams) t.getLayoutParams();
+            p.flags = running ? p.flags | LayoutParams.FLAG_NOT_TOUCHABLE : p.flags & ~LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.updateViewLayout(t, p);
+        }
+    }
+
+    void showPanel(boolean show) {
+        prefs.panelVisible(show);
+        if (!show) {
+            stop(null);
+            stopService(new Intent(this, CaptureService.class));
+        }
+        refresh();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void makeDraggable(View grip, View window, LayoutParams p, Runnable moved) {
+        float[] from = new float[2];
+        grip.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                from[0] = p.x - e.getRawX();
+                from[1] = p.y - e.getRawY();
+            } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                p.x = Math.round(from[0] + e.getRawX());
+                p.y = Math.round(from[1] + e.getRawY());
+                moveInside(window, CaptureService.screenSize(this));
+            } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                moved.run();
+            }
+            return true;
+        });
+    }
+
+    /** Applies a window's position: the panel stays fully visible, a target keeps its centre on the screen. */
+    private void moveInside(View window, Point screen) {
+        LayoutParams p = (LayoutParams) window.getLayoutParams();
+        int w = window.getWidth(), h = window.getHeight();
+        if (window == panel) {
+            p.x = Math.max(0, Math.min(screen.x - w, p.x));
+            p.y = Math.max(0, Math.min(screen.y - h, p.y));
+        } else {
+            p.x = Math.max(-w / 2, Math.min(screen.x - 1 - w / 2, p.x));
+            p.y = Math.max(-h / 2, Math.min(screen.y - 1 - h / 2, p.y));
+        }
+        wm.updateViewLayout(window, p);
+    }
+
+    private void addTarget(int cx, int cy) {
+        TextView t = new TextView(this);
+        t.setText(String.valueOf(targets.size() + 1));
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(16);
+        t.setGravity(Gravity.CENTER);
+        t.setShadowLayer(4, 0, 0, Color.BLACK);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0x6622C58B);
+        g.setStroke(dp(2), 0xFF22C58B);
+        t.setBackground(g);
+        int size = dp(46);
+        LayoutParams p = overlay(size, size, cx - size / 2, cy - size / 2);
+        makeDraggable(t, t, p, this::savePoints);
+        targets.add(t);
+        wm.addView(t, p);
+    }
+
+    private void savePoints() {
+        List<Point> out = new ArrayList<>();
+        for (View t : targets) {
+            LayoutParams p = (LayoutParams) t.getLayoutParams();
+            out.add(new Point(p.x + p.width / 2, p.y + p.height / 2));
+        }
+        prefs.points(out);
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    // ---- Choosing an image ----
+
+    private void withCapture(Runnable action) {
+        if (CaptureService.active()) {
+            action.run();
+            return;
+        }
+        CaptureService.whenReady = action;
+        startActivity(new Intent(this, ProjectionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    private void beginCrop() {
+        if (panel == null || crop != null) return;
+        panel.setVisibility(View.GONE);
+        CaptureService.takeFrame(); // drop the frame that still shows the panel
+        main.postDelayed(() -> {
+            Bitmap shot = CaptureService.takeFrame();
+            if (panel == null) return;
+            if (shot == null) {
+                refresh();
+                toast("تعذر التقاط الشاشة، حاول مرة أخرى");
+                return;
+            }
+            crop = new CropView(this, shot, this::finishCrop);
+            wm.addView(crop, overlay(-1, -1, 0, 0));
+        }, 400);
+    }
+
+    private void finishCrop(Bitmap part) {
+        closeCrop();
+        refresh();
+        if (part == null) return;
+        try {
+            Templates.save(this, part);
+            toast("تم حفظ الصورة. اضغط تشغيل");
+        } catch (java.io.IOException e) {
+            toast("تعذر حفظ الصورة");
+        }
+    }
+
+    private void closeCrop() {
+        if (crop != null) wm.removeView(crop);
+        crop = null;
+    }
+
+    // ---- Click engine ----
+
+    private void start() {
+        if (prefs.imageMode()) {
+            if (Templates.files(this).isEmpty()) {
+                toast("أضف صورة أولاً بزر الإضافة");
+                return;
+            }
+            withCapture(() -> {
+                if (panel == null || running) return;
+                int id = begin();
+                scanner.post(() -> {
+                    List<ImageMatcher.Picture> images = Templates.load(this);
+                    scan(id, images, null);
+                });
+            });
+            return;
+        }
+        List<Point> points = new ArrayList<>();
+        for (View t : targets) {
+            int[] at = new int[2];
+            t.getLocationOnScreen(at);
+            points.add(new Point(at[0] + t.getWidth() / 2, at[1] + t.getHeight() / 2));
+        }
+        if (points.isEmpty()) {
+            toast("أضف نقطة أولاً بزر الإضافة");
+            return;
+        }
+        int id = begin();
+        // Give the targets a moment to become transparent to touches.
+        main.postDelayed(() -> clickPoints(id, points), 150);
+    }
+
+    private int begin() {
+        running = true;
+        clicks = nextPoint = 0;
+        refresh();
+        return ++run;
+    }
+
+    private void stop(String message) {
+        run++;
+        if (!running) return;
+        running = false;
+        refresh();
+        if (message != null) toast(message);
+    }
+
+    private void clickPoints(int id, List<Point> points) {
+        if (id != run) return;
+        int interval = prefs.interval();
+        int n = Math.max(1, Math.min(GestureDescription.getMaxStrokeCount(), BATCH_MS / interval));
+        List<Point> batch = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Point p = points.get(nextPoint++ % points.size());
+            if (!onPanel(p)) batch.add(p);
+        }
+        if (batch.isEmpty()) {
+            if (points.stream().allMatch(this::onPanel)) stop("أبعد اللوحة عن النقاط");
+            else main.post(() -> clickPoints(id, points));
+            return;
+        }
+        long due = SystemClock.uptimeMillis() + (long) batch.size() * interval;
+        tap(id, batch, interval, () -> main.postAtTime(() -> clickPoints(id, points), due));
+    }
+
+    /** Clicks on the panel itself would press its own buttons. */
+    private boolean onPanel(Point p) {
+        int[] at = new int[2];
+        panel.getLocationOnScreen(at);
+        return new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight()).contains(p.x, p.y);
+    }
+
+    /** Performs the taps in order, spaced by interval, then runs next. Main thread only. */
+    private void tap(int id, List<Point> points, int interval, Runnable next) {
+        int limit = prefs.limit();
+        List<Point> todo = limit > 0 && points.size() > limit - clicks ? points.subList(0, limit - clicks) : points;
+        GestureDescription.Builder g = new GestureDescription.Builder();
+        int press = Math.max(1, Math.min(40, interval / 2));
+        for (int i = 0; i < todo.size(); i++) {
+            Path path = new Path();
+            path.moveTo(Math.max(0, todo.get(i).x), Math.max(0, todo.get(i).y));
+            g.addStroke(new GestureDescription.StrokeDescription(path, (long) i * interval, press));
+        }
+        boolean[] finished = new boolean[1];
+        java.util.function.IntConsumer end = done -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            if (id != run) return;
+            clicks += done;
+            handle.setText(String.valueOf(clicks));
+            if (limit > 0 && clicks >= limit) stop("اكتمل العدد: " + clicks);
+            else next.run();
+        };
+        boolean sent = dispatchGesture(g.build(), new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription d) {
+                end.accept(todo.size());
+            }
+
+            @Override
+            public void onCancelled(GestureDescription d) {
+                end.accept(0); // the user touched the screen; carry on afterwards
+            }
+        }, main);
+        // Some phones occasionally never report back; don't get stuck.
+        main.postDelayed(() -> end.accept(0), sent ? WATCHDOG_MS : 100);
+    }
+
+    /** Looks for the images once, then schedules itself again. Scanner thread only. */
+    private void scan(int id, List<ImageMatcher.Picture> images, Point known) {
+        if (id != run) return;
+        if (!CaptureService.active()) {
+            main.post(() -> {
+                if (id == run) stop("توقف عرض الشاشة");
+            });
+            return;
+        }
+        Bitmap frame = CaptureService.takeFrame();
+        Point found = known; // an unchanged screen still shows whatever was found before
+        if (frame != null) {
+            found = null;
+            ImageMatcher.Picture screen = Templates.picture(frame);
+            frame.recycle();
+            for (ImageMatcher.Picture t : images) {
+                ImageMatcher.Match m = ImageMatcher.find(screen, t, prefs.similarity() / 100.0);
+                if (m == null) continue;
+                found = new Point(m.x + t.w / 2, m.y + t.h / 2);
+                break;
+            }
+        }
+        Point hit = found;
+        if (hit == null) {
+            scanner.postDelayed(() -> scan(id, images, null), SCAN_PAUSE_MS);
+            return;
+        }
+        main.post(() -> {
+            if (id != run) return;
+            Runnable again = () -> scanner.postDelayed(() -> scan(id, images, hit), prefs.imageWait());
+            if (onPanel(hit)) again.run();
+            else tap(id, java.util.Collections.singletonList(hit), 50, again);
+        });
+    }
+}

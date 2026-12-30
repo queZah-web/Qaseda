@@ -1,0 +1,14 @@
+// Tests the image matcher on a desktop JVM, where java.awt can draw fake screens.
+plugins { id "java" }
+
+sourceSets.main.java {
+    srcDir "../app/src/main/java"
+    include "**/ImageMatcher.java"
+}
+
+dependencies { testImplementation "junit:junit:4.13.2" }
+
+test {
+    systemProperty "java.awt.headless", "true"
+    testLogging { events "passed", "failed"; showStandardStreams = true; exceptionFormat "full" }
+}
