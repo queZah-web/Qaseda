@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { newJob, takeBatch, remaining } from "../src/plan.js";
+import { newJob, takeBatch, remaining, safeMinutes } from "../src/plan.js";
 
 for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 0));
 {
@@ -17,8 +17,16 @@ for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 
   assert.equal(remaining(job), 4);
   const again = takeBatch(job, 2, 20000);
   assert.equal(again[0].id, batch[0].id);
-  assert.deepEqual(plain(again), [{ when: 23600, text: "/a" }, { when: 27200, text: "/b" }]);
+  assert.deepEqual(plain(again), [{ when: 21600, text: "/a" }, { when: 25200, text: "/b" }]);
   assert.equal(remaining(job), 4);
+}
+
+{
+  const job = newJob("g", ["/a"], 10, 3, 0, { start: 5000 }); // أول رسالة وقت البداية
+  assert.deepEqual(takeBatch(job, 100, 0).map((m) => m.when), [5000, 5600, 6200]);
+  const late = newJob("g", ["/a"], 10, 1, 0); // التطبيق كان مسدود وفات الوقت
+  assert.equal(takeBatch(late, 100, 9000)[0].when, 9600);
+  assert.deepEqual([safeMinutes(1, 2), safeMinutes(1, 9), safeMinutes(20, 2), safeMinutes(1, 99)], [5, 9, 20, 60]);
 }
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -92,11 +100,12 @@ await page.locator("#reload:enabled").waitFor();
 assert.deepEqual(await page.locator("#list bdi").allTextContents(), ["/a_b_", "/c", "/a_b_", "/c"]);
 await go(page, "new");
   await page.fill("#messages textarea", "🌙 قصيدة   اليوم 🌙\n\n   سطر بعد فراغ\n@my_user");
-await page.click('#messages footer button'); // حذف الرسالة الثانية
+await page.click('#messages .remove'); // حذف الرسالة الثانية
 await page.click('[data-repeats="100"]');
 await page.click('[data-for="minutes"][data-step="1"]');
 assert.equal(await page.inputValue("#minutesRange"), "2");
 assert.equal(await page.textContent("#totalCount"), "100");
+await page.click("#messages .keep");
 for (const scheme of ["dark", "light"]) {
   await page.emulateMedia({ colorScheme: scheme });
   for (const name of ["new", "list", "settings"]) {
@@ -218,6 +227,7 @@ assert.deepEqual(errors, []);
           flooded.add(items.length);
           throw { type: "FLOOD_WAIT_2" };
         }
+        if (window.limited) throw { type: "PEER_FLOOD" };
         if (window.forbid === peer) throw { type: "CHAT_WRITE_FORBIDDEN" };
         if (items.filter((m) => m.peer === peer).length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
         items.push({ id: next++, random: p.random_id, peer, date: p.schedule_date, message: p.message });
@@ -355,7 +365,7 @@ assert.deepEqual(errors, []);
   const send = async (repeats) => {
     await fake.evaluate(() => { items = []; });
     await target(app, "مجموعتي", "مجموعة عضو");
-    if (await app.locator("#messages footer button").count()) await app.click("#messages footer button");
+    if (await app.locator("#messages .remove").count()) await app.click("#messages .remove");
     await app.fill("#messages textarea", "/multi");
     await app.fill("#repeats", String(repeats));
     if (shots && repeats === 100) await app.screenshot({ path: `${shots}/multi-new.png` });
@@ -389,6 +399,87 @@ assert.deepEqual(errors, []);
   await app.locator("#status", { hasText: "تمت جدولة 102" }).waitFor();
   assert.deepEqual(await per(), [before[0], before[1] + 2]);
   assert.equal(shown.at(-1), "bg:");
+  // إعداد خاص لكل مجموعة: رسالة وفاصل وبداية مختلفة
+  await app.locator("#reload:enabled").waitFor();
+  await fake.evaluate(() => { items = []; });
+  await target(app, "مجموعتي", "مجموعة عضو");
+  await app.fill("#messages textarea", "/one");
+  await app.fill("#minutes", "7");
+  await app.fill("#repeats", "2");
+  await app.check("#custom");
+  const chip = (name) => app.locator("#chips button").filter({ has: app.getByText(name, { exact: true }) }).click();
+  await chip("مجموعة عضو");
+  assert.equal(await app.inputValue("#messages textarea"), "/one"); // تبدأ بنسخة
+  await app.fill("#messages textarea", "");
+  assert(await app.isDisabled("#submit"));
+  await app.locator("#summary", { hasText: "«مجموعة عضو»: اكتب الرسالة" }).waitFor();
+  await app.fill("#messages textarea", "/two");
+  await app.fill("#minutes", "20");
+  await app.fill("#repeats", "3");
+  const at = await app.evaluate(() => {
+    const d = new Date(Date.now() + 2 * 3600e3);
+    return [d.toTimeString().slice(0, 5), Math.floor(d.setSeconds(0, 0) / 1000)];
+  });
+  await app.fill("#start", at[0]);
+  if (shots) await app.screenshot({ path: `${shots}/custom.png`, fullPage: true });
+  await chip("مجموعتي");
+  assert.deepEqual([await app.inputValue("#messages textarea"), await app.inputValue("#minutes"), await app.inputValue("#start")], ["/one", "7", ""]);
+  await app.reload(); // كلها محفوظة
+  await app.locator("#reload:enabled").waitFor();
+  await chip("مجموعة عضو");
+  assert.equal(await app.inputValue("#messages textarea"), "/two");
+  assert.equal(await app.textContent("#totalCount"), "5");
+  await app.uncheck("#custom");
+  await app.check("#custom"); // إطفاء بالغلط ما يضيّع الإعدادات
+  await chip("مجموعتي");
+  assert.equal(await app.inputValue("#messages textarea"), "/one");
+  await app.click("#submit");
+  await app.locator("#status", { hasText: "تمت جدولة 5 رسائل في مجموعتين" }).waitFor();
+  const rows = await fake.evaluate(() => [-6, -5].map((p) => items.filter((m) => m.peer === p).map((m) => [m.message, m.date])));
+  assert.deepEqual(rows.map((x) => x.map((m) => m[0])), [["/one", "/one"], ["/two", "/two", "/two"]]);
+  assert.equal(rows[0][1][1] - rows[0][0][1], 420);
+  assert.deepEqual(rows[1].map((m) => m[1]), [0, 1200, 2400].map((x) => at[1] + 3 + x));
+  // رسالة محفوظة
+  await app.locator("#reload:enabled").waitFor();
+  await go(app, "new");
+  await app.click("#messages .keep");
+  await app.click("#templatesOpen");
+  await app.click("#templateList .use");
+  assert.equal(await app.locator("#messages textarea").nth(1).inputValue(), "/one");
+  await app.click("#templatesOpen");
+  await app.click("#templateList .danger");
+  assert(await app.isHidden("#templatesOpen"));
+  await app.click("#messages .remove");
+  await app.uncheck("#custom");
+
+  // الحماية: فاصل 5 على الأقل، ودقيقة بين المجموعات، والتقييد يوقف بدون حذف الجدول
+  await fake.evaluate(() => { items = []; });
+  await app.fill("#minutes", "1");
+  await app.fill("#start", "");
+  await app.check("#safe");
+  await app.locator("#minutesText", { hasText: "كل 5 دقايق بسبب الحماية" }).waitFor();
+  if (shots) await app.screenshot({ path: `${shots}/safe.png`, fullPage: true });
+  await app.click("#submit");
+  await app.locator("#status", { hasText: "تمت جدولة 4 رسائل" }).waitFor();
+  const calm = await fake.evaluate(() => [-6, -5].map((p) => items.filter((m) => m.peer === p).map((m) => m.date)));
+  assert.equal(calm[0][1] - calm[0][0], 300);
+  assert.equal(calm[1][0] - calm[0][0], 60);
+  await fake.evaluate(() => { items = []; window.limited = true; });
+  await app.locator("#reload:enabled").waitFor();
+  await go(app, "new");
+  await app.click("#submit");
+  await app.locator("#status.error", { hasText: "وقفنا كل الجداول 24 ساعة" }).waitFor();
+  assert.equal(await app.locator(".job", { hasText: "ينتظر لحد باچر" }).count(), 2);
+  await fake.evaluate(() => { window.limited = false; });
+  await app.locator("#reload:enabled").waitFor();
+  await app.evaluate(() => window.onTick());
+  await app.waitForTimeout(500);
+  assert.equal(await total(), 0); // ما يحاول قبل الوقت
+  await app.locator(".job button").first().click();
+  await app.locator(".job button").first().click();
+  await go(app, "new");
+  await app.uncheck("#safe");
+
   // جدول محفوظ من نسخة 3.0
   await app.evaluate(() => localStorage.setItem("job", JSON.stringify({ group: "-5", messages: ["/old"], minutes: 5, total: 1, done: 0, last: 0, trying: [], filling: true })));
   const id = await app.evaluate(() => JSON.parse(localStorage.draft).groups);

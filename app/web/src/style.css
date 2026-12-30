@@ -80,13 +80,34 @@ textarea.field { resize: none; display: block; }
 button.cell.danger { justify-content: center; font-weight: 600; }
 .cell.danger:first-child { flex: 1; }
 .pad { padding: 16px; }
+.cell span small { display: block; line-height: 1.45; }
+#customRow { margin-top: 14px; }
+.heading { display: flex; align-items: flex-end; justify-content: space-between; }
+[role=switch] {
+  appearance: none; -webkit-appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px;
+  background: var(--raised); position: relative; transition: background .2s;
+}
+[role=switch]::before { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); transition: inset-inline-start .2s; }
+[role=switch]:checked { background: var(--gold); }
+[role=switch]:checked::before { inset-inline-start: 23px; }
+#chips { display: flex; gap: 8px; overflow-x: auto; margin: 12px -16px 0; padding: 2px 16px; scrollbar-width: none; }
+#chips button { flex: none; display: flex; align-items: center; gap: 6px; max-width: 70%; min-height: 46px; padding: 0 16px; border-radius: 23px; background: var(--card); font-weight: 600; }
+#chips bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chips svg { width: 18px; height: 18px; color: var(--gold); }
+#chips [aria-pressed=true], #chips [aria-pressed=true] svg { background: var(--fill); color: var(--on-fill); }
+#start { background: var(--raised); border: 0; border-radius: 12px; min-height: 44px; padding: 0 12px; font-weight: 600; }
+.item .use { flex: 1; min-width: 0; width: auto; text-align: start; margin: 0; display: block; }
 
 #messages { display: grid; gap: 12px; }
 #messages > div { background: var(--card); border-radius: 18px; overflow: hidden; }
 #messages > div:focus-within { box-shadow: 0 0 0 1.5px var(--gold); }
 #messages textarea { display: block; width: 100%; min-height: 150px; padding: 16px; border: 0; outline: 0; background: none; resize: none; field-sizing: content; max-height: 45vh; }
 #messages footer { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 16px; }
-#messages footer button { font-size: .9rem; min-height: 48px; }
+#messages footer { gap: 18px; }
+#messages footer small { flex: 1; }
+#messages footer button { font-size: .9rem; font-weight: 600; min-height: 48px; }
+#messages .keep { color: var(--gold); }
+small.danger { color: var(--danger); }
 
 .stepper { display: flex; align-items: center; background: var(--raised); border-radius: 12px; }
 .stepper button { width: 46px; min-height: 44px; display: grid; place-items: center; }
@@ -108,9 +129,9 @@ dd { font-weight: 700; }
 #summary { text-align: center; padding: 10px 16px; }
 #summary:empty { padding: 8px; }
 
-#status { display: block; width: 100%; text-align: start; padding: 12px 16px; margin-bottom: 14px; border-radius: 16px; background: var(--raised); font-size: .95rem; }
+#status { position: sticky; top: 8px; z-index: 2; display: block; width: 100%; text-align: start; padding: 12px 16px; margin-bottom: 14px; border-radius: 16px; background: var(--raised); font-size: .95rem; }
 #status.error { color: var(--danger); }
-#loading:not([hidden]) + #status { background: none; text-align: center; }
+#loading:not([hidden]) + #status { position: static; background: none; text-align: center; }
 
 /* المجدولة */
 .stats { display: flex; align-items: center; gap: 18px; padding: 18px; margin-top: 14px; }
@@ -131,7 +152,7 @@ progress::-webkit-progress-value { background: var(--gold); border-radius: 4px; 
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
 .item.open bdi { -webkit-line-clamp: none; }
-.item button { width: 48px; min-height: 48px; margin: -10px 0; margin-inline-end: -14px; display: grid; place-items: center; }
+.item button:not(.use) { width: 48px; min-height: 48px; margin: -10px 0; margin-inline-end: -14px; display: grid; place-items: center; }
 .empty { text-align: center; padding: 48px 16px; }
 #clear { margin-top: 20px; display: flex; }
 .foot { text-align: center; padding: 28px; }

@@ -5,17 +5,30 @@ export const MAX_TOTAL = 500; // حد التطبيق لكل جدول؛ ما زا
 
 export const REFILL_AT = 90; // نعبّي من جديد لما ينزل العدد إلى هذا
 export const BATCH = 5; // رسائل تُجدول بنفس الوقت
+// تقليل خطر التقييد: إرسال أهدأ
+export const SAFE_MINUTES = 5; // أقل فاصل
+export const SAFE_BATCH = 2;
+export const SAFE_GAP = 60; // ثواني بين مجموعة والثانية
 
-/** جدول جديد: القائمة تتكرر `repeats` مرة، وبين كل رسالة والتي بعدها `minutes` دقيقة. */
-export function newJob(group, messages, minutes, repeats, now) {
+/** الفاصل الفعلي مع الحماية: 5 دقايق على الأقل، ويكبر مع عدد المجموعات. */
+export const safeMinutes = (minutes, groups) =>
+  Math.min(MAX_MINUTES, Math.max(minutes, SAFE_MINUTES, groups));
+
+/**
+ * جدول جديد: القائمة تتكرر `repeats` مرة، وبين كل رسالة والتي بعدها `minutes` دقيقة.
+ * أول رسالة وقت `start` إذا موجود، وإلا بعد فاصل واحد من `now`.
+ */
+export function newJob(group, messages, minutes, repeats, now, { start, safe = false } = {}) {
   if (!Number.isInteger(minutes) || minutes < MIN_MINUTES || minutes > MAX_MINUTES)
     throw new Error("الفاصل لازم يكون من 1 إلى 60 دقيقة");
-  return { group, messages, minutes, total: messages.length * repeats, done: 0, last: now, trying: [], filling: true };
+  return { group, messages, minutes, total: messages.length * repeats, done: 0,
+    last: start ? start - minutes * 60 : now, trying: [], filling: true, safe };
 }
 
 /** وقت الرسالة التالية. إذا توقف التطبيق وفات وقتها، نكمل من الآن بنفس الفاصل. */
 function nextTime(job, now) {
-  job.last = Math.max(job.last, now) + job.minutes * 60;
+  const next = job.last + job.minutes * 60;
+  job.last = next > now + 30 ? next : now + job.minutes * 60;
   return job.last;
 }
 

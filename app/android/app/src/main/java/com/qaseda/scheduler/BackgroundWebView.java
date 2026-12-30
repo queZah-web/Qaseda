@@ -7,6 +7,12 @@ import android.webkit.WebView;
 final class BackgroundWebView extends WebView {
     static volatile boolean keepRunning;
 
+    /** أندرويد أنهى محرك الصفحات لتوفير الذاكرة. بدون معالجة ينغلق التطبيق كله. */
+    static boolean onGone(WebView view) {
+        if (view.getContext() instanceof MainActivity) ((MainActivity) view.getContext()).restart();
+        return true;
+    }
+
     BackgroundWebView(Context context) {
         super(context);
     }

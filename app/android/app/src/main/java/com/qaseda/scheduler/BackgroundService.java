@@ -19,7 +19,7 @@ public class BackgroundService extends Service {
     private static final String CHANNEL = "job";
     private static final int ID = 1;
     private static final long TICK_MS = 120_000;
-    private static final long MAX_MS = 12 * 60 * 60 * 1000L;
+    private static final long LOCK_MS = 5 * TICK_MS; // يتجدد مع كل نبضة
 
     /** ينبّه الواجهة حتى تضيف رسائل جديدة. */
     static volatile Runnable onTick;
@@ -35,6 +35,7 @@ public class BackgroundService extends Service {
                 stopSelf(); // الواجهة انغلقت
                 return;
             }
+            lock.acquire(LOCK_MS);
             r.run();
             handler.postDelayed(this, TICK_MS);
         }
@@ -47,7 +48,8 @@ public class BackgroundService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
         lock = getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "qaseda:job");
-        lock.acquire(MAX_MS);
+        lock.setReferenceCounted(false);
+        lock.acquire(LOCK_MS);
         handler.postDelayed(tick, TICK_MS);
     }
 

@@ -1,6 +1,7 @@
 import * as keysTg from "./tg.js";
 import * as webTg from "./tg-web.js";
-import { newJob, takeBatch, remaining, sameMessage, BATCH, MAX_SCHEDULED, MAX_TOTAL, REFILL_AT } from "./plan.js";
+import { newJob, takeBatch, remaining, sameMessage, BATCH, MAX_MINUTES, MAX_SCHEDULED, MAX_TOTAL,
+  REFILL_AT, SAFE_BATCH, SAFE_GAP, safeMinutes } from "./plan.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -138,6 +139,9 @@ window.onBack = () => {
   return true;
 };
 
+const SIGNED_OUT = /AUTH_KEY|SESSION_(REVOKED|EXPIRED)|USER_DEACTIVATED/;
+/** التليجرام قيّد الحساب كله، مو مجموعة وحدة. */
+const LIMITED = ["PEER_FLOOD", "USER_BANNED_IN_CHANNEL"];
 const ERRORS = {
   PHONE_NUMBER_INVALID: "رقم الهاتف غير صحيح. اكتبه مع رمز الدولة، مثل ‎+964…",
   PHONE_CODE_INVALID: "الكود غير صحيح.",
@@ -155,6 +159,7 @@ const ERRORS = {
 function explain(e) {
   if (e?.seconds) return `التليجرام طلب الانتظار ${e.seconds} ثانية قبل المحاولة مرة ثانية.`;
   const code = e?.errorMessage || e?.message || String(e);
+  if (SIGNED_OUT.test(code)) return "انتهى دخولك من هذا التطبيق. سده وافتحه، وسجل دخولك من جديد. جدولك محفوظ.";
   return ERRORS[code] || `صار خطأ: ${code}`;
 }
 
@@ -187,6 +192,7 @@ async function begin() {
   }
   tg = account.web ? webTg : keysTg;
   view("loading");
+  if (jobs.all().length) background("نكمل الجدولة…");
   status("جاري الاتصال…");
   try {
     if (!(await withTimeout(tg.connect(account), 30))) {
@@ -215,14 +221,14 @@ async function begin() {
   }
   view("home");
   status("");
-  const saved = draft.get();
-  targets = saved.groups || [saved.group];
+  targets = plan.groups;
   setGroups(jobs.all()[0]?.group || targets[0]);
   if (!groups.length) return;
-  for (const job of jobs.all()) // خرج من المجموعة
-    if (!groups.some((g) => g.id === job.group)) jobs.remove(job.group);
+  const lost = jobs.all().filter((j) => !groups.some((g) => g.id === j.group));
+  for (const job of lost) jobs.remove(job.group);
   await refresh();
   if (jobs.all().length) showTab("list");
+  if (lost.length) status("وقفنا جدول مجموعة ما عدت تكدر تكتب بيها.", true);
   continueJob();
 }
 
@@ -232,6 +238,7 @@ function setGroups(wanted) {
   groupId = (groups.find((g) => g.id === wanted) || groups[0])?.id;
   targets = targets.filter((id) => groups.some((g) => g.id === id));
   if (!targets.length && groupId) targets = [groupId];
+  syncForm();
   showTab(tab);
   if (!groups.length) status("ما لقينا مجموعة تكدر تكتب بيها. انضم لمجموعة من التليجرام واضغط تحديث.", true);
 }
@@ -275,7 +282,7 @@ function showGroupList() {
           showGroupList();
           $("groupSheet").scrollTop = top;
           showGroupName();
-          saveDraft();
+          syncForm();
           summarize();
           return;
         }
@@ -389,14 +396,27 @@ function addMessage(text = "") {
   input.setAttribute("aria-labelledby", "messagesLabel");
   input.placeholder = "اكتب رسالتك أو الصقها كاملة";
   input.value = text;
-  const count = () => { size.textContent = `${input.value.length} / 4096`; };
+  const count = () => {
+    const full = input.value.length >= 4096;
+    size.textContent = full ? "4096، وصلت حد التليجرام. تأكد أن الرسالة ما انقصت" : `${input.value.length} / 4096`;
+    size.classList.toggle("danger", full);
+  };
   input.addEventListener("input", count);
   count();
-  foot.append(size);
+  const keep = document.createElement("button");
+  keep.type = "button";
+  keep.className = "keep";
+  keep.textContent = "حفظ";
+  keep.onclick = () => {
+    if (!input.value.trim()) return;
+    templates.set([input.value, ...templates.get().filter((t) => t !== input.value)]);
+    notice("انحفظت الرسالة ✓ تلقاها بـ «المحفوظة».");
+  };
+  foot.append(size, keep);
   if ($("messages").children.length) {
     const x = document.createElement("button");
     x.type = "button";
-    x.className = "danger";
+    x.className = "danger remove";
     x.textContent = "حذف";
     x.onclick = () => {
       box.remove();
@@ -410,43 +430,213 @@ function addMessage(text = "") {
   return input;
 }
 
-// المسودة محفوظة، حتى لا يضيع المكتوب إذا انغلق التطبيق
-const draft = { get: () => JSON.parse(localStorage.getItem("draft") || "{}") };
-const saveDraft = () => localStorage.setItem("draft", JSON.stringify({
-  groups: targets,
-  texts: [...$("messages").querySelectorAll("textarea")].map((t) => t.value),
-  minutes: $("minutes").value,
-  repeats: $("repeats").value,
-}));
-const messageTexts = () =>
-  [...$("messages").querySelectorAll("textarea")].map((t) => t.value).filter((t) => t.trim());
+// رسائل يحفظها المستخدم حتى يرجع لها
+const templates = {
+  get: () => JSON.parse(localStorage.getItem("templates") || "[]"),
+  set: (v) => {
+    localStorage.setItem("templates", JSON.stringify(v));
+    $("templatesOpen").hidden = !v.length;
+  },
+};
+$("templatesOpen").hidden = !templates.get().length;
+function showTemplates() {
+  $("templateList").replaceChildren(...templates.get().map((text) => {
+    const row = document.createElement("div");
+    const use = document.createElement("button");
+    const words = document.createElement("bdi");
+    const x = document.createElement("button");
+    row.className = "cell item";
+    use.className = "use";
+    words.textContent = text;
+    use.append(words);
+    use.onclick = () => {
+      const boxes = [...$("messages").querySelectorAll("textarea")];
+      const input = boxes.find((t) => !t.value.trim()) || addMessage();
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      changed();
+      $("templateSheet").close();
+    };
+    x.className = "danger";
+    x.setAttribute("aria-label", "حذف من المحفوظة");
+    x.append(icon("trash"));
+    x.onclick = () => {
+      templates.set(templates.get().filter((t) => t !== text));
+      if (templates.get().length) showTemplates();
+      else $("templateSheet").close();
+    };
+    row.append(use, x);
+    return row;
+  }));
+}
+$("templatesOpen").onclick = () => {
+  showTemplates();
+  $("templateSheet").showModal();
+};
+
+/**
+ * المسودة، محفوظة حتى لا يضيع المكتوب إذا انغلق التطبيق.
+ * الإعداد (form): texts, minutes, repeats, start.
+ * shared للكل، أو forms لكل مجموعة إذا custom.
+ */
+const plan = (() => {
+  const old = JSON.parse(localStorage.getItem("draft") || "{}");
+  const { texts = [""], minutes = "5", repeats = "1" } = old; // نسخة 3.1 وأقدم
+  return {
+    groups: [old.group].filter(Boolean), custom: false, safe: false, forms: {},
+    shared: { texts, minutes, repeats, start: "" }, ...old,
+  };
+})();
+let editing = null; // المجموعة التي نعدّل إعدادها، أو null للإعداد المشترك
+const copy = (v) => JSON.parse(JSON.stringify(v));
+const formOf = (id) => (plan.custom && plan.forms[id]) || plan.shared;
+function persist() {
+  plan.groups = targets;
+  localStorage.setItem("draft", JSON.stringify(plan));
+}
+function saveDraft() {
+  const form = {
+    texts: [...$("messages").querySelectorAll("textarea")].map((t) => t.value),
+    minutes: $("minutes").value,
+    repeats: $("repeats").value,
+    start: $("start").value,
+  };
+  if (editing) plan.forms[editing] = form;
+  else plan.shared = form;
+  persist();
+}
+function loadForm() {
+  const form = editing ? plan.forms[editing] : plan.shared;
+  $("messages").replaceChildren();
+  for (const t of form.texts.length ? form.texts : [""]) addMessage(t);
+  $("minutes").value = form.minutes;
+  if ($("minutes").checkValidity()) $("minutesRange").value = form.minutes;
+  $("repeats").value = form.repeats;
+  $("start").value = form.start;
+}
+/** بعد تغيير المجموعات: يجهّز إعداد كل مجموعة ويعرض الإعداد الصحيح. */
+function syncForm() {
+  const shown = editing;
+  if (plan.custom) {
+    // المجموعة الجديدة تبدأ بنسخة من المعروض
+    for (const id of targets) plan.forms[id] ??= copy(formOf(editing));
+    if (!targets.includes(editing)) editing = targets[0] || null;
+  } else editing = null;
+  if (editing !== shown) loadForm();
+  persist();
+}
+$("custom").onchange = () => {
+  if ($("custom").checked) {
+    // نرجّع الإعدادات السابقة إلا إذا تغيّر المشترك بعدها
+    if (JSON.stringify(plan.shared) !== plan.before) plan.forms = {};
+    plan.custom = true;
+  } else {
+    plan.shared = copy(formOf(editing));
+    plan.before = JSON.stringify(plan.shared);
+    plan.custom = false;
+  }
+  syncForm();
+  summarize();
+};
+$("copyAll").onclick = async () => {
+  if (!(await confirmBox("نسخ للكل؟", `كل المجموعات تاخذ رسالة وتوقيت «${nameOf(editing)}».`, "نسخ"))) return;
+  for (const id of targets) plan.forms[id] = copy(plan.forms[editing]);
+  persist();
+  summarize();
+  notice("انتسخ الإعداد لكل المجموعات ✓");
+};
+$("safe").checked = plan.safe;
+$("safe").onchange = () => {
+  plan.safe = $("safe").checked;
+  persist();
+  summarize();
+};
+
+/** أقرب وقت قادم للساعة المكتوبة (HH:MM). */
+function nextStart(text) {
+  if (!text) return 0;
+  const [h, m] = text.split(":").map(Number);
+  const at = new Date();
+  at.setHours(h, m, 0, 0);
+  if (at / 1000 <= nowSec() + 30) at.setDate(at.getDate() + 1);
+  return at / 1000;
+}
+const between = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+/** إعداد مجموعة جاهز للجدولة، أو problem يشرح الناقص. */
+function planOf(id) {
+  const form = formOf(id);
+  const texts = form.texts.filter((t) => t.trim());
+  const chosen = Number(form.minutes);
+  const repeats = Number(form.repeats);
+  const minutes = plan.safe ? safeMinutes(chosen, targets.length) : chosen;
+  const total = texts.length * repeats;
+  const start = nextStart(form.start);
+  const end = start ? start + (total - 1) * minutes * 60 : nowSec() + total * minutes * 60;
+  let problem = "";
+  if (jobs.get(id)) problem = "جدولها بعده ما كمل. شيلها من الاختيار أو تابعها من «المجدولة».";
+  else if (!between(chosen, 1, MAX_MINUTES) || !between(repeats, 1, MAX_TOTAL))
+    problem = "الفاصل من 1 إلى 60 دقيقة، والتكرار من 1 إلى 500.";
+  else if (!texts.length) problem = "اكتب الرسالة.";
+  else if (total > MAX_TOTAL) problem = `الحد ${MAX_TOTAL} رسالة لكل مجموعة. قلل التكرار.`;
+  return { id, texts, minutes, chosen, repeats, total, start, end, problem };
+}
+
+function showChips(plans) {
+  const several = targets.length > 1;
+  $("customRow").hidden = !several;
+  $("custom").checked = plan.custom;
+  $("chips").hidden = $("copyAll").hidden = !several || !plan.custom;
+  const key = JSON.stringify([targets, editing, plans.map((p) => !p.problem), groups.length]);
+  if ($("chips").dataset.key === key) return; // حتى لا تضيع الضغطة أو مكان التمرير
+  $("chips").dataset.key = key;
+  $("chips").replaceChildren(...plans.map((p) => {
+    const b = document.createElement("button");
+    const name = document.createElement("bdi");
+    b.type = "button";
+    name.textContent = nameOf(p.id);
+    b.append(name);
+    if (!p.problem) b.append(icon("check"));
+    b.ariaPressed = String(p.id === editing);
+    b.onclick = () => {
+      editing = p.id;
+      loadForm();
+      summarize();
+      $("chips").querySelector("[aria-pressed=true]").scrollIntoView({ block: "nearest", inline: "center" });
+    };
+    return b;
+  }));
+}
 
 function summarize() {
-  const lines = messageTexts();
-  const repeats = $("repeats").valueAsNumber;
-  const minutes = $("minutes").valueAsNumber;
-  const total = lines.length * repeats;
-  const unfinished = targets.find((id) => jobs.get(id));
-  const valid = $("composer").checkValidity();
+  const plans = targets.map(planOf);
+  const bad = plans.find((p) => p.problem);
+  const ok = plans.length > 0 && !bad;
+  const shown = plans.find((p) => p.id === editing) || plans[0];
+  const total = plans.reduce((n, p) => n + p.total, 0);
   let text = "";
-  if (!targets.length) text = "اختار مجموعة وحدة على الأقل.";
-  else if (unfinished) text = `«${nameOf(unfinished)}» جدولها بعده ما كمل. شيلها من الاختيار أو تابعه من «المجدولة».`;
-  else if (!valid) text = "الفاصل من 1 إلى 60 دقيقة، والتكرار من 1 إلى 500.";
-  else if (total > MAX_TOTAL) text = `الحد ${MAX_TOTAL} رسالة. قلل التكرار.`;
-  else if (total > MAX_SCHEDULED - (targets.includes(groupId) ? queue.length : 0))
+  if (!plans.length) text = "اختار مجموعة وحدة على الأقل.";
+  else if (bad) text = (plan.custom && plans.length > 1) || jobs.get(bad.id) ? `«${nameOf(bad.id)}»: ${bad.problem}` : bad.problem;
+  else if (plans.some((p) => p.total > MAX_SCHEDULED - (p.id === groupId ? queue.length : 0)))
     text = "التليجرام يقبل 100 بالمرة لكل مجموعة، والباقي يضيفه التطبيق وحده. خلي التطبيق والـ VPN شغالين.";
-  const ok = targets.length > 0 && !unfinished && valid && total > 0 && total <= MAX_TOTAL;
   $("totals").hidden = !ok;
   if (ok) {
-    $("totalCount").textContent = targets.length > 1 ? `${total} × ${targets.length}` : total;
-    $("totalTime").textContent = duration(total * minutes);
-    $("totalEnd").textContent = time(nowSec() + total * minutes * 60);
+    const end = Math.max(...plans.map((p) => p.end));
+    $("totalCount").textContent = total;
+    $("totalTime").textContent = duration(Math.max(...plans.map((p) => p.total * p.minutes)));
+    $("totalEnd").textContent = time(end);
   }
-  $("minutesText").textContent = $("minutes").checkValidity() ? minutesText(minutes) : "";
+  const minutes = $("minutes").valueAsNumber;
+  $("minutesText").textContent = !$("minutes").checkValidity() ? ""
+    : shown && shown.minutes > minutes ? `${minutesText(shown.minutes)} بسبب الحماية` : minutesText(minutes);
+  const start = nextStart($("start").value);
+  $("startText").textContent = start ? time(start) : "بعد أول فاصل";
+  $("startNow").hidden = !start;
   for (const b of document.querySelectorAll("[data-repeats]"))
-    b.classList.toggle("on", Number(b.dataset.repeats) === repeats);
+    b.classList.toggle("on", b.dataset.repeats === $("repeats").value);
+  showChips(plans);
   showJobs();
   $("summary").textContent = text;
+  $("submit").textContent = plans.length > 1 ? `جدولة في ${groupCount(plans.length)}` : "جدولة";
   $("submit").disabled = !ok || !loaded || busy;
   $("clear").disabled = $("logout").disabled = $("reload").disabled = busy;
   for (const b of document.querySelectorAll(".openProxy")) b.disabled = busy;
@@ -475,7 +665,9 @@ function showJobs() {
     const added = job.total - remaining(job);
     card.querySelector("bdi").textContent = nameOf(job.group);
     card.querySelector("progress").value = (added / job.total) * 100;
-    card.querySelector("p").textContent = `انجدولت ${added} من ${job.total}. لا تمسح التطبيق من القائمة حتى تكمل.`;
+    card.querySelector("p").textContent = job.retryAt > nowSec()
+      ? `انجدولت ${added} من ${job.total}. ينتظر لحد ${time(job.retryAt)} ويكمل وحده.`
+      : `انجدولت ${added} من ${job.total}، ${minutesText(job.minutes)}. لا تمسح التطبيق من القائمة حتى تكمل.`;
   }
 }
 
@@ -540,12 +732,20 @@ function continueJob() {
         if (result === "wait") problem = true;
         if (result === "offline") return;
       } catch (e) {
-        jobs.remove(job.group);
-        problems.push(ready.length > 1 ? `«${name}»: ${explain(e)}` : explain(e));
-        if (codeOf(e) === "PEER_FLOOD") { // الحساب كله مقيّد، فلا نكمل على باقي المجموعات
-          jobs.clear();
+        if (SIGNED_OUT.test(codeOf(e))) return status(explain(e), true); // الجداول تبقى
+        if (LIMITED.includes(codeOf(e))) { // الحساب كله مقيّد، فلا نكمل على باقي المجموعات
+          if (jobs.all().some((j) => j.safe)) {
+            const retryAt = nowSec() + 24 * 3600;
+            jobs.save(jobs.all().map((j) => ({ ...j, retryAt })));
+            problems.push(`${explain(e)} وقفنا كل الجداول 24 ساعة. الأحسن تحذف المجدولة أيضاً حتى يرتاح حسابك.`);
+          } else {
+            jobs.clear();
+            problems.push(explain(e));
+          }
           break;
         }
+        jobs.remove(job.group);
+        problems.push(ready.length > 1 ? `«${name}»: ${explain(e)}` : explain(e));
       }
     }
     summarize();
@@ -579,7 +779,8 @@ async function fill(job, label) {
   if (!Array.isArray(job.trying)) job.trying = []; // جدول من نسخة أقدم
   job.filling ??= true;
   show();
-  let size = BATCH;
+  const top = job.safe ? SAFE_BATCH : BATCH;
+  let size = top;
   let tries = 0;
   while (remaining(job) && !stopped()) {
     let error;
@@ -603,7 +804,8 @@ async function fill(job, label) {
         if (failed.length < batch.length) tries = 0;
         const errors = results.filter((x) => x.status === "rejected").map((x) => x.reason);
         error = errors.find((e) => e?.seconds) || errors[0];
-        if (!error) size = Math.min(BATCH, size + 1); // نرجع للسرعة تدريجياً
+        if (!error) size = Math.min(top, size + 1); // نرجع للسرعة تدريجياً
+        if (!error && job.safe) await pause(1500);
         show();
       }
       if (!error) {
@@ -643,8 +845,13 @@ async function fill(job, label) {
   summarize();
   return "done";
 }
-window.onTick = continueJob;
-setInterval(continueJob, 120_000);
+/** كل دقيقتين: يكمل الجداول، أو يعيد الاتصال إذا فتح التطبيق بدون نت وعنده جدول. */
+function tick() {
+  if (!$("offline").hidden && jobs.all().length && !document.querySelector("dialog[open]")) location.reload();
+  else continueJob();
+}
+window.onTick = tick;
+setInterval(tick, 120_000);
 
 $("reload").onclick = async () => {
   if (busy) return;
@@ -669,21 +876,22 @@ $("reload").onclick = async () => {
 
 $("composer").onsubmit = (e) => {
   e.preventDefault();
-  if (busy || !targets.length || targets.some((id) => jobs.get(id))) return;
-  // ثواني قليلة بين المجموعات، حتى لا تنرسل كلها بنفس اللحظة
-  jobs.add(targets.map((id, i) => newJob(id, messageTexts(),
-    $("minutes").valueAsNumber, $("repeats").valueAsNumber, nowSec() + i * 3)));
+  const plans = targets.map(planOf);
+  if (busy || !plans.length || plans.some((p) => p.problem)) return;
+  // وقت بين مجموعة والثانية، حتى لا تنرسل كلها بنفس اللحظة
+  const gap = plan.safe ? SAFE_GAP : 3;
+  jobs.add(plans.map((p, i) => newJob(p.id, p.texts, p.minutes, p.repeats, nowSec() + i * gap,
+    { start: p.start && p.start + i * gap, safe: plan.safe })));
   if (!targets.includes(groupId)) groupId = targets[0];
   showTab("list");
   continueJob();
 };
 $("addMessage").onclick = () => addMessage().focus();
-{
-  const { texts, minutes, repeats } = draft.get();
-  for (const t of texts?.length ? texts : [""]) addMessage(t);
-  if (minutes) $("minutes").value = $("minutesRange").value = minutes;
-  if (repeats) $("repeats").value = repeats;
-}
+loadForm();
+$("startNow").onclick = () => {
+  $("start").value = "";
+  changed();
+};
 for (const b of document.querySelectorAll("[data-step]")) b.onclick = () => {
   const input = $(b.dataset.for);
   const next = (input.valueAsNumber || 0) + Number(b.dataset.step);
@@ -700,6 +908,7 @@ function changed() {
   summarize();
 }
 $("composer").oninput = (e) => {
+  if (e.target.type === "checkbox") return; // إلها onchange
   if (e.target.id === "minutesRange") $("minutes").value = e.target.value;
   changed();
 };

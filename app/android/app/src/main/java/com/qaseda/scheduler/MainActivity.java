@@ -14,6 +14,7 @@ import android.provider.Settings;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -41,6 +42,7 @@ public class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile String shared = "";
     private boolean askedNotifications;
+    private boolean restarting;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -127,10 +129,17 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** يعيد فتح الواجهة، والجدول المحفوظ يكمل من مكانه. */
+    void restart() {
+        if (restarting || isDestroyed()) return;
+        restarting = true;
+        root.post(this::recreate);
+    }
+
     @Override
     protected void onDestroy() {
         BackgroundService.onTick = null;
-        setBackground("");
+        if (!restarting) setBackground(""); // نخلي الخدمة حتى يكمل الجدول بعد الإعادة
         closeKeys();
         if (telegram != null) telegram.close();
         sockets.closeAll();
@@ -327,6 +336,11 @@ public class MainActivity extends Activity {
     }
 
     private class Client extends WebViewClient {
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            return BackgroundWebView.onGone(view);
+        }
+
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             sockets.closeAll(); // اتصالات الصفحة السابقة

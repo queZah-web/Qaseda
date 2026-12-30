@@ -80,7 +80,11 @@
     </button>
 
     <form id="composer" data-pane="new">
-      <h3 id="messagesLabel">الرسالة</h3>
+      <div id="customRow" class="group" hidden>
+        <label class="cell"><span>إعداد خاص لكل مجموعة<small>رسالة وتوقيت مختلف لكل وحدة</small></span><input id="custom" type="checkbox" role="switch"></label>
+      </div>
+      <div id="chips" role="group" aria-label="المجموعة التي تعدّلها" hidden></div>
+      <div class="heading"><h3 id="messagesLabel">الرسالة</h3><button id="templatesOpen" type="button" class="plain">المحفوظة</button></div>
       <div id="messages"></div>
       <button id="addMessage" type="button" class="plain start"><svg><use href="#i-plus"/></svg>رسالة ثانية بالتناوب</button>
 
@@ -113,6 +117,17 @@
           <button type="button" data-repeats="100">100</button>
           <button type="button" data-repeats="300">300</button>
         </div>
+        <div class="cell">
+          <label for="start">البداية <small id="startText"></small></label>
+          <button id="startNow" type="button" class="plain" hidden>الآن</button>
+          <input id="start" type="time">
+        </div>
+      </div>
+      <button id="copyAll" type="button" class="plain start" hidden>نسخ هذا الإعداد لكل المجموعات</button>
+
+      <h3>الحماية</h3>
+      <div class="group">
+        <label class="cell"><span>تقليل خطر التقييد<small>فاصل 5 دقايق أو أكثر، دقيقة بين المجموعات، وتوقف إذا قيّدك التليجرام</small></span><input id="safe" type="checkbox" role="switch"></label>
       </div>
 
       <dl id="totals" hidden>
@@ -175,6 +190,11 @@
   <div class="sheetBar"><h2 id="groupTitle">المجموعة</h2><button class="plain close">تم</button></div>
   <input id="groupSearch" class="field" type="search" placeholder="بحث" aria-label="بحث بالمجموعات">
   <div id="groupList"></div>
+</dialog>
+
+<dialog id="templateSheet" class="sheet" aria-labelledby="templateTitle">
+  <div class="sheetBar"><h2 id="templateTitle">المحفوظة</h2><button class="plain close">تم</button></div>
+  <div id="templateList" class="group"></div>
 </dialog>
 
 <dialog id="proxy" class="sheet" aria-labelledby="proxyTitle">

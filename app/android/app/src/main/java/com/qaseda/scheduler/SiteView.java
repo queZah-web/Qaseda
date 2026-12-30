@@ -3,6 +3,7 @@ package com.qaseda.scheduler;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.view.Gravity;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -58,6 +59,11 @@ class SiteView extends LinearLayout {
         site.getSettings().setAllowFileAccess(false);
         site.setWebChromeClient(new WebChromeClient());
         site.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return BackgroundWebView.onGone(view);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !isOfficial(request.getUrl()); // لا نغادر الموقع الرسمي
