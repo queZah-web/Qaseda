@@ -1,4 +1,4 @@
-"""جدولة رسائل في مجموعتك على التليجرام، من حسابك الشخصي.
+"""جدولة رسائل في مجموعاتك على التليجرام، من حسابك الشخصي.
 
 يستخدم ميزة "الرسائل المجدولة" الأصلية في التليجرام: بعد الجدولة
 يتولى التليجرام الإرسال، فلا حاجة لبقاء البرنامج شغالاً.
@@ -57,14 +57,25 @@ def load_config():
     return config
 
 
+def can_write(entity):
+    if getattr(entity, "creator", False) or getattr(entity, "admin_rights", None):
+        return True
+    if getattr(entity, "left", False):
+        return False
+    return not any(
+        getattr(getattr(entity, name, None), "send_messages", False)
+        for name in ("banned_rights", "default_banned_rights")
+    )
+
+
 async def my_groups(client):
-    """المجموعات التي أنت مالكها أو مشرف فيها."""
+    """المجموعات التي تقدر تكتب فيها، سواء كنت مشرفاً أو عضواً."""
     groups = []
     async for dialog in client.iter_dialogs():
         e = dialog.entity
         if not dialog.is_group or getattr(e, "migrated_to", None):
             continue
-        if getattr(e, "creator", False) or getattr(e, "admin_rights", None):
+        if can_write(e):
             groups.append(dialog)
     return groups
 
@@ -141,7 +152,7 @@ async def main():
     try:
         groups = await my_groups(client)
         if not groups:
-            print("ما لقيت مجموعة أنت مالكها أو مشرف بيها.")
+            print("ما لقيت مجموعة تكدر تكتب بيها.")
             return
         for i, g in enumerate(groups, 1):
             print(f"{i}. {g.name}")

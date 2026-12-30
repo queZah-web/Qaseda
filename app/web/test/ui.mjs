@@ -54,6 +54,16 @@ await page.locator("#list button").first().click();
 await page.locator("#count", { hasText: "3 من 100" }).waitFor();
 await page.locator("#clear:enabled").click();
 await page.locator("#count", { hasText: "0 من 100" }).waitFor();
+// مجموعة هو عضو فيها فقط
+assert.deepEqual(await page.locator("#group optgroup").evaluateAll((g) => g.map((x) => x.textContent)), ["مجموعتي", "مجموعة ثانية"]);
+await page.selectOption("#group", "2");
+await page.locator("#count", { hasText: "0 من 100" }).waitFor();
+await page.fill("#messages", "/m");
+await page.fill("#repeats", "1");
+await page.click("#submit");
+await page.locator("#count", { hasText: "1 من 100" }).waitFor();
+await page.selectOption("#group", "1");
+await page.locator("#count", { hasText: "0 من 100" }).waitFor();
 await page.reload();
 await page.locator("#home").waitFor(); // الجلسة محفوظة
 assert.deepEqual(errors, []);

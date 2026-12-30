@@ -38,6 +38,7 @@ const ERRORS = {
   API_ID_INVALID: "api_id أو api_hash غير صحيح.",
   SCHEDULE_TOO_MUCH: "وصلت حد التليجرام: 100 رسالة مجدولة.",
   CHAT_WRITE_FORBIDDEN: "ما عندك صلاحية الكتابة بهذه المجموعة.",
+  USER_BANNED_IN_CHANNEL: "التليجرام مقيّد حسابك من الكتابة بالمجموعات حالياً.",
   CONNECTION_FAILED: "ما كدرنا نتصل بالتليجرام. تأكد من الإنترنت.",
 };
 function explain(e) {
@@ -101,10 +102,19 @@ async function begin() {
   view("home");
   if (!groups.length) {
     $("composer").hidden = true;
-    return status("ما لقينا مجموعة أنت مالكها أو مشرف بيها.", true);
+    return status("ما لقينا مجموعة تكدر تكتب بيها.", true);
   }
   $("composer").hidden = false;
-  $("group").replaceChildren(...groups.map((g) => new Option(g.name, g.id)));
+  $("group").replaceChildren(
+    ...[["مجموعات تديرها", true], ["مجموعات أنت عضو بيها", false]].flatMap(([label, admin]) => {
+      const some = groups.filter((g) => g.admin === admin);
+      if (!some.length) return [];
+      const box = document.createElement("optgroup");
+      box.label = label;
+      box.append(...some.map((g) => new Option(g.name, g.id)));
+      return [box];
+    })
+  );
   status("");
   await refresh();
 }

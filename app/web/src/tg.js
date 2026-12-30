@@ -31,12 +31,16 @@ export async function logout() {
   await client.disconnect();
 }
 
-/** المجموعات التي المستخدم مالكها أو مشرف فيها. */
+const isAdmin = (e) => Boolean(e.creator || e.adminRights);
+const canWrite = (e) =>
+  isAdmin(e) || !(e.left || e.bannedRights?.sendMessages || e.defaultBannedRights?.sendMessages);
+
+/** المجموعات التي يقدر المستخدم يكتب فيها، سواء كان مشرفاً أو عضواً. */
 export async function groups() {
   const dialogs = await client.getDialogs({});
   return dialogs
-    .filter((d) => d.isGroup && !d.entity.migratedTo && (d.entity.creator || d.entity.adminRights))
-    .map((d) => ({ id: String(d.id), name: d.title, peer: d.inputEntity }));
+    .filter((d) => d.isGroup && !d.entity.migratedTo && canWrite(d.entity))
+    .map((d) => ({ id: String(d.id), name: d.title, admin: isAdmin(d.entity), peer: d.inputEntity }));
 }
 
 export async function scheduled(group) {

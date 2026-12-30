@@ -40,6 +40,14 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 s.build_plan(["/a"], bad, 1, NOW)
 
+    def test_can_write(self):
+        muted = NS(send_messages=True)
+        self.assertTrue(s.can_write(NS()))
+        self.assertTrue(s.can_write(NS(creator=True, default_banned_rights=muted)))
+        self.assertFalse(s.can_write(NS(left=True)))
+        self.assertFalse(s.can_write(NS(banned_rights=muted)))
+        self.assertFalse(s.can_write(NS(default_banned_rights=muted)))
+
     async def test_add_then_clear(self):
         client = FakeClient()
         # 61 مرفوض ثم 5 مقبول
