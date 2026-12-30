@@ -1,4 +1,5 @@
 {
+  "edition": "java",
   "host": "localhost",
   "port": 25565,
   "username": "QasedaBot",

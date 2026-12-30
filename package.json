@@ -1,7 +1,7 @@
 {
   "name": "qaseda",
   "version": "1.0.0",
-  "description": "Minecraft Java bot that stays connected to your server",
+  "description": "Minecraft Java and Bedrock bot that stays connected to your server",
   "private": true,
   "main": "bot.js",
   "scripts": {
@@ -11,6 +11,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "bedrock-protocol": "3.59.0",
     "mineflayer": "^4.39.1"
   }
 }

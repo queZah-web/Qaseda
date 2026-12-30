@@ -2,9 +2,9 @@
 const fs = require('fs')
 const path = require('path')
 const readline = require('readline/promises')
-const mineflayer = require('mineflayer')
 
 const CONFIG_PATH = process.env.BOT_CONFIG || path.join(__dirname, 'config.json')
+const DEFAULT_PORTS = { java: 25565, bedrock: 19132 }
 const MIN_RETRY_MS = 10_000
 const MAX_RETRY_MS = 5 * 60_000
 const STABLE_MS = 60_000
@@ -15,7 +15,8 @@ const log = (...args) => console.log(`[${new Date().toLocaleTimeString('en-GB')}
 async function loadConfig () {
   const defaults = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.example.json'), 'utf8'))
   if (fs.existsSync(CONFIG_PATH)) {
-    return { ...defaults, ...JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) }
+    const saved = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
+    return { ...defaults, port: DEFAULT_PORTS[saved.edition] || defaults.port, ...saved }
   }
   if (!process.stdin.isTTY) {
     throw new Error('config.json not found. Copy config.example.json to config.json and edit it.')
@@ -26,16 +27,21 @@ async function loadConfig () {
   const ask = async (question, fallback) =>
     (await rl.question(`${question} [${fallback}]: `)).trim() || fallback
   const config = { ...defaults }
+  console.log('1) Java\n2) Bedrock')
+  config.edition = /^(2|b)/i.test(await ask('Choose edition', '1')) ? 'bedrock' : 'java'
   config.host = await ask('Server address (IP)', defaults.host)
-  config.port = Number(await ask('Server port', defaults.port))
-  config.username = await ask('Bot name', defaults.username)
+  config.port = Number(await ask('Server port', DEFAULT_PORTS[config.edition]))
+  config.auth = /^y/i.test(await ask('Sign in with a Microsoft account? (y/n)', 'n')) ? 'microsoft' : 'offline'
+  config.username = await ask(config.auth === 'microsoft' ? 'Microsoft account email' : 'Bot name', defaults.username)
   rl.close()
+  validate(config)
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n')
   log('Saved settings to config.json')
   return config
 }
 
 function validate (config) {
+  if (!DEFAULT_PORTS[config.edition]) throw new Error('config: "edition" must be "java" or "bedrock"')
   if (!config.host) throw new Error('config: "host" is required')
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
     throw new Error('config: "port" must be a number from 1 to 65535')
@@ -49,103 +55,77 @@ function validate (config) {
   if (!(config.antiAfkSeconds >= 5)) throw new Error('config: "antiAfkSeconds" must be 5 or more')
 }
 
-function reasonText (reason) {
-  return typeof reason === 'string' ? reason : JSON.stringify(reason)
+// Answers servers with a login plugin, each command once per connection.
+function loginAnswerer (password) {
+  const sent = new Set()
+  return (message) => {
+    const command = password && message.match(/\/(register|login)\b/i)?.[1].toLowerCase()
+    if (!command || sent.has(command)) return null
+    sent.add(command)
+    log(`Sent /${command}`)
+    return command === 'register' ? `/register ${password} ${password}` : `/login ${password}`
+  }
 }
 
 function run (config) {
+  const edition = require(`./src/${config.edition}`)
   let retryMs = MIN_RETRY_MS
-  let bot = null
+  let connection = null
   let retryTimer = null
   let stopping = false
 
   function connect () {
-    log(`Connecting to ${config.host}:${config.port} as ${config.username} ...`)
-    const timers = []
+    log(`Connecting to ${config.host}:${config.port} (${config.edition}) as ${config.username} ...`)
     let ended = false
+    let connectTimer = null
+    let stableTimer = null
 
     // Runs once per connection, however it failed.
     const onDown = (why) => {
       if (ended) return
       ended = true
-      timers.forEach(clearInterval)
+      clearTimeout(connectTimer)
+      clearTimeout(stableTimer)
       if (stopping) return
       log(`Disconnected (${why}). Retrying in ${Math.round(retryMs / 1000)}s`)
       retryTimer = setTimeout(connect, retryMs)
       retryMs = Math.min(retryMs * 2, MAX_RETRY_MS)
     }
 
+    const onSpawn = () => {
+      clearTimeout(connectTimer)
+      log('Bot is in the server and will stay there.')
+      stableTimer = setTimeout(() => { retryMs = MIN_RETRY_MS }, STABLE_MS)
+    }
+
     let current
     try {
-      current = mineflayer.createBot({
-        host: config.host,
-        port: config.port,
-        username: config.username,
-        auth: config.auth,
-        version: config.version || false,
-        profilesFolder: path.join(__dirname, 'auth-cache'),
-        viewDistance: 'tiny'
+      current = edition.connect(config, {
+        log,
+        onSpawn,
+        onDown,
+        answerLogin: loginAnswerer(config.loginPassword)
       })
     } catch (err) {
       onDown(err.message)
       return
     }
-    bot = current
+    connection = current
 
     // Microsoft sign-in waits for a person, so it gets no connect timeout.
-    if (config.auth === 'offline') {
-      const timeout = setTimeout(() => {
+    if (config.auth === 'offline' && !ended) {
+      connectTimer = setTimeout(() => {
         onDown('connection timed out')
-        current.end()
+        current.close()
       }, CONNECT_TIMEOUT_MS)
-      timers.push(timeout)
-      current.once('spawn', () => clearTimeout(timeout))
     }
-
-    current.once('spawn', () => {
-      log('Bot is in the server and will stay there.')
-      timers.push(setTimeout(() => { retryMs = MIN_RETRY_MS }, STABLE_MS))
-      timers.push(setInterval(() => antiAfk(current), config.antiAfkSeconds * 1000))
-    })
-
-    // Servers with a login plugin (AuthMe and similar).
-    if (config.loginPassword) {
-      const sent = new Set()
-      current.on('messagestr', (message, position, _json, sender) => {
-        // Only answer the server itself, never another player's chat.
-        if (position === 'chat' || (sender && !/^[0-]+$/.test(String(sender)))) return
-        const command = message.match(/\/(register|login)\b/i)?.[1].toLowerCase()
-        if (!command || sent.has(command)) return
-        sent.add(command)
-        const pw = config.loginPassword
-        current.chat(command === 'register' ? `/register ${pw} ${pw}` : `/login ${pw}`)
-        log(`Sent /${command}`)
-      })
-    }
-
-    current.on('death', () => log('Bot died, respawning'))
-    current.on('kicked', (reason) => log('Kicked:', reasonText(reason)))
-    current.on('error', (err) => {
-      onDown(err.message || err.code || 'unknown error')
-      current.end()
-    })
-    current.on('end', (reason) => onDown(reason || 'connection closed'))
-  }
-
-  function antiAfk (current) {
-    if (!current.entity) return
-    // Stays on the same block, so it cannot walk off an edge.
-    current.look(Math.random() * Math.PI * 2 - Math.PI, Math.random() - 0.5).catch(() => {})
-    current.swingArm()
-    current.setControlState('jump', true)
-    setTimeout(() => current.setControlState('jump', false), 300)
   }
 
   const stop = () => {
     stopping = true
     clearTimeout(retryTimer)
     log('Stopping bot')
-    if (bot) bot.end()
+    if (connection) connection.close()
     setTimeout(() => process.exit(0), 500)
   }
   process.on('SIGINT', stop)
@@ -157,7 +137,7 @@ function run (config) {
 async function main () {
   const config = await loadConfig()
   validate(config)
-  run(config)
+  run({ ...config, profilesFolder: path.join(__dirname, 'auth-cache') })
 }
 
 main().catch((err) => {
