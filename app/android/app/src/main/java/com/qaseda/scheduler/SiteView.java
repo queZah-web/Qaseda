@@ -51,7 +51,7 @@ class SiteView extends LinearLayout {
         bar.addView(cancel, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         addView(bar);
 
-        site = new WebView(activity);
+        site = new BackgroundWebView(activity);
         site.getSettings().setJavaScriptEnabled(true);
         site.getSettings().setDomStorageEnabled(true);
         site.getSettings().setAllowFileAccess(false);

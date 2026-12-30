@@ -82,11 +82,16 @@
       </div>
 
       <label for="repeats">عدد تكرار القائمة</label>
-      <input id="repeats" type="number" inputmode="numeric" min="1" max="100" value="1" required>
+      <input id="repeats" type="number" inputmode="numeric" min="1" max="500" value="1" required>
 
       <p id="summary"></p>
       <button id="submit" class="primary">جدولة</button>
     </form>
+
+    <section id="job" class="card" hidden>
+      <p id="jobText"></p>
+      <button id="jobStop" class="link danger">إيقاف الإضافة</button>
+    </section>
 
     <section>
       <div class="row">

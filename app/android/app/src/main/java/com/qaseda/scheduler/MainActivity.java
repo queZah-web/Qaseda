@@ -1,15 +1,16 @@
 package com.qaseda.scheduler;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -37,14 +38,12 @@ public class MainActivity extends Activity {
     private final MtSockets sockets = new MtSockets(this::sendSocketEvent);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile String shared = "";
+    private boolean askedNotifications;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // الجدولة تتوقف إذا انطفت الشاشة في منتصفها
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
-        web = new WebView(this);
+        web = new BackgroundWebView(this);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -106,6 +105,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        BackgroundService.onTick = null;
+        setBackground("");
         closeKeys();
         if (telegram != null) telegram.close();
         sockets.closeAll();
@@ -116,11 +117,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    @SuppressWarnings("deprecation")
+    @SuppressWarnings({"deprecation", "MissingSuperCall"})
     public void onBackPressed() {
         if (keys != null) closeKeys();
         else if (telegramShown()) cancelTelegram();
-        else super.onBackPressed();
+        else moveTaskToBack(true); // لا نغلق التطبيق، حتى لا تتوقف الجدولة
     }
 
     private void closeKeys() {
@@ -152,7 +153,36 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("onSiteCancel()", null);
     }
 
+    /** نص فارغ يوقف العمل بالخلفية. */
+    private void setBackground(String text) {
+        Intent service = new Intent(this, BackgroundService.class);
+        BackgroundWebView.keepRunning = !text.isEmpty();
+        if (text.isEmpty()) {
+            stopService(service);
+            return;
+        }
+        BackgroundService.onTick = () -> web.evaluateJavascript("window.onTick && onTick()", null);
+        if (Build.VERSION.SDK_INT >= 33 && !askedNotifications
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            askedNotifications = true;
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 0);
+        }
+        try {
+            startForegroundService(service.putExtra(BackgroundService.EXTRA_TEXT, text));
+        } catch (IllegalStateException e) {
+            // أندرويد يمنع البدء من الخلفية؛ يبدأ عند الرجوع للتطبيق
+        }
+    }
+
     private class Bridge {
+        @JavascriptInterface
+        public void background(String text) {
+            runOnUiThread(() -> {
+                if (!isDestroyed()) setBackground(text);
+            });
+        }
+
         /** يحمّل Telegram Web خلف الواجهة، أو يعيد تحميله إذا فشل. */
         @JavascriptInterface
         public void siteOpen() {

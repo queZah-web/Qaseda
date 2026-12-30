@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { buildPlan } from "../src/plan.js";
+import { newJob, nextItem } from "../src/plan.js";
 
-for (const bad of [0, 61, 1.5]) assert.throws(() => buildPlan(["/a"], bad, 1, 0));
-assert.deepEqual(buildPlan(["/a", "/b"], 60, 2, 0).map((p) => [p.when, p.text]),
-  [[3600, "/a"], [7200, "/b"], [10800, "/a"], [14400, "/b"]]);
+for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 0));
+{
+  const job = newJob("g", ["/a", "/b"], 60, 2, 0);
+  assert.equal(job.total, 4);
+  assert.deepEqual(nextItem(job, 0), { when: 3600, text: "/a" });
+  Object.assign(job, { done: 1, last: 3600 });
+  assert.deepEqual(nextItem(job, 5), { when: 7200, text: "/b" });
+  assert.deepEqual(nextItem(job, 9000), { when: 12600, text: "/b" }); // فات الوقت
+}
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const shots = process.env.SHOTS;
@@ -51,7 +57,7 @@ await page.fill("#messages", "/a_b_\n\n/c");
 await page.fill("#minutes", "61");
 assert(await page.isDisabled("#submit"));
 await page.fill("#minutes", "1");
-await page.fill("#repeats", "51");
+await page.fill("#repeats", "251");
 assert(await page.isDisabled("#submit"));
 await page.fill("#repeats", "2");
 await page.click("#submit");
@@ -146,7 +152,9 @@ assert.deepEqual(errors, []);
         canSendToPeer: async (id) => id !== -8,
         async sendText(o) {
           if (!o.noMarkdown || !o.forceOrdinary || !(o.scheduleDate > Date.now() / 1000)) throw { type: "BAD" };
-          if (o.text === "/full") throw { type: "SCHEDULE_TOO_MUCH" };
+          if (o.text === "/no") throw { type: "CHAT_WRITE_FORBIDDEN" };
+          if (window.offline) throw { type: "CONNECTION_FAILED" };
+          if (items.length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
           items.push({ mid: next++, peer: o.peerId, date: o.scheduleDate, message: o.text, pFlags: {} });
         },
         getScheduledMessages: async (p) => items.filter((m) => m.peer === p).map((m) => m.mid),
@@ -169,7 +177,7 @@ assert.deepEqual(errors, []);
   await app.addInitScript(() => {
     window.QasedaNative = {
       proxyLabel: () => "", takeShared: () => "", siteOpen: () => _site("open"),
-      siteShow: () => _site("show"), siteHide: () => _site("hide"),
+      siteShow: () => _site("show"), siteHide: () => _site("hide"), background: (t) => _site("bg:" + t),
       siteEval: (id, code) => _eval(code).then((r) => window.onSite(id, r)),
     };
   });
@@ -189,13 +197,40 @@ assert.deepEqual(errors, []);
   await app.click("#submit");
   await app.locator("#status", { hasText: "تمت جدولة 2" }).waitFor();
   assert.deepEqual(await app.locator("#list bdi").allTextContents(), ["/a_b_", "/c'\"</script>"]);
-  await app.fill("#messages", "/full");
+  await app.fill("#messages", "/no");
   await app.click("#submit");
-  await app.locator("#status.error", { hasText: "100 رسالة" }).waitFor();
+  await app.locator("#status.error", { hasText: "صلاحية الكتابة" }).waitFor();
+  assert(await app.isHidden("#job"));
   await app.locator("#list button").first().click();
   await app.locator("#count", { hasText: "1 من 100" }).waitFor();
   await app.reload(); // الدخول محفوظ
   await app.locator("#count", { hasText: "1 من 100" }).waitFor();
+
+  // أكثر من 100: يعبّي الأماكن، ينتظر، ثم يكمل بالخلفية
+  await fake.evaluate(() => {
+    for (let i = 0; i < 96; i++)
+      items.push({ mid: next++, peer: -6, date: Date.now() / 1000 + 1e5, message: "old", pFlags: {} });
+  });
+  await app.fill("#messages", "/x\n/y");
+  await app.fill("#minutes", "3");
+  await app.fill("#repeats", "3");
+  await app.click("#submit");
+  await app.locator("#jobText", { hasText: "باقي 3 من 6" }).waitFor();
+  await app.locator("#jobStop:enabled").waitFor();
+  assert(shown.at(-1).startsWith("bg:باقي 3"));
+  assert(await app.isDisabled("#submit"));
+  // انقطع الاتصال ثم رجع
+  await fake.evaluate(() => { items = items.filter((m) => m.message !== "old"); window.offline = true; });
+  await app.evaluate(() => window.onTick());
+  await app.locator("#status.error", { hasText: "نحاول وحدنا" }).waitFor();
+  await app.locator("#jobStop:enabled").waitFor();
+  await fake.evaluate(() => { window.offline = false; });
+  await app.reload(); // انغلق التطبيق وانفتح: يكمل وحده
+  await app.locator("#status", { hasText: "تمت جدولة 6" }).waitFor();
+  const job = await fake.evaluate(() => items.filter((m) => /^.[xy]$/.test(m.message)).map((m) => [m.message, m.date]));
+  assert.deepEqual(job.map((m) => m[0]), ["/x", "/y", "/x", "/y", "/x", "/y"]);
+  job.slice(1).forEach((m, i) => assert.equal(m[1] - job[i][1], 180));
+  assert.equal(shown.at(-1), "bg:");
   assert.deepEqual(errors, []);
 }
 

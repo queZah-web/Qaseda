@@ -1,6 +1,6 @@
 import * as keysTg from "./tg.js";
 import * as webTg from "./tg-web.js";
-import { buildPlan, parseLines, MAX_SCHEDULED } from "./plan.js";
+import { newJob, nextItem, parseLines, MAX_SCHEDULED, MAX_TOTAL } from "./plan.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -27,6 +27,16 @@ const time = (s) =>
   });
 
 let tg = webTg; // أو keysTg إذا دخل المستخدم بالمفاتيح
+// الجدول الذي لم يكتمل؛ محفوظ حتى يكمل إذا انغلق التطبيق
+const jobs = {
+  get: () => JSON.parse(localStorage.getItem("job") || "null"),
+  set: (v) => localStorage.setItem("job", JSON.stringify(v)),
+  clear: () => {
+    localStorage.removeItem("job");
+    background("");
+  },
+};
+const background = (text) => window.QasedaNative?.background?.(text);
 let groups = [];
 let queue = [];
 let loaded = false; // هل قائمة المجموعة الحالية محمّلة؟
@@ -137,10 +147,18 @@ async function begin() {
     })
   );
   status("");
+  const job = jobs.get();
+  if (job && !groups.some((g) => g.id === job.group)) jobs.clear();
+  else if (job) $("group").value = job.group;
   await refresh();
+  continueJob();
 }
 
 const current = () => groups.find((g) => g.id === $("group").value);
+
+/** المجدولة التي لم يحن وقتها. */
+const pending = async (group) =>
+  (await withTimeout(tg.scheduled(group), CALL)).filter((m) => m.when > nowSec() - 30);
 
 async function refresh() {
   const group = current();
@@ -148,7 +166,7 @@ async function refresh() {
   queue = [];
   render();
   try {
-    const items = await withTimeout(tg.scheduled(group), CALL);
+    const items = await pending(group);
     if (group !== current()) return;
     queue = items;
     loaded = true;
@@ -190,18 +208,24 @@ function summarize() {
   const repeats = $("repeats").valueAsNumber;
   const minutes = $("minutes").valueAsNumber;
   const total = lines.length * repeats;
-  const free = MAX_SCHEDULED - queue.length;
   let ok = false;
   let text = "";
   if (lines.length && $("composer").checkValidity()) {
-    if (total > free) text = `المجموع ${total} رسالة، والمتاح ${free} فقط. قلل التكرار.`;
+    if (total > MAX_TOTAL) text = `المجموع ${total} رسالة، والحد ${MAX_TOTAL}. قلل التكرار.`;
     else {
       ok = true;
       text = `المجموع ${total}، والأخيرة ${time(nowSec() + total * minutes * 60)}`;
+      if (total > MAX_SCHEDULED - queue.length)
+        text += ". أكثر من حد التليجرام، فالتطبيق يضيف الباقي وحده بالخلفية.";
     }
   }
+  const job = jobs.get();
+  $("job").hidden = !job;
+  if (job) $("jobText").textContent =
+    `باقي ${job.total - job.done} من ${job.total} رسالة. يضيفها التطبيق بالخلفية، فلا تسده من قائمة التطبيقات.`;
+  $("jobStop").disabled = busy;
   $("summary").textContent = text;
-  $("submit").disabled = !ok || !loaded || busy;
+  $("submit").disabled = !ok || !loaded || busy || Boolean(job);
   $("clear").disabled = $("group").disabled = $("logout").disabled = $("proxyOpen").disabled = busy;
 }
 
@@ -228,21 +252,71 @@ const removeItems = (ids) =>
     status("تم الحذف.");
   });
 
+// أخطاء مؤقتة: نحاول مرة ثانية بعد دقيقتين بدلاً من إلغاء الجدول
+const canRetry = (e) =>
+  Boolean(e?.seconds) || [...OFFLINE, "SCHEDULE_TOO_MUCH"].includes(e?.errorMessage || e?.message);
+
+let retryAt = 0;
+
+/** يضيف من الجدول بقدر الأماكن الفارغة. يُستدعى كل دقيقتين حتى يكتمل. */
+function continueJob() {
+  const job = jobs.get();
+  if (!job || busy || nowSec() < retryAt) return;
+  const group = groups.find((g) => g.id === job.group);
+  if (!group) return;
+  return work(async () => {
+    background(`باقي ${job.total - job.done} رسالة`);
+    try {
+      const have = await pending(group);
+      for (let free = MAX_SCHEDULED - have.length; free > 0 && job.done < job.total; free--) {
+        // انقطع الاتصال بعد الإرسال وقبل الجواب؟ لا نكررها
+        const sent = job.trying && have.some((m) => m.when === job.trying.when && m.text === job.trying.text);
+        const item = sent ? job.trying : nextItem(job, nowSec());
+        if (!sent) {
+          status(`جاري الجدولة ${job.done + 1} من ${job.total}. تكدر تقفل الشاشة.`);
+          jobs.set({ ...job, trying: item });
+          await withTimeout(tg.schedule(group, item), CALL);
+        }
+        delete job.trying;
+        job.done++;
+        job.last = item.when;
+        jobs.set(job);
+        if (!sent) await pause(500);
+      }
+    } catch (e) {
+      if (!canRetry(e)) {
+        jobs.clear();
+        throw e;
+      }
+      retryAt = nowSec() + (e.seconds || 0);
+      status(`${explain(e)} نحاول وحدنا بعد شوية.`, true);
+      return;
+    }
+    if (job.done < job.total) {
+      background(`باقي ${job.total - job.done} رسالة، آخر وحدة مجدولة ${time(job.last)}`);
+      status("الجدولة مستمرة بالخلفية. تكدر تقفل الشاشة.");
+    } else {
+      jobs.clear();
+      status(`تمت جدولة ${job.total} رسالة. تكدر تسد التطبيق.`);
+    }
+  });
+}
+window.onTick = continueJob;
+setInterval(continueJob, 120_000);
+
 $("composer").onsubmit = (e) => {
   e.preventDefault();
-  const lines = parseLines($("messages").value);
-  const plan = buildPlan(lines, $("minutes").valueAsNumber, $("repeats").valueAsNumber, nowSec());
-  work(async () => {
-    for (const [i, item] of plan.entries()) {
-      status(`جاري الجدولة ${i + 1} من ${plan.length}. خلي التطبيق مفتوح.`);
-      // وقت قريب جداً يعني إرسال فوري، فنوقف بدلاً من ذلك
-      if (item.when < nowSec() + 15) throw new Error("تأخر الاتصال وفات وقت الرسالة. جدول الباقي من جديد.");
-      await withTimeout(tg.schedule(current(), item), CALL);
-      await pause(500);
-    }
-    $("messages").value = "";
-    status(`تمت جدولة ${plan.length} رسالة. تكدر تسد التطبيق.`);
-  });
+  if (busy || jobs.get()) return;
+  jobs.set(newJob($("group").value, parseLines($("messages").value),
+    $("minutes").valueAsNumber, $("repeats").valueAsNumber, nowSec()));
+  $("messages").value = "";
+  retryAt = 0;
+  continueJob();
+};
+$("jobStop").onclick = () => {
+  jobs.clear();
+  status("توقفت الإضافة. الرسائل المجدولة تبقى، وتكدر تحذفها من القائمة.");
+  render();
 };
 $("composer").oninput = (e) => {
   if (e.target.id === "minutesRange") $("minutes").value = e.target.value;
@@ -251,7 +325,9 @@ $("composer").oninput = (e) => {
 };
 $("group").onchange = refresh;
 $("clear").onclick = () => {
-  if (confirm(`حذف ${queue.length} رسالة مجدولة؟`)) removeItems(queue.map((m) => m.id));
+  if (!confirm(`حذف ${queue.length} رسالة مجدولة؟`)) return;
+  if (jobs.get()?.group === $("group").value) jobs.clear(); // حتى لا يعيد تعبئتها
+  removeItems(queue.map((m) => m.id));
 };
 $("logout").onclick = async () => {
   if (!confirm("تسجيل الخروج من التطبيق؟")) return;
@@ -260,6 +336,7 @@ $("logout").onclick = async () => {
   } catch (e) {
     return status(explain(e), true);
   }
+  jobs.clear();
   store.clear();
   begin();
 };
