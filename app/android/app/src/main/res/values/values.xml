@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">قصيدة</string>
+    <string name="cancel">إلغاء</string>
+    <string name="keys_login">اكتب رقمك مع رمز الدولة، والكود يوصلك داخل التليجرام.</string>
+    <string name="keys_create">عبّينا النموذج. انزل واضغط Create application.</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
     </style>

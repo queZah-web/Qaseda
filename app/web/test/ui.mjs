@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildPlan } from "../src/plan.js";
@@ -18,10 +19,18 @@ page.on("dialog", (d) => d.accept());
 const shot = (n) => shots && page.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
 
 await page.goto(pathToFileURL("dist-mock/index.html").href);
+await shot("setup");
+await page.evaluate((h) => { window.QasedaNative = { fetchKeys: () => window.onKeys(7, h) }; }, "b".repeat(32));
+await page.click("#fetchKeys");
+await page.locator("#ask").waitFor();
+assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.account)), { apiId: 7, apiHash: "b".repeat(32) });
+// الإدخال اليدوي يبقى متاحاً
+await page.evaluate(() => localStorage.clear());
+await page.reload();
+await page.click("summary");
 await page.fill("#apiId", "1");
 await page.fill("#apiHash", "a".repeat(32));
-await shot("setup");
-await page.click("#setup button");
+await page.click("#manual button");
 const answer = async (label, value) => {
   await page.locator("#askLabel", { hasText: label }).waitFor();
   await page.fill("#askInput", value);
@@ -67,5 +76,28 @@ await page.locator("#count", { hasText: "0 من 100" }).waitFor();
 await page.reload();
 await page.locator("#home").waitFor(); // الجلسة محفوظة
 assert.deepEqual(errors, []);
+
+// قراءة المفاتيح من نسخة تقريبية لصفحات my.telegram.org
+const pages = {
+  "/": '<a href="/apps">API development tools</a>',
+  "/auth": '<input id="my_login_phone">',
+  "/apps": `<form id="app_create_form"><input name="app_title"><input name="app_shortname">
+    <input type="radio" name="app_platform" value="android"><button type="submit">Create</button></form>`,
+};
+const site = await browser.newPage();
+await site.route("https://my.telegram.org/**", (r) =>
+  r.fulfill({ contentType: "text/html", body: pages[new URL(r.request().url()).pathname] }));
+const script = readFileSync("src/keys.js", "utf8");
+await site.goto("https://my.telegram.org/auth?to=apps");
+assert.equal((await site.evaluate(script)).state, "login");
+await site.goto("https://my.telegram.org/");
+await Promise.all([site.waitForURL("**/apps"), site.evaluate(script)]);
+assert.equal((await site.evaluate(script)).state, "create");
+assert.match(await site.inputValue('[name="app_shortname"]'), /^[a-z0-9]{5,32}$/);
+assert(await site.isChecked('[value="android"]'));
+pages["/apps"] = `<label>App api_id:</label><div><span><strong>12345</strong></span></div>
+  <label>App api_hash:</label><div><span>${"0a".repeat(16)}</span></div>`;
+await site.reload();
+assert.deepEqual(await site.evaluate(script), { state: "done", apiId: 12345, apiHash: "0a".repeat(16) });
 await browser.close();
 console.log("UI OK");

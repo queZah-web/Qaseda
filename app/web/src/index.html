@@ -15,15 +15,26 @@
 <main>
   <p id="status" role="status">جاري الاتصال…</p>
 
-  <form id="setup" hidden>
-    <h2>ربط التطبيق</h2>
-    <p>مرة وحدة فقط: افتح <a href="https://my.telegram.org">my.telegram.org</a> ثم API development tools، وانسخ الرقمين هنا.</p>
-    <label for="apiId">api_id</label>
-    <input id="apiId" inputmode="numeric" pattern="[0-9]+" dir="ltr" autocomplete="off" required>
-    <label for="apiHash">api_hash</label>
-    <input id="apiHash" pattern="\s*[0-9a-fA-F]{32}\s*" dir="ltr" autocomplete="off" autocapitalize="off" required>
-    <button class="primary">متابعة</button>
-  </form>
+  <section id="setup" class="card" hidden>
+    <h2>تسجيل الدخول</h2>
+    <p>أول مرة فقط، يوصلك كودين داخل التليجرام:</p>
+    <ol>
+      <li>كود لموقع التليجرام الرسمي، حتى يجيب التطبيق مفاتيحك ويمليها وحده.</li>
+      <li>كود لدخول التطبيق.</li>
+    </ol>
+    <button id="fetchKeys" class="primary">ابدأ</button>
+    <details>
+      <summary>عندي المفاتيح وأكتبها بنفسي</summary>
+      <form id="manual">
+        <p>من <a href="https://my.telegram.org">my.telegram.org</a> ثم API development tools.</p>
+        <label for="apiId">api_id</label>
+        <input id="apiId" inputmode="numeric" pattern="[0-9]+" dir="ltr" autocomplete="off" required>
+        <label for="apiHash">api_hash</label>
+        <input id="apiHash" pattern="\s*[0-9a-fA-F]{32}\s*" dir="ltr" autocomplete="off" autocapitalize="off" required>
+        <button class="primary">متابعة</button>
+      </form>
+    </details>
+  </section>
 
   <form id="ask" hidden>
     <h2 id="askTitle"></h2>

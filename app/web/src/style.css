@@ -20,8 +20,11 @@ h2 { font-size: 1.1rem; margin: 0; }
 small { color: var(--muted); font-weight: 400; font-size: .875rem; }
 main { display: grid; gap: 20px; }
 #home { display: grid; gap: 28px; }
-form { background: var(--card); border-radius: 14px; padding: 18px; display: grid; gap: 8px; }
-form p { margin: 0; color: var(--muted); }
+form, .card { background: var(--card); border-radius: 14px; padding: 18px; display: grid; gap: 8px; }
+form p, .card p { margin: 0; color: var(--muted); }
+.card form { padding: 0; }
+.card ol { margin: 0; padding-inline-start: 22px; }
+summary { color: var(--muted); padding: 12px 0; cursor: pointer; }
 label { font-weight: 600; margin-top: 8px; }
 input, select, textarea, button { font: inherit; color: inherit; min-height: 48px; }
 input:not([type=range]), select, textarea {
@@ -42,7 +45,7 @@ a { color: var(--accent); }
 #status { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--card); }
 #status.error { color: var(--danger); }
 ul { list-style: none; margin: 0; padding: 0; }
-li { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
+#list li { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 li time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 li bdi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .empty { color: var(--muted); padding: 10px 0; }

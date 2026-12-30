@@ -241,10 +241,19 @@ $("logout").onclick = async () => {
   store.clear();
   begin();
 };
-$("setup").onsubmit = (e) => {
-  e.preventDefault();
-  store.set({ apiId: Number($("apiId").value), apiHash: $("apiHash").value.trim() });
+function useKeys(apiId, apiHash) {
+  store.set({ apiId, apiHash });
   begin();
+}
+$("manual").onsubmit = (e) => {
+  e.preventDefault();
+  useKeys(Number($("apiId").value), $("apiHash").value.trim());
+};
+// غلاف أندرويد يفتح موقع التليجرام، ثم يستدعي onKeys بالنتيجة
+window.onKeys = useKeys;
+$("fetchKeys").onclick = () => {
+  if (window.QasedaNative) window.QasedaNative.fetchKeys();
+  else status("هذه الميزة تشتغل داخل تطبيق الأندرويد فقط.", true);
 };
 
 begin();

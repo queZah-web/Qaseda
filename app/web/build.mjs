@@ -12,6 +12,7 @@ const mockTelegram = {
 };
 mkdirSync(out, { recursive: true });
 cpSync("src/index.html", `${out}/index.html`);
+cpSync("src/keys.js", `${out}/keys.js`);
 cpSync("src/style.css", `${out}/style.css`);
 await build({
   entryPoints: ["src/main.js"],

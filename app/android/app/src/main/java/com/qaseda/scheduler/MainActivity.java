@@ -8,12 +8,15 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+
+import org.json.JSONObject;
 
 import java.io.IOException;
 
@@ -23,6 +26,8 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
 
     private WebView web;
+    private FrameLayout root;
+    private KeysView keys;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -36,8 +41,10 @@ public class MainActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new Client());
+        // آمن: هذا الـ WebView لا يعرض إلا ملفات التطبيق
+        web.addJavascriptInterface(new Bridge(), "QasedaNative");
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.addView(web);
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -54,8 +61,46 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        closeKeys();
         web.destroy();
         super.onDestroy();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (keys != null) closeKeys();
+        else super.onBackPressed();
+    }
+
+    private void closeKeys() {
+        if (keys == null) return;
+        root.removeView(keys);
+        keys.close();
+        keys = null;
+    }
+
+    private class Bridge {
+        @JavascriptInterface
+        public void fetchKeys() {
+            runOnUiThread(() -> {
+                if (keys != null || isDestroyed()) return;
+                keys = new KeysView(MainActivity.this, new KeysView.Listener() {
+                    @Override
+                    public void onKeys(long apiId, String apiHash) {
+                        closeKeys();
+                        web.evaluateJavascript(
+                                "onKeys(" + apiId + "," + JSONObject.quote(apiHash) + ")", null);
+                    }
+
+                    @Override
+                    public void onCancel() {
+                        closeKeys();
+                    }
+                });
+                root.addView(keys);
+            });
+        }
     }
 
     private class Client extends WebViewClient {
