@@ -28,6 +28,16 @@ const page = await browser.newPage({ viewport: { width: 380, height: 800 }, devi
 page.setDefaultTimeout(8000);
 const go = (p, name) => p.click(`[data-tab="${name}"]`);
 const count = (p, text) => p.locator("#count", { hasText: text }).waitFor({ state: "attached" });
+/** يختار مجموعات الجدولة بالضبط. */
+const target = async (p, ...names) => {
+  await go(p, "new");
+  await p.click("#groupOpen");
+  for (const name of await p.locator("#groupList bdi").allTextContents()) {
+    const b = p.locator("#groupList button").filter({ has: p.getByText(name, { exact: true }) });
+    if ((await b.getAttribute("aria-pressed") === "true") !== names.includes(name)) await b.click();
+  }
+  await p.click("#groupSheet .close");
+};
 const pick = async (p, name) => {
   await p.click("#groupOpen");
   await p.locator("#groupList button", { hasText: name }).click();
@@ -78,6 +88,7 @@ assert(await page.isDisabled("#submit"));
 await page.fill("#repeats", "2");
 await page.click("#submit");
 await page.locator("#status", { hasText: "تمت جدولة 4" }).waitFor();
+await page.locator("#reload:enabled").waitFor();
 assert.deepEqual(await page.locator("#list bdi").allTextContents(), ["/a_b_", "/c", "/a_b_", "/c"]);
 await go(page, "new");
   await page.fill("#messages textarea", "🌙 قصيدة   اليوم 🌙\n\n   سطر بعد فراغ\n@my_user");
@@ -117,8 +128,9 @@ assert.deepEqual(await page.locator("#groupList bdi").allTextContents(), ["مج�
 await page.fill("#groupSearch", "ثانية");
 assert.equal(await page.locator("#groupList bdi").count(), 1);
 await page.click("#groupSheet .close");
-await pick(page, "مجموعة ثانية");
-await count(page, "0 من 100");
+await target(page);
+assert(await page.isDisabled("#submit")); // بدون مجموعة
+await target(page, "مجموعة ثانية");
 await go(page, "new");
   await page.fill("#messages textarea", "/m");
 await page.fill("#repeats", "1");
@@ -206,7 +218,8 @@ assert.deepEqual(errors, []);
           flooded.add(items.length);
           throw { type: "FLOOD_WAIT_2" };
         }
-        if (items.length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
+        if (window.forbid === peer) throw { type: "CHAT_WRITE_FORBIDDEN" };
+        if (items.filter((m) => m.peer === peer).length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
         items.push({ id: next++, random: p.random_id, peer, date: p.schedule_date, message: p.message });
         // وصلت الرسالة لكن ضاع الجواب
         if (window.loseReply) { window.loseReply = false; throw { type: "CONNECTION_FAILED" }; }
@@ -259,13 +272,14 @@ assert.deepEqual(errors, []);
   await app.fill("#minutes", "1");
   await app.click("#submit");
   await app.locator("#status", { hasText: "تمت جدولة رسالتين" }).waitFor();
+  await app.locator("#reload:enabled").waitFor();
   assert.deepEqual(await app.locator("#list bdi").allTextContents(), [FULL, FULL]);
   await go(app, "new");
   await app.fill("#messages textarea", "/no");
   await app.fill("#repeats", "1");
   await app.click("#submit");
   await app.locator("#status.error", { hasText: "صلاحية الكتابة" }).waitFor();
-  assert(await app.isHidden("#job"));
+  assert((await app.locator(".job").count()) === 0);
   await app.locator("#list .item button").first().click();
   await count(app, "1 من 100");
   await app.reload(); // الدخول محفوظ
@@ -306,8 +320,8 @@ assert.deepEqual(errors, []);
   await app.fill("#minutes", "3");
   await app.fill("#repeats", "3");
   await app.click("#submit");
-  await app.locator("#jobText", { hasText: "انجدولت 3 من 6" }).waitFor();
-  await app.locator("#jobStop:enabled").waitFor();
+  await app.locator(".job p", { hasText: "انجدولت 3 من 6" }).waitFor();
+  await app.locator(".job button").waitFor();
   await app.locator("#status", { hasText: "امتلأت الـ 100" }).waitFor();
   assert(shown.at(-1).startsWith("bg:انجدولت 3 من 6"));
   assert(await app.isDisabled("#submit"));
@@ -334,6 +348,55 @@ assert.deepEqual(errors, []);
   assert.deepEqual(job.map((m) => m[0]), ["/x", "/y", "/x", "/y", "/x", "/y"]);
   job.slice(1).forEach((m, i) => assert.equal(m[1] - job[i][1], 180));
   assert.equal(shown.at(-1), "bg:");
+
+  // أكثر من مجموعة: كل وحدة تمتلئ كاملة وبدون تكرار
+  const per = () => fake.evaluate(() => [-6, -5].map((p) =>
+    new Set(items.filter((m) => m.peer === p).map((m) => m.date)).size));
+  const send = async (repeats) => {
+    await fake.evaluate(() => { items = []; });
+    await target(app, "مجموعتي", "مجموعة عضو");
+    if (await app.locator("#messages footer button").count()) await app.click("#messages footer button");
+    await app.fill("#messages textarea", "/multi");
+    await app.fill("#repeats", String(repeats));
+    if (shots && repeats === 100) await app.screenshot({ path: `${shots}/multi-new.png` });
+    await app.click("#submit");
+  };
+  await app.locator("#reload:enabled").waitFor();
+  await send(100);
+  await app.locator("#status", { hasText: "تمت جدولة 200 رسالة في مجموعتين" }).waitFor({ timeout: 30000 });
+  assert.deepEqual(await per(), [100, 100]);
+  assert.equal(await total(), 200);
+  // مجموعة ترفض: الثانية تكمل
+  await fake.evaluate(() => { window.forbid = -6; });
+  await app.locator("#reload:enabled").waitFor();
+  await send(3);
+  await app.locator("#status.error", { hasText: "تمت جدولة 3 رسائل. «مجموعتي»" }).waitFor();
+  assert.deepEqual(await per(), [0, 3]);
+  await fake.evaluate(() => { window.forbid = 0; });
+  // أكثر من 100 لكل مجموعة: جدولين، نوقف واحد والثاني يكمل
+  await app.locator("#reload:enabled").waitFor();
+  await send(102);
+  await app.locator("#status", { hasText: "باقي 4" }).waitFor({ timeout: 30000 });
+  assert.deepEqual(await per(), [100, 100]);
+  assert.equal(await app.locator(".job").count(), 2);
+  if (shots) await app.screenshot({ path: `${shots}/multi-list.png` });
+  await app.locator(".job", { hasText: "مجموعتي" }).locator("button").click();
+  assert.equal(await app.locator(".job").count(), 1);
+  await fake.evaluate(() => { items = items.filter((m, i) => m.peer === -6 ? i > 12 : m.id % 5); });
+  const before = await per();
+  assert(before[1] <= 90);
+  await app.reload();
+  await app.locator("#status", { hasText: "تمت جدولة 102" }).waitFor();
+  assert.deepEqual(await per(), [before[0], before[1] + 2]);
+  assert.equal(shown.at(-1), "bg:");
+  // جدول محفوظ من نسخة 3.0
+  await app.evaluate(() => localStorage.setItem("job", JSON.stringify({ group: "-5", messages: ["/old"], minutes: 5, total: 1, done: 0, last: 0, trying: [], filling: true })));
+  const id = await app.evaluate(() => JSON.parse(localStorage.draft).groups);
+  await app.evaluate((g) => localStorage.setItem("job", JSON.stringify({ ...JSON.parse(localStorage.job), group: g })), id[1]);
+  await app.reload();
+  await app.locator("#status", { hasText: "تمت جدولة رسالة وحدة" }).waitFor();
+  assert.equal(await app.evaluate(() => localStorage.job), undefined);
+
   // الخروج يرجع لشاشة الدخول
   await go(app, "settings");
   await app.locator("#logout:enabled").click();

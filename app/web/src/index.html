@@ -76,7 +76,7 @@
 
   <div id="home" hidden>
     <button id="groupOpen" type="button" class="group cell">
-      <span>المجموعة</span><bdi id="groupName"></bdi><svg><use href="#i-go"/></svg>
+      <span id="groupLabel"></span><bdi id="groupName"></bdi><svg><use href="#i-go"/></svg>
     </button>
 
     <form id="composer" data-pane="new">
@@ -134,13 +134,17 @@
           <p id="next"></p>
         </div>
       </div>
-      <section id="job" class="group" hidden>
-        <div class="pad">
-          <progress id="jobBar" max="100" value="0"></progress>
-          <p id="jobText"></p>
-        </div>
-        <button id="jobStop" class="cell danger">إيقاف الإضافة</button>
-      </section>
+      <div id="jobs"></div>
+      <template id="jobCard">
+        <section class="group job">
+          <div class="pad">
+            <bdi></bdi>
+            <progress max="100" value="0"></progress>
+            <p></p>
+          </div>
+          <button type="button" class="cell danger">إيقاف الإضافة</button>
+        </section>
+      </template>
       <div id="list"></div>
       <button id="clear" class="group cell danger" hidden>حذف كل المجدولة</button>
     </div>
