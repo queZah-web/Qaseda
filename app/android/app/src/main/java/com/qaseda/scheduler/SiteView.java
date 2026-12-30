@@ -1,5 +1,6 @@
 package com.qaseda.scheduler;
 
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.view.Gravity;
 import android.webkit.WebChromeClient;
@@ -34,7 +35,7 @@ class SiteView extends LinearLayout {
         setOrientation(VERTICAL);
         setLayoutDirection(LAYOUT_DIRECTION_RTL);
         setClickable(true);
-        setBackgroundColor(0xFF0B6B4F);
+        setBackgroundColor(activity.getColor(R.color.black));
 
         int pad = Math.round(12 * getResources().getDisplayMetrics().density);
         LinearLayout bar = new LinearLayout(activity);
@@ -46,7 +47,7 @@ class SiteView extends LinearLayout {
         bar.addView(hint, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         Button cancel = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         cancel.setText(R.string.cancel);
-        cancel.setTextColor(0xFFFFFFFF);
+        cancel.setTextColor(activity.getColor(R.color.gold));
         cancel.setOnClickListener(v -> onCancel.run());
         bar.addView(cancel, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         addView(bar);
@@ -91,13 +92,29 @@ class SiteView extends LinearLayout {
         Button retry = new Button(activity);
         retry.setText(R.string.retry);
         retry.setOnClickListener(v -> open());
-        offline.addView(retry);
+        offline.addView(retry, style(retry, false));
         Button vpn = new Button(activity);
         vpn.setText(R.string.vpn_settings);
         vpn.setOnClickListener(v -> activity.openVpnSettings());
-        offline.addView(vpn);
+        offline.addView(vpn, style(vpn, true));
         addView(offline, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
         open();
+    }
+
+    /** زر ذهبي عريض، أو زر نصي إذا كان ثانوياً. */
+    private LayoutParams style(Button button, boolean secondary) {
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(16 * density);
+        shape.setColor(secondary ? 0 : getContext().getColor(R.color.gold));
+        button.setBackground(shape);
+        button.setStateListAnimator(null);
+        button.setAllCaps(false);
+        button.setTextSize(17);
+        button.setTextColor(getContext().getColor(secondary ? R.color.gold : R.color.black));
+        LayoutParams params = new LayoutParams(LayoutParams.MATCH_PARENT, Math.round(54 * density));
+        params.topMargin = Math.round(8 * density);
+        return params;
     }
 
     private boolean isOfficial(Uri url) {

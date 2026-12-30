@@ -13,7 +13,7 @@ export async function connect({ apiId, apiHash, session }) {
     connectionRetries: 5,
     useWSS: true,
     floodSleepThreshold: 0, // نحن نعرض الانتظار للمستخدم
-    deviceModel: "Qaseda",
+    deviceModel: "Miaad",
     ...(window.QasedaNative?.usesMtProxy()
       ? { connection: NativeConnection, networkSocket: NativeSocket }
       : {}),

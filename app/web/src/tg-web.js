@@ -41,7 +41,7 @@ async function call(fn, ...args) {
     if (!r || r.lost) {
       if (++missing > 8) throw new Error("CONNECTION_FAILED");
     } else if ("error" in r) {
-      const flood = /^FLOOD_WAIT_(\d+)/.exec(r.error);
+      const flood = /^(?:FLOOD|SLOWMODE)(?:_PREMIUM)?_WAIT_(\d+)/.exec(r.error);
       throw Object.assign(new Error(r.error), flood ? { seconds: Number(flood[1]) } : {});
     } else if ("value" in r) return r.value;
   }
@@ -78,7 +78,11 @@ export async function login() {
   return "web";
 }
 
-export const logout = () => call((m) => { m.apiManager.logOut(); });
+export async function logout() {
+  await call((m) => { m.apiManager.logOut(); });
+  // ننتظر خروج الموقع فعلاً، حتى لا يدخل من جديد بالحساب القديم
+  for (let i = 0; i < 40 && (await state()) === "in"; i++) await pause(POLL_MS);
+}
 
 /** المجموعات التي يقدر المستخدم يكتب فيها. */
 export const groups = () =>

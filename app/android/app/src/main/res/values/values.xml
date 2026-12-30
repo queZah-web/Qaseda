@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">قصيدة</string>
+    <string name="app_name">ميعاد</string>
     <string name="cancel">إلغاء</string>
     <string name="share_proxy">إضافة بروكسي</string>
     <string name="job_channel">الجدولة بالخلفية</string>
@@ -15,6 +15,8 @@
     <string name="keys_wait">لحظة… إذا ظهر api_id و api_hash وما رجعت وحدك، انسخهم واضغط إلغاء، واكتبهم بنفسك.</string>
     <string name="keys_create">عبّينا النموذج. انزل واضغط Create application.</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F1EA</item>
+        <item name="android:statusBarColor">#F4F1EA</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

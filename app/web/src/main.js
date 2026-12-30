@@ -20,10 +20,27 @@ function withTimeout(promise, seconds) {
 }
 const CALL = 30;
 const OFFLINE = ["TIMEOUT", "CONNECTION_FAILED"];
-const time = (s) =>
-  new Date(s * 1000).toLocaleString("ar-IQ-u-nu-latn", {
-    month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit",
-  });
+/** انقطاع أو خلل مؤقت بسيرفر التليجرام: نعيد المحاولة ولا نلغي الجدول. */
+const isTemporary = (code) =>
+  OFFLINE.includes(code) || /INTERNAL|TIMED?_?OUT|CALL_FAIL|WORKER_BUSY|MSG_WAIT|NETWORK/i.test(code);
+const fmt = (s, options) => new Date(s * 1000).toLocaleString("ar-IQ-u-nu-latn", options);
+const clock = (s) => fmt(s, { hour: "numeric", minute: "2-digit" });
+const dayKey = (s) => new Date(s * 1000).toDateString();
+function day(s) {
+  if (dayKey(s) === dayKey(nowSec())) return "اليوم";
+  if (dayKey(s) === dayKey(nowSec() + 86400)) return "باچر";
+  return fmt(s, { weekday: "long", day: "numeric", month: "long" });
+}
+const time = (s) => (day(s) === "اليوم" ? clock(s) : `${day(s)} ${clock(s)}`);
+const minutesText = (n) =>
+  n === 1 ? "كل دقيقة" : n === 2 ? "كل دقيقتين" : n <= 10 ? `كل ${n} دقايق` : n === 60 ? "كل ساعة" : `كل ${n} دقيقة`;
+function duration(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h && `${h} س`, m && `${m} د`].filter(Boolean).join(" ");
+}
+const messages = (n) => (n === 1 ? "رسالة وحدة" : n === 2 ? "رسالتين" : `${n} ${n <= 10 ? "رسائل" : "رسالة"}`);
+const native = window.QasedaNative;
 
 let tg = webTg; // أو keysTg إذا دخل المستخدم بالمفاتيح
 // الجدول الذي لم يكتمل؛ محفوظ حتى يكمل إذا انغلق التطبيق
@@ -37,6 +54,7 @@ const jobs = {
 };
 const background = (text) => window.QasedaNative?.background?.(text);
 let groups = [];
+let groupId;
 let queue = [];
 let loaded = false; // هل قائمة المجموعة الحالية محمّلة؟
 let shownGroup;
@@ -47,12 +65,66 @@ function status(text, error = false) {
   $("status").hidden = !text;
   $("status").classList.toggle("error", error);
 }
+/** رسالة قصيرة تختفي وحدها. */
+function notice(text) {
+  status(text);
+  setTimeout(() => { if ($("status").textContent === text) status(""); }, 3000);
+}
+$("status").onclick = () => status("");
+
+const TITLES = { new: "جدولة جديدة", list: "المجدولة", settings: "الإعدادات" };
+let tab = "new";
+function showTab(name) {
+  tab = name;
+  $("title").textContent = TITLES[name];
+  $("groupOpen").hidden = name === "settings" || !groups.length;
+  for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== name;
+  if (!groups.length && name === "new") $("composer").hidden = true;
+  for (const b of $("tabs").children) b.ariaCurrent = b.dataset.tab === name ? "page" : null;
+  if (name === "settings") {
+    $("proxyLabel").textContent = native?.proxyLabel?.() || "بدون";
+    $("accountKind").textContent = store.get()?.web ? "Telegram Web" : "المفاتيح";
+  }
+  scrollTo(0, 0);
+}
+for (const b of $("tabs").children) b.onclick = () => {
+  if (!busy && !$("status").classList.contains("error")) status("");
+  showTab(b.dataset.tab);
+};
+$("version").textContent = VERSION;
 
 function view(id) {
-  for (const v of ["setup", "ask", "home", "offline"]) $(v).hidden = v !== id;
-  $("logout").hidden = id !== "home";
-  $("reload").hidden = !["home", "offline"].includes(id);
+  for (const v of ["loading", "setup", "ask", "home", "offline"]) $(v).hidden = v !== id;
+  $("bar").hidden = $("tabs").hidden = id !== "home";
 }
+
+/** نافذة تأكيد. ترجع true إذا وافق المستخدم. */
+function confirmBox(title, text, ok) {
+  $("alertTitle").textContent = title;
+  $("alertText").textContent = text;
+  $("alertOk").textContent = ok;
+  $("alert").showModal();
+  return new Promise((resolve) => {
+    $("alertOk").onclick = () => { $("alert").close("ok"); };
+    $("alertCancel").onclick = () => { $("alert").close(""); };
+    $("alert").onclose = () => {
+      resolve($("alert").returnValue === "ok");
+      $("alert").returnValue = "";
+    };
+  });
+}
+for (const sheet of document.querySelectorAll(".sheet")) {
+  sheet.querySelector(".close").onclick = () => sheet.close();
+  sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
+}
+/** زر الرجوع بالأندرويد. يرجع true إذا أغلق شيئاً. */
+window.onBack = () => {
+  const open = [...document.querySelectorAll("dialog[open]")].pop();
+  if (open) open.close();
+  else if (!$("home").hidden && tab !== "new") showTab("new");
+  else return false;
+  return true;
+};
 
 const ERRORS = {
   PHONE_NUMBER_INVALID: "رقم الهاتف غير صحيح. اكتبه مع رمز الدولة، مثل ‎+964…",
@@ -102,7 +174,7 @@ async function begin() {
     return view("setup");
   }
   tg = account.web ? webTg : keysTg;
-  view(null);
+  view("loading");
   status("جاري الاتصال…");
   try {
     if (!(await withTimeout(tg.connect(account), 30))) {
@@ -120,48 +192,88 @@ async function begin() {
     }
     groups = await withTimeout(tg.groups(), CALL);
   } catch (e) {
-    if (OFFLINE.includes(e?.message)) {
-      status("");
+    if (OFFLINE.includes(e?.message) || store.get()?.session) {
+      status(OFFLINE.includes(e?.message) ? "" : explain(e), true);
       return view("offline"); // المفاتيح والدخول يبقون محفوظين
     }
-    if (!store.get()?.session) {
-      store.clear();
-      view("setup");
-    }
+    store.clear();
+    view("setup");
     if (!$("status").classList.contains("error")) status(explain(e), true);
     return;
   }
   view("home");
-  if (!groups.length) {
-    $("composer").hidden = true;
-    return status("ما لقينا مجموعة تكدر تكتب بيها.", true);
-  }
-  $("composer").hidden = false;
-  showGroups();
   status("");
   const job = jobs.get();
-  if (job && !groups.some((g) => g.id === job.group)) jobs.clear();
-  else if (job) $("group").value = job.group;
+  setGroups(job?.group || draft.get().group);
+  if (!groups.length) return;
+  if (job && groupId !== job.group) jobs.clear(); // خرج من المجموعة
   await refresh();
+  if (jobs.get()) showTab("list");
   continueJob();
 }
 
-function showGroups() {
-  const selected = $("group").value;
-  $("group").replaceChildren(
-    ...[["مجموعات تديرها", true], ["مجموعات أنت عضو بيها", false]].flatMap(([label, admin]) => {
-      const some = groups.filter((g) => g.admin === admin);
-      if (!some.length) return [];
-      const box = document.createElement("optgroup");
-      box.label = label;
-      box.append(...some.map((g) => new Option(g.name, g.id)));
-      return [box];
-    })
-  );
-  if (groups.some((g) => g.id === selected)) $("group").value = selected;
+/** يحدّث المجموعات ويختار `wanted` إذا موجودة. */
+function setGroups(wanted) {
+  groups.sort((a, b) => b.admin - a.admin); // التي يديرها أولاً
+  groupId = (groups.find((g) => g.id === wanted) || groups[0])?.id;
+  $("groupName").textContent = current()?.name || "";
+  showTab(tab);
+  if (!groups.length) status("ما لقينا مجموعة تكدر تكتب بيها. انضم لمجموعة من التليجرام واضغط تحديث.", true);
 }
 
-const current = () => groups.find((g) => g.id === $("group").value);
+function showGroupList() {
+  const query = $("groupSearch").value.trim().toLowerCase();
+  const found = groups.filter((g) => g.name.toLowerCase().includes(query));
+  $("groupList").replaceChildren(...[["تديرها", true], ["عضو بيها", false]].flatMap(([label, admin]) => {
+    const some = found.filter((g) => g.admin === admin);
+    if (!some.length) return [];
+    const title = document.createElement("h3");
+    title.textContent = label;
+    const box = document.createElement("div");
+    box.className = "group";
+    box.append(...some.map((g) => {
+      const b = document.createElement("button");
+      b.className = "cell";
+      const name = document.createElement("bdi");
+      name.textContent = g.name;
+      b.append(name);
+      if (g.id === groupId) b.append(icon("check"));
+      b.onclick = () => {
+        $("groupSheet").close();
+        if (g.id === groupId) return;
+        groupId = g.id;
+        $("groupName").textContent = g.name;
+        saveDraft();
+        refresh();
+      };
+      return b;
+    }));
+    return [title, box];
+  }));
+  if (!found.length) $("groupList").replaceChildren(emptyText("ماكو مجموعة بهذا الاسم."));
+}
+$("groupSearch").oninput = showGroupList;
+$("groupOpen").onclick = () => {
+  $("groupSearch").value = "";
+  showGroupList();
+  $("groupSheet").showModal();
+};
+
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+function emptyText(text) {
+  const p = document.createElement("p");
+  p.className = "empty";
+  p.textContent = text;
+  return p;
+}
+
+const current = () => groups.find((g) => g.id === groupId);
 
 /** المجدولة التي لم يحن وقتها. */
 const pending = async (group) =>
@@ -169,6 +281,7 @@ const pending = async (group) =>
 
 async function refresh() {
   const group = current();
+  if (!group) return;
   if (group.id !== shownGroup) { // لا نفرّغ القائمة عند تحديث نفس المجموعة
     shownGroup = group.id;
     loaded = false;
@@ -187,56 +300,85 @@ async function refresh() {
 }
 
 function render() {
-  $("count").textContent = loaded ? `${queue.length} من ${MAX_SCHEDULED}` : "";
-  $("clear").hidden = !queue.length;
-  if (queue.length) {
-    $("list").replaceChildren(...queue.map((m) => {
-      const li = document.createElement("li");
+  $("count").textContent = loaded ? `${queue.length} من ${MAX_SCHEDULED}` : "…";
+  $("ring").style.strokeDasharray = `${queue.length} 100`;
+  $("next").textContent = queue.length
+    ? `الجاية ${time(queue[0].when)}، والأخيرة ${time(queue.at(-1).when)}`
+    : loaded ? "ماكو شي مجدول" : "جاري التحميل";
+  $("badge").textContent = queue.length;
+  $("badge").hidden = $("clear").hidden = !queue.length;
+  const days = [];
+  for (const m of queue) {
+    if (!days.length || dayKey(days.at(-1)[0].when) !== dayKey(m.when)) days.push([]);
+    days.at(-1).push(m);
+  }
+  $("list").replaceChildren(...days.flatMap((items) => {
+    const title = document.createElement("h3");
+    title.textContent = day(items[0].when);
+    const box = document.createElement("div");
+    box.className = "group";
+    box.append(...items.map((m) => {
+      const row = document.createElement("div");
       const t = document.createElement("time");
       const b = document.createElement("bdi");
       const x = document.createElement("button");
-      t.textContent = time(m.when);
+      row.className = "cell item";
+      t.textContent = clock(m.when);
       b.textContent = m.text;
-      x.textContent = "حذف";
-      x.className = "link danger";
+      b.onclick = () => row.classList.toggle("open");
+      x.className = "danger";
+      x.setAttribute("aria-label", `حذف رسالة ${clock(m.when)}`);
+      x.append(icon("trash"));
       x.disabled = busy;
       x.onclick = () => removeItems([m.id]);
-      li.append(t, b, x);
-      return li;
+      row.append(t, b, x);
+      return row;
     }));
-  } else {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = loaded ? "ماكو رسائل مجدولة بهذه المجموعة." : "جاري التحميل…";
-    $("list").replaceChildren(li);
-  }
+    return [title, box];
+  }));
   summarize();
 }
 
 /** يضيف خانة رسالة. كل خانة رسالة كاملة، مهما كان عدد أسطرها. */
-function addMessage() {
+function addMessage(text = "") {
   const box = document.createElement("div");
   const input = document.createElement("textarea");
-  input.rows = 5;
+  const foot = document.createElement("footer");
+  const size = document.createElement("small");
   input.dir = "auto";
   input.maxLength = 4096; // حد التليجرام للرسالة
   input.setAttribute("aria-labelledby", "messagesLabel");
-  input.placeholder = "الصق رسالتك كاملة هنا";
-  box.append(input);
+  input.placeholder = "اكتب رسالتك أو الصقها كاملة";
+  input.value = text;
+  const count = () => { size.textContent = `${input.value.length} / 4096`; };
+  input.addEventListener("input", count);
+  count();
+  foot.append(size);
   if ($("messages").children.length) {
     const x = document.createElement("button");
     x.type = "button";
-    x.className = "link danger";
-    x.textContent = "حذف هذه الرسالة";
+    x.className = "danger";
+    x.textContent = "حذف";
     x.onclick = () => {
       box.remove();
+      saveDraft();
       summarize();
     };
-    box.append(x);
+    foot.append(x);
   }
+  box.append(input, foot);
   $("messages").append(box);
   return input;
 }
+
+// المسودة محفوظة، حتى لا يضيع المكتوب إذا انغلق التطبيق
+const draft = { get: () => JSON.parse(localStorage.getItem("draft") || "{}") };
+const saveDraft = () => localStorage.setItem("draft", JSON.stringify({
+  group: groupId,
+  texts: [...$("messages").querySelectorAll("textarea")].map((t) => t.value),
+  minutes: $("minutes").value,
+  repeats: $("repeats").value,
+}));
 const messageTexts = () =>
   [...$("messages").querySelectorAll("textarea")].map((t) => t.value).filter((t) => t.trim());
 
@@ -245,24 +387,35 @@ function summarize() {
   const repeats = $("repeats").valueAsNumber;
   const minutes = $("minutes").valueAsNumber;
   const total = lines.length * repeats;
-  let ok = false;
-  let text = "";
-  if (lines.length && $("composer").checkValidity()) {
-    if (total > MAX_TOTAL) text = `المجموع ${total} رسالة، والحد ${MAX_TOTAL}. قلل التكرار.`;
-    else {
-      ok = true;
-      text = `المجموع ${total}، والأخيرة ${time(nowSec() + total * minutes * 60)}`;
-      if (total > MAX_SCHEDULED - queue.length)
-        text += ". أكثر من حد التليجرام، فالتطبيق يضيف الباقي وحده بالخلفية.";
-    }
-  }
   const job = jobs.get();
+  const valid = $("composer").checkValidity();
+  let text = "";
+  if (job) text = "اكو جدول بعده ما كمل. تابعه من «المجدولة».";
+  else if (!valid) text = "الفاصل من 1 إلى 60 دقيقة، والتكرار من 1 إلى 500.";
+  else if (total > MAX_TOTAL) text = `الحد ${MAX_TOTAL} رسالة. قلل التكرار.`;
+  else if (total > MAX_SCHEDULED - queue.length)
+    text = "التليجرام يقبل 100 بالمرة، والباقي يضيفه التطبيق وحده. خلي التطبيق والـ VPN شغالين.";
+  const ok = !job && valid && total > 0 && total <= MAX_TOTAL;
+  $("totals").hidden = !ok;
+  if (ok) {
+    $("totalCount").textContent = total;
+    $("totalTime").textContent = duration(total * minutes);
+    $("totalEnd").textContent = time(nowSec() + total * minutes * 60);
+  }
+  $("minutesText").textContent = $("minutes").checkValidity() ? minutesText(minutes) : "";
+  for (const b of document.querySelectorAll("[data-repeats]"))
+    b.classList.toggle("on", Number(b.dataset.repeats) === repeats);
   $("job").hidden = !job;
-  if (job) $("jobText").textContent =
-    `باقي ${remaining(job)} من ${job.total} رسالة. يضيفها التطبيق وحده، فلا تسده من قائمة التطبيقات.`;
+  if (job) {
+    const added = job.total - remaining(job);
+    $("jobBar").value = (added / job.total) * 100;
+    $("jobText").textContent = `انجدولت ${added} من ${job.total}. لا تمسح التطبيق من القائمة حتى تكمل.`;
+  }
   $("summary").textContent = text;
-  $("submit").disabled = !ok || !loaded || busy || Boolean(job);
-  $("clear").disabled = $("group").disabled = $("logout").disabled = $("proxyOpen").disabled = $("reload").disabled = busy;
+  $("submit").disabled = !ok || !loaded || busy;
+  $("clear").disabled = $("groupOpen").disabled = $("logout").disabled = $("reload").disabled = busy;
+  for (const b of document.querySelectorAll(".openProxy")) b.disabled = busy;
+  $("reload").classList.toggle("spin", busy);
 }
 
 async function work(fn) {
@@ -285,7 +438,7 @@ async function work(fn) {
 const removeItems = (ids) =>
   work(async () => {
     await withTimeout(tg.remove(current(), ids), CALL);
-    status("تم الحذف.");
+    notice("تم الحذف ✓");
   });
 
 const codeOf = (e) => e?.errorMessage || e?.message;
@@ -337,6 +490,7 @@ function continueJob() {
           status(`جاري الجدولة: ${added()} من ${job.total}. تكدر تقفل الشاشة.`);
           const batch = takeBatch(job, free, nowSec(), size);
           save();
+          summarize();
           const results = await Promise.allSettled(batch.map((item) => send(group, item)));
           const failed = batch.filter((_, i) => results[i].status === "rejected");
           job.trying = job.trying.filter((m) => !batch.includes(m) || failed.includes(m));
@@ -370,7 +524,7 @@ function continueJob() {
           return;
         }
         await countdown(error.seconds + 1, "التليجرام طلب الانتظار.");
-      } else if (OFFLINE.includes(codeOf(error))) {
+      } else if (isTemporary(codeOf(error))) {
         if (++tries > MAX_TRIES) {
           status("انقطع الاتصال. تأكد من الـ VPN أو البروكسي، ونحاول وحدنا بعد دقيقتين.", true);
           return;
@@ -387,7 +541,7 @@ function continueJob() {
       status(`امتلأت الـ 100 ✓ باقي ${remaining(job)}، ونضيفها وحدنا لما ينزل العدد إلى ${REFILL_AT}.`);
     } else {
       jobs.clear();
-      status(`تمت جدولة ${job.total} رسالة. تكدر تسد التطبيق.`);
+      status(`تمت جدولة ${messages(job.total)}. تكدر تسد التطبيق.`);
     }
   });
 }
@@ -395,14 +549,13 @@ window.onTick = continueJob;
 setInterval(continueJob, 120_000);
 
 $("reload").onclick = async () => {
-  if ($("home").hidden) return location.reload();
   if (busy) return;
   status("جاري التحديث…");
   let failure;
   await work(async () => {
     try {
       groups = await withTimeout(tg.groups(), CALL);
-      showGroups();
+      setGroups(groupId);
     } catch (e) {
       failure = e;
     }
@@ -412,23 +565,41 @@ $("reload").onclick = async () => {
     return location.reload();
   }
   if (failure) return status(explain(failure), true);
-  if ($("status").textContent === "جاري التحديث…") status("تم التحديث ✓");
-  retryAt = 0;
+  if ($("status").textContent === "جاري التحديث…") notice("تم التحديث ✓");
   continueJob();
 };
 
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   if (busy || jobs.get()) return;
-  jobs.set(newJob($("group").value, messageTexts(),
+  jobs.set(newJob(groupId, messageTexts(),
     $("minutes").valueAsNumber, $("repeats").valueAsNumber, nowSec()));
-  $("messages").replaceChildren();
-  addMessage();
   retryAt = 0;
+  showTab("list");
   continueJob();
 };
 $("addMessage").onclick = () => addMessage().focus();
-addMessage();
+{
+  const { texts, minutes, repeats } = draft.get();
+  for (const t of texts?.length ? texts : [""]) addMessage(t);
+  if (minutes) $("minutes").value = $("minutesRange").value = minutes;
+  if (repeats) $("repeats").value = repeats;
+}
+for (const b of document.querySelectorAll("[data-step]")) b.onclick = () => {
+  const input = $(b.dataset.for);
+  const next = (input.valueAsNumber || 0) + Number(b.dataset.step);
+  input.value = Math.min(Math.max(next, input.min), input.max);
+  changed();
+};
+for (const b of document.querySelectorAll("[data-repeats]")) b.onclick = () => {
+  $("repeats").value = b.dataset.repeats;
+  changed();
+};
+function changed() {
+  if ($("minutes").checkValidity()) $("minutesRange").value = $("minutes").value;
+  saveDraft();
+  summarize();
+}
 $("jobStop").onclick = () => {
   stopped = true;
   jobs.clear();
@@ -437,17 +608,16 @@ $("jobStop").onclick = () => {
 };
 $("composer").oninput = (e) => {
   if (e.target.id === "minutesRange") $("minutes").value = e.target.value;
-  if (e.target.id === "minutes" && e.target.checkValidity()) $("minutesRange").value = e.target.value;
-  summarize();
+  changed();
 };
-$("group").onchange = refresh;
-$("clear").onclick = () => {
-  if (!confirm(`حذف ${queue.length} رسالة مجدولة؟`)) return;
-  if (jobs.get()?.group === $("group").value) jobs.clear(); // حتى لا يعيد تعبئتها
+$("clear").onclick = async () => {
+  if (!(await confirmBox("حذف كل المجدولة؟", `راح نحذف ${messages(queue.length)} من «${current().name}».`, "حذف"))) return;
+  if (jobs.get()?.group === groupId) jobs.clear(); // حتى لا يعيد تعبئتها
   removeItems(queue.map((m) => m.id));
 };
 $("logout").onclick = async () => {
-  if (!confirm("تسجيل الخروج من التطبيق؟")) return;
+  if (!(await confirmBox("تسجيل الخروج؟", "الرسائل المجدولة تبقى وتنرسل بوقتها.", "خروج"))) return;
+  status("جاري الخروج…");
   try {
     await withTimeout(tg.logout(), CALL);
   } catch (e) {
@@ -455,6 +625,7 @@ $("logout").onclick = async () => {
   }
   jobs.clear();
   store.clear();
+  tab = "new";
   begin();
 };
 function useKeys(apiId, apiHash) {
@@ -476,7 +647,6 @@ $("fetchKeys").onclick = () => {
   if (window.QasedaNative) window.QasedaNative.fetchKeys();
   else status("هذه الميزة تشتغل داخل تطبيق الأندرويد فقط.", true);
 };
-const native = window.QasedaNative;
 const PROXY = {
   ok: "البروكسي يشتغل وانحفظ ✓",
   off: "توقف البروكسي.",
@@ -490,8 +660,7 @@ function showProxy(text) {
   $("proxyOff").hidden = !label;
   if (text) $("proxyText").value = text;
   $("proxyResult").textContent = "";
-  $("proxy").hidden = false;
-  $("proxy").scrollIntoView();
+  if (!$("proxy").open) $("proxy").showModal();
 }
 function proxyWaiting(on) {
   for (const id of ["proxySave", "proxyOff", "proxyClose"]) $(id).disabled = on;
@@ -499,6 +668,11 @@ function proxyWaiting(on) {
 window.onProxy = (result) => {
   proxyWaiting(false);
   $("proxyResult").textContent = PROXY[result];
+  if (result === "ok" && store.get()?.web && native.proxyLabel().startsWith("MTProto")) {
+    $("proxyResult").textContent =
+      "البروكسي يشتغل، بس نوع MTProto يفيد الدخول بالمفاتيح فقط. دخولك الحالي يحتاج VPN أو SOCKS5.";
+    return;
+  }
   // نعيد الاتصال حتى يمر من الطريق الجديد
   if (result === "ok" || result === "off") setTimeout(() => location.reload(), 1500);
 };
@@ -507,23 +681,26 @@ window.onShared = () => {
   const text = native.takeShared();
   if (text) showProxy(text);
 };
-$("proxy").onsubmit = (e) => {
+$("proxyForm").onsubmit = (e) => {
   e.preventDefault();
   proxyWaiting(true);
   $("proxyResult").textContent = "جاري الفحص…";
-  native.setProxy($("proxyText").value, $("proxyKind").value === "http");
+  native.setProxy($("proxyText").value, $("proxyForm").elements.kind.value === "http");
 };
 $("proxyOff").onclick = () => {
   proxyWaiting(true);
   native.clearProxy();
 };
-$("proxyClose").onclick = () => { $("proxy").hidden = true; };
-$("proxyOpen").onclick = () => showProxy();
-$("proxyOpen").hidden = !native;
+for (const b of document.querySelectorAll(".openProxy")) {
+  b.hidden = !native;
+  b.onclick = () => showProxy();
+}
 if (native) window.onShared();
 
 $("retry").onclick = () => location.reload();
-$("openVpn").hidden = !native;
-$("openVpn").onclick = () => window.QasedaNative.openVpnSettings();
+for (const b of document.querySelectorAll(".openVpn")) {
+  b.hidden = !native;
+  b.onclick = () => native.openVpnSettings();
+}
 
 begin();

@@ -7,6 +7,7 @@
     "test": "node build.mjs --mock && node test/ui.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/vazirmatn": "^6.0.1",
     "big-integer": "^1.6.52",
     "telegram": "^2.26.22"
   },

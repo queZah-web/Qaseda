@@ -26,9 +26,14 @@ const shots = process.env.SHOTS;
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 380, height: 800 }, deviceScaleFactor: 2 });
 page.setDefaultTimeout(8000);
+const go = (p, name) => p.click(`[data-tab="${name}"]`);
+const count = (p, text) => p.locator("#count", { hasText: text }).waitFor({ state: "attached" });
+const pick = async (p, name) => {
+  await p.click("#groupOpen");
+  await p.locator("#groupList button", { hasText: name }).click();
+};
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
-page.on("dialog", (d) => d.accept());
 const shot = (n) => shots && page.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
 
 // نفس عنوان التطبيق الحقيقي؛ التخزين غير ثابت مع file://
@@ -60,10 +65,11 @@ await page.locator("#status.error", { hasText: "الكود غير صحيح" }).w
 await answer("الكود", "12345");
 await answer("كلمة السر", "x");
 
-await page.locator("#count", { hasText: "0 من 100" }).waitFor();
-await page.click("#addMessage")
+await count(page, "0 من 100");
+await page.click("#addMessage");
 await page.locator("#messages textarea").nth(1).fill("/c");
-await page.fill("#messages textarea", "/a_b_");
+await go(page, "new");
+  await page.fill("#messages textarea", "/a_b_");
 await page.fill("#minutes", "61");
 assert(await page.isDisabled("#submit"));
 await page.fill("#minutes", "1");
@@ -73,28 +79,56 @@ await page.fill("#repeats", "2");
 await page.click("#submit");
 await page.locator("#status", { hasText: "تمت جدولة 4" }).waitFor();
 assert.deepEqual(await page.locator("#list bdi").allTextContents(), ["/a_b_", "/c", "/a_b_", "/c"]);
-await page.fill("#messages textarea", "🌙 قصيدة   اليوم 🌙\n\n   سطر بعد فراغ\n@my_user");
-await shot("home");
-await page.emulateMedia({ colorScheme: "dark" });
-await shot("home-dark");
+await go(page, "new");
+  await page.fill("#messages textarea", "🌙 قصيدة   اليوم 🌙\n\n   سطر بعد فراغ\n@my_user");
+await page.click('#messages footer button'); // حذف الرسالة الثانية
+await page.click('[data-repeats="100"]');
+await page.click('[data-for="minutes"][data-step="1"]');
+assert.equal(await page.inputValue("#minutesRange"), "2");
+assert.equal(await page.textContent("#totalCount"), "100");
+for (const scheme of ["dark", "light"]) {
+  await page.emulateMedia({ colorScheme: scheme });
+  for (const name of ["new", "list", "settings"]) {
+    await go(page, name);
+    await shot(`${name}-${scheme}`);
+  }
+}
+await go(page, "new");
+await page.click("#groupOpen");
+await shot("groups");
+assert.equal(await page.evaluate(() => window.onBack()), true); // زر الرجوع يسد النافذة
+assert(await page.isHidden("#groupSheet"));
+assert.equal(await page.evaluate(() => window.onBack()), false);
+await go(page, "list");
 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 380);
 
-await page.locator("#list button").first().click();
-await page.locator("#count", { hasText: "3 من 100" }).waitFor();
+await page.locator("#list .item button").first().click();
+await count(page, "3 من 100");
 await page.locator("#clear:enabled").click();
-await page.locator("#count", { hasText: "0 من 100" }).waitFor();
+await shot("alert");
+await page.click("#alertCancel");
+assert.equal(await page.locator("#list .item").count(), 3);
+await page.click("#clear");
+await page.click("#alertOk");
+await count(page, "0 من 100");
 // مجموعة هو عضو فيها فقط
-assert.deepEqual(await page.locator("#group optgroup").evaluateAll((g) => g.map((x) => x.textContent)), ["مجموعتي", "مجموعة ثانية"]);
-await page.selectOption("#group", "2");
-await page.locator("#count", { hasText: "0 من 100" }).waitFor();
-await page.fill("#messages textarea", "/m");
+await page.click("#groupOpen");
+assert.deepEqual(await page.locator("#groupList bdi").allTextContents(), ["مجموعتي", "مجموعة ثانية"]);
+await page.fill("#groupSearch", "ثانية");
+assert.equal(await page.locator("#groupList bdi").count(), 1);
+await page.click("#groupSheet .close");
+await pick(page, "مجموعة ثانية");
+await count(page, "0 من 100");
+await go(page, "new");
+  await page.fill("#messages textarea", "/m");
 await page.fill("#repeats", "1");
 await page.click("#submit");
-await page.locator("#count", { hasText: "1 من 100" }).waitFor();
-await page.selectOption("#group", "1");
-await page.locator("#count", { hasText: "0 من 100" }).waitFor();
+await count(page, "1 من 100");
+await pick(page, "مجموعتي");
+await count(page, "0 من 100");
 await page.reload();
-await page.locator("#home").waitFor(); // الجلسة محفوظة
+await page.locator("#home").waitFor(); // الجلسة محفوظة، والمسودة أيضاً
+assert.equal(await page.inputValue("#messages textarea"), "/m");
 // بدون VPN: رسالة واضحة، والدخول ما ينحذف
 await page.evaluate(() => localStorage.setItem("offline", "1"));
 await page.reload();
@@ -130,10 +164,12 @@ await page.fill("#proxyText", link);
 await Promise.all([page.waitForEvent("load"), page.click("#proxySave")]);
 await page.locator("#home").waitFor();
 assert(await page.isHidden("#proxy"));
-await page.click("#proxyOpen");
+await go(page, "settings");
+await page.locator("[data-pane=settings] .openProxy").click();
 await page.locator("#proxyNow", { hasText: "1.2.3.4:1080" }).waitFor();
 await Promise.all([page.waitForEvent("load"), page.click("#proxyOff")]);
-await page.click("#proxyOpen");
+await go(page, "settings");
+await page.locator("[data-pane=settings] .openProxy").click();
 assert(await page.isHidden("#proxyOff"));
 
 assert.deepEqual(errors, []);
@@ -191,7 +227,6 @@ assert.deepEqual(errors, []);
   const app = await context.newPage();
   app.setDefaultTimeout(8000);
   app.on("pageerror", (e) => errors.push(e.message));
-  app.on("dialog", (d) => d.accept());
   await app.route(`${ORIGIN}/**`, (r) =>
     r.fulfill({ path: `dist-mock${new URL(r.request().url()).pathname}` }));
   const shown = [];
@@ -212,30 +247,37 @@ assert.deepEqual(errors, []);
   await app.locator("#setup").waitFor();
   await app.click("#webLogin");
   await fake.evaluate(() => { rootScope.myId = 42; }); // المستخدم دخل
-  await app.locator("#count", { hasText: "0 من 100" }).waitFor();
+  await count(app, "0 من 100");
   assert.equal(shown.at(-1), "hide");
-  assert.deepEqual(await app.locator("#group option").allTextContents(), ["مجموعتي", "مجموعة عضو"]);
+  await app.click("#groupOpen");
+  assert.deepEqual(await app.locator("#groupList bdi").allTextContents(), ["مجموعتي", "مجموعة عضو"]);
+  await app.click("#groupSheet .close");
   const FULL = "✦ كلام   بفراغات ✦\n\n   سطر ثاني\n@my_user '\"</script>";
+  await go(app, "new");
   await app.fill("#messages textarea", FULL);
   await app.fill("#repeats", "2");
   await app.fill("#minutes", "1");
   await app.click("#submit");
-  await app.locator("#status", { hasText: "تمت جدولة 2" }).waitFor();
+  await app.locator("#status", { hasText: "تمت جدولة رسالتين" }).waitFor();
   assert.deepEqual(await app.locator("#list bdi").allTextContents(), [FULL, FULL]);
+  await go(app, "new");
   await app.fill("#messages textarea", "/no");
   await app.fill("#repeats", "1");
   await app.click("#submit");
   await app.locator("#status.error", { hasText: "صلاحية الكتابة" }).waitFor();
   assert(await app.isHidden("#job"));
-  await app.locator("#list button").first().click();
-  await app.locator("#count", { hasText: "1 من 100" }).waitFor();
+  await app.locator("#list .item button").first().click();
+  await count(app, "1 من 100");
   await app.reload(); // الدخول محفوظ
-  await app.locator("#count", { hasText: "1 من 100" }).waitFor();
+  await count(app, "1 من 100");
 
   // 100 رسالة مع تأخير شبكة ثانية كاملة لكل رسالة
+  await go(app, "list");
   await app.click("#clear");
-  await app.locator("#count", { hasText: "0 من 100" }).waitFor();
+  await app.click("#alertOk");
+  await count(app, "0 من 100");
   await fake.evaluate(() => { window.delay = 1000; window.floodEvery = 30; window.loseReply = true; });
+  await go(app, "new");
   await app.fill("#messages textarea", "/fast");
   await app.fill("#minutes", "1");
   await app.fill("#repeats", "100");
@@ -249,34 +291,36 @@ assert.deepEqual(errors, []);
   assert(shown.some((x) => x.startsWith("bg:انجدولت 9")));
   await fake.evaluate(() => { items = []; });
   await app.reload();
-  await app.locator("#count", { hasText: "0 من 100" }).waitFor();
+  await count(app, "0 من 100");
 
   // أكثر من 100: يعبّي الأماكن، ينتظر، ثم يكمل بالخلفية
   await fake.evaluate(() => {
     for (let i = 0; i < 97; i++)
       items.push({ id: next++, peer: -6, date: Date.now() / 1000 + 1e5, message: "old" });
   });
+  await go(app, "new");
   await app.click("#addMessage");
   await app.locator("#messages textarea").nth(1).fill("/y");
+  await go(app, "new");
   await app.fill("#messages textarea", "/x");
   await app.fill("#minutes", "3");
   await app.fill("#repeats", "3");
   await app.click("#submit");
-  await app.locator("#jobText", { hasText: "باقي 3 من 6" }).waitFor();
+  await app.locator("#jobText", { hasText: "انجدولت 3 من 6" }).waitFor();
   await app.locator("#jobStop:enabled").waitFor();
   await app.locator("#status", { hasText: "امتلأت الـ 100" }).waitFor();
   assert(shown.at(-1).startsWith("bg:انجدولت 3 من 6"));
   assert(await app.isDisabled("#submit"));
-  const count = () => fake.evaluate(() => items.length);
+  const total = () => fake.evaluate(() => items.length);
   const drop = (n) => fake.evaluate((n) => { // انرسلت n رسالة
     for (let i = 0; i < n; i++) items.splice(items.findIndex((m) => m.message === "old"), 1);
   }, n);
   await app.locator("#reload:enabled").waitFor();
   await drop(9); // 91: لا يضيف بعد
   await app.click("#reload");
-  await app.locator("#count", { hasText: "91 من 100" }).waitFor();
+  await count(app, "91 من 100");
   await app.waitForTimeout(700);
-  assert.equal(await count(), 91);
+  assert.equal(await total(), 91);
   // 90 والاتصال مقطوع، ثم رجع
   await drop(1);
   await fake.evaluate(() => { window.offline = true; });
@@ -290,6 +334,11 @@ assert.deepEqual(errors, []);
   assert.deepEqual(job.map((m) => m[0]), ["/x", "/y", "/x", "/y", "/x", "/y"]);
   job.slice(1).forEach((m, i) => assert.equal(m[1] - job[i][1], 180));
   assert.equal(shown.at(-1), "bg:");
+  // الخروج يرجع لشاشة الدخول
+  await go(app, "settings");
+  await app.locator("#logout:enabled").click();
+  await app.click("#alertOk");
+  await app.locator("#setup").waitFor();
   assert.deepEqual(errors, []);
 }
 

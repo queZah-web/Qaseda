@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -11,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -54,6 +56,7 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.addView(web);
+        applyColors();
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets i = insets.getInsets(
@@ -71,6 +74,27 @@ public class MainActivity extends Activity {
         worker.execute(() -> proxy.restore(() -> runOnUiThread(() -> {
             if (!isDestroyed()) web.loadUrl("https://" + HOST + "/index.html");
         })));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        applyColors();
+    }
+
+    /** ألوان الوضع الفاتح أو الداكن حول الواجهة. */
+    private void applyColors() {
+        int color = getColor(R.color.bg);
+        web.setBackgroundColor(color);
+        root.setBackgroundColor(color);
+        getWindow().setStatusBarColor(color);
+        if (Build.VERSION.SDK_INT < 30) return;
+        getWindow().setNavigationBarColor(color);
+        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        WindowInsetsController controller = getWindow().getDecorView().getWindowInsetsController();
+        if (controller != null)
+            controller.setSystemBarsAppearance(getResources().getBoolean(R.bool.light) ? bars : 0, bars);
     }
 
     private boolean readShared(Intent intent) {
@@ -121,7 +145,10 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (keys != null) closeKeys();
         else if (telegramShown()) cancelTelegram();
-        else moveTaskToBack(true); // لا نغلق التطبيق، حتى لا تتوقف الجدولة
+        else web.evaluateJavascript("Boolean(window.onBack && onBack())", closed -> {
+            // لا نغلق التطبيق، حتى لا تتوقف الجدولة
+            if (!"true".equals(closed) && !isDestroyed()) moveTaskToBack(true);
+        });
     }
 
     private void closeKeys() {

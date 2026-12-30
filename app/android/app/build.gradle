@@ -7,8 +7,8 @@ android {
         applicationId "com.qaseda.scheduler"
         minSdk 26
         targetSdk 35
-        versionCode 12
-        versionName "2.1"
+        versionCode 13
+        versionName "3.0"
     }
     // الواجهة تُبنى أولاً: cd ../web && npm run build
     sourceSets.main.assets.srcDirs = ["../../web/dist"]

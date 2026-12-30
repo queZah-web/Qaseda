@@ -4,106 +4,197 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src wss://*.web.telegram.org; style-src 'self'">
-<title>قصيدة</title>
+<title>ميعاد</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>جدولة الرسائل</h1>
-  <div>
-    <button id="reload" class="link" hidden>تحديث</button>
-    <button id="proxyOpen" class="link" hidden>بروكسي</button>
-    <button id="logout" class="link" hidden>خروج</button>
-  </div>
+<svg hidden>
+  <symbol id="i-logo" viewBox="0 0 64 64"><path d="M44.9 12.4A23.5 23.5 0 1 0 53.6 23"/><path d="M32 18v14.5l9.5 6"/><path class="gem" d="m50 10.2 3.6 4.3-3.6 4.3-3.6-4.3z"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 20h8M15.5 4.6a2 2 0 0 1 2.9 2.9L7.5 18.4 3.6 19.5l1.1-3.9z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.2V12l3.2 2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9"/><circle cx="15.2" cy="7.5" r="2.2"/><circle cx="8.8" cy="16.5" r="2.2"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.6 3.6v3.9h-3.9"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V4.8h5V7M7 7l.8 12h8.4L17 7M10.3 10.5v5M13.7 10.5v5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4.3 4.3 8.7-9.3"/></symbol>
+</svg>
+
+<header id="bar" hidden>
+  <h1 id="title"></h1>
+  <button id="reload" class="round" aria-label="تحديث"><svg><use href="#i-reload"/></svg></button>
 </header>
+
 <main>
-  <p id="status" role="status">جاري الاتصال…</p>
-
-  <form id="proxy" hidden>
-    <h2>البروكسي</h2>
-    <p id="proxyNow"></p>
-    <label for="proxyText">الرابط أو العنوان</label>
-    <textarea id="proxyText" rows="3" dir="ltr" autocapitalize="off" spellcheck="false" placeholder="https://t.me/proxy?server=…" required></textarea>
-    <p>من التليجرام: انسخ رابط البروكسي والصقه هنا. يشتغل MTProto و SOCKS5.</p>
-    <label for="proxyKind">النوع <small>إذا كتبت عنوان بدون رابط</small></label>
-    <select id="proxyKind"><option value="socks">SOCKS5</option><option value="http">HTTP</option></select>
-    <p id="proxyResult" role="status"></p>
-    <button id="proxySave" class="primary">فحص وحفظ</button>
-    <div class="row">
-      <button id="proxyClose" type="button" class="link">رجوع</button>
-      <button id="proxyOff" type="button" class="link danger">إيقاف البروكسي</button>
-    </div>
-  </form>
-
-  <section id="offline" class="card" hidden>
-    <h2>ما كدرنا نوصل للتليجرام</h2>
-    <p>شغّل الـ VPN أو ضيف بروكسي من فوك، وارجع اضغط إعادة المحاولة. تحتاجه بس وقت الجدولة، وبعدها التليجرام يرسل وحده حتى لو طفيته.</p>
-    <button id="retry" class="primary">إعادة المحاولة</button>
-    <button id="openVpn" class="link">إعدادات الـ VPN</button>
+  <section id="loading" class="center">
+    <svg class="logo"><use href="#i-logo"/></svg>
   </section>
 
-  <section id="setup" class="card" hidden>
-    <h2>تسجيل الدخول</h2>
-    <p>ادخل بحسابك من صفحة التليجرام الرسمية، برقمك والكود، وترجع هنا وحدك.</p>
-    <button id="webLogin" class="primary">دخول بحسابي</button>
+  <button id="status" type="button" role="status" hidden></button>
+
+  <section id="offline" class="center" hidden>
+    <svg class="logo"><use href="#i-logo"/></svg>
+    <h2>ما كدرنا نوصل للتليجرام</h2>
+    <p>شغّل الـ VPN أو ضيف بروكسي، وأعد المحاولة. رسائلك المجدولة تنرسل بوقتها حتى وأنت مو متصل.</p>
+    <button id="retry" class="primary">إعادة المحاولة</button>
+    <button class="plain openVpn">إعدادات الـ VPN</button>
+    <button class="plain openProxy">البروكسي</button>
+  </section>
+
+  <section id="setup" hidden>
+    <div class="center">
+      <svg class="logo"><use href="#i-logo"/></svg>
+      <h2 class="brand">ميعاد</h2>
+      <p>رسائلك توصل بوقتها، وأنت مرتاح.</p>
+      <button id="webLogin" class="primary">الدخول بحساب التليجرام</button>
+      <small>تدخل من صفحة التليجرام الرسمية، برقمك والكود.</small>
+      <button class="plain openProxy">البروكسي</button>
+    </div>
     <details>
-      <summary>الدخول بالمفاتيح (يشتغل ويا بروكسي MTProto)</summary>
-      <button id="fetchKeys" type="button" class="primary">جيب المفاتيح</button>
+      <summary>الدخول بالمفاتيح</summary>
+      <p>هذه الطريقة تشتغل ويا بروكسي MTProto.</p>
+      <button id="fetchKeys" type="button" class="secondary">جيب المفاتيح</button>
       <form id="manual">
-        <p>أو اكتبها بنفسك من <a href="https://my.telegram.org">my.telegram.org</a> ثم API development tools.</p>
+        <p>أو اكتبها بنفسك من <a href="https://my.telegram.org">my.telegram.org</a></p>
         <label for="apiId">api_id</label>
-        <input id="apiId" inputmode="numeric" pattern="[0-9]+" dir="ltr" autocomplete="off" required>
+        <input id="apiId" class="field" inputmode="numeric" pattern="[0-9]+" dir="ltr" autocomplete="off" required>
         <label for="apiHash">api_hash</label>
-        <input id="apiHash" pattern="\s*[0-9a-fA-F]{32}\s*" dir="ltr" autocomplete="off" autocapitalize="off" required>
-        <button class="primary">متابعة</button>
+        <input id="apiHash" class="field" pattern="\s*[0-9a-fA-F]{32}\s*" dir="ltr" autocomplete="off" autocapitalize="off" required>
+        <button class="secondary">متابعة</button>
       </form>
     </details>
   </section>
 
-  <form id="ask" hidden>
+  <form id="ask" class="center" hidden>
+    <svg class="logo"><use href="#i-logo"/></svg>
     <h2 id="askTitle"></h2>
     <label id="askLabel" for="askInput"></label>
-    <input id="askInput" dir="ltr" autocomplete="off" required>
+    <input id="askInput" class="field" dir="ltr" autocomplete="off" required>
     <button class="primary">متابعة</button>
   </form>
 
   <div id="home" hidden>
-    <form id="composer">
-      <label for="group">المجموعة</label>
-      <select id="group"></select>
+    <button id="groupOpen" type="button" class="group cell">
+      <span>المجموعة</span><bdi id="groupName"></bdi><svg><use href="#i-go"/></svg>
+    </button>
 
-      <label id="messagesLabel">الرسالة <small>تنرسل كاملة، بكل أسطرها وفراغاتها</small></label>
+    <form id="composer" data-pane="new">
+      <h3 id="messagesLabel">الرسالة</h3>
       <div id="messages"></div>
-      <button id="addMessage" type="button" class="link">+ رسالة ثانية مختلفة</button>
+      <button id="addMessage" type="button" class="plain start"><svg><use href="#i-plus"/></svg>رسالة ثانية بالتناوب</button>
 
-      <label for="minutes">الفاصل بين الرسائل</label>
-      <div class="interval">
-        <input id="minutesRange" type="range" min="1" max="60" value="10" aria-label="الفاصل بالدقائق">
-        <input id="minutes" type="number" inputmode="numeric" min="1" max="60" value="10" required>
-        <span>دقيقة</span>
+      <h3>التوقيت</h3>
+      <div class="group">
+        <div class="cell">
+          <label for="minutes">الفاصل <small id="minutesText"></small></label>
+          <div class="stepper">
+            <button type="button" data-step="1" data-for="minutes" aria-label="زيادة الفاصل"><svg><use href="#i-plus"/></svg></button>
+            <input id="minutes" type="number" inputmode="numeric" min="1" max="60" value="5" required>
+            <button type="button" data-step="-1" data-for="minutes" aria-label="تقليل الفاصل"><svg><use href="#i-minus"/></svg></button>
+          </div>
+        </div>
+        <div class="cell slider">
+          <small>1</small>
+          <input id="minutesRange" type="range" min="1" max="60" value="5" aria-label="الفاصل بالدقائق">
+          <small>60</small>
+        </div>
+        <div class="cell">
+          <label for="repeats">التكرار</label>
+          <div class="stepper">
+            <button type="button" data-step="1" data-for="repeats" aria-label="زيادة التكرار"><svg><use href="#i-plus"/></svg></button>
+            <input id="repeats" type="number" inputmode="numeric" min="1" max="500" value="1" required>
+            <button type="button" data-step="-1" data-for="repeats" aria-label="تقليل التكرار"><svg><use href="#i-minus"/></svg></button>
+          </div>
+        </div>
+        <div class="cell chips">
+          <button type="button" data-repeats="10">10</button>
+          <button type="button" data-repeats="50">50</button>
+          <button type="button" data-repeats="100">100</button>
+          <button type="button" data-repeats="300">300</button>
+        </div>
       </div>
 
-      <label for="repeats">عدد التكرار</label>
-      <input id="repeats" type="number" inputmode="numeric" min="1" max="500" value="1" required>
-
+      <dl id="totals" hidden>
+        <div><dt>الرسائل</dt><dd id="totalCount"></dd></div>
+        <div><dt>المدة</dt><dd id="totalTime"></dd></div>
+        <div><dt>الأخيرة</dt><dd id="totalEnd"></dd></div>
+      </dl>
       <p id="summary"></p>
       <button id="submit" class="primary">جدولة</button>
     </form>
 
-    <section id="job" class="card" hidden>
-      <p id="jobText"></p>
-      <button id="jobStop" class="link danger">إيقاف الإضافة</button>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>المجدولة <small id="count"></small></h2>
-        <button id="clear" class="link danger" hidden>حذف الكل</button>
+    <div data-pane="list" hidden>
+      <div class="group stats">
+        <svg class="ring" viewBox="0 0 80 80" aria-hidden="true">
+          <circle cx="40" cy="40" r="34"/><circle id="ring" cx="40" cy="40" r="34" pathLength="100"/>
+        </svg>
+        <div>
+          <strong id="count"></strong>
+          <p id="next"></p>
+        </div>
       </div>
-      <ul id="list"></ul>
-    </section>
+      <section id="job" class="group" hidden>
+        <div class="pad">
+          <progress id="jobBar" max="100" value="0"></progress>
+          <p id="jobText"></p>
+        </div>
+        <button id="jobStop" class="cell danger">إيقاف الإضافة</button>
+      </section>
+      <div id="list"></div>
+      <button id="clear" class="group cell danger" hidden>حذف كل المجدولة</button>
+    </div>
+
+    <div data-pane="settings" hidden>
+      <h3>الاتصال</h3>
+      <div class="group">
+        <button class="cell openProxy"><span>البروكسي</span><bdi id="proxyLabel"></bdi><svg><use href="#i-go"/></svg></button>
+        <button class="cell openVpn"><span>إعدادات الـ VPN</span><svg><use href="#i-go"/></svg></button>
+      </div>
+      <h3>الحساب</h3>
+      <div class="group">
+        <div class="cell"><span>طريقة الدخول</span><bdi id="accountKind"></bdi></div>
+        <button id="logout" class="cell danger">تسجيل الخروج</button>
+      </div>
+      <p class="foot">ميعاد <bdi id="version"></bdi></p>
+    </div>
   </div>
 </main>
+
+<nav id="tabs" hidden>
+  <button data-tab="new"><svg><use href="#i-new"/></svg>جديدة</button>
+  <button data-tab="list"><svg><use href="#i-list"/></svg>المجدولة<b id="badge" hidden></b></button>
+  <button data-tab="settings"><svg><use href="#i-settings"/></svg>الإعدادات</button>
+</nav>
+
+<dialog id="groupSheet" class="sheet" aria-labelledby="groupTitle">
+  <div class="sheetBar"><h2 id="groupTitle">المجموعة</h2><button class="plain close">تم</button></div>
+  <input id="groupSearch" class="field" type="search" placeholder="بحث" aria-label="بحث بالمجموعات">
+  <div id="groupList"></div>
+</dialog>
+
+<dialog id="proxy" class="sheet" aria-labelledby="proxyTitle">
+  <form id="proxyForm">
+    <div class="sheetBar"><h2 id="proxyTitle">البروكسي</h2><button id="proxyClose" type="button" class="plain close">تم</button></div>
+    <p id="proxyNow"></p>
+    <textarea id="proxyText" class="field" rows="3" dir="ltr" autocapitalize="off" spellcheck="false" placeholder="https://t.me/proxy?server=…" aria-label="رابط البروكسي أو عنوانه" required></textarea>
+    <p>انسخ الرابط من التليجرام والصقه هنا. يقبل MTProto و SOCKS5 و HTTP.</p>
+    <fieldset class="segments">
+      <legend>إذا كتبت عنوان بدون رابط، نوعه:</legend>
+      <label><input type="radio" name="kind" value="socks" checked><span>SOCKS5</span></label>
+      <label><input type="radio" name="kind" value="http"><span>HTTP</span></label>
+    </fieldset>
+    <p id="proxyResult" role="status"></p>
+    <button id="proxySave" class="primary">فحص وحفظ</button>
+    <button id="proxyOff" type="button" class="plain danger">إيقاف البروكسي</button>
+  </form>
+</dialog>
+
+<dialog id="alert" aria-labelledby="alertTitle">
+  <h2 id="alertTitle"></h2>
+  <p id="alertText"></p>
+  <div><button id="alertCancel">إلغاء</button><button id="alertOk" class="danger"></button></div>
+</dialog>
 <script src="app.js"></script>
 </body>
 </html>
