@@ -1,6 +1,6 @@
 import * as keysTg from "./tg.js";
 import * as webTg from "./tg-web.js";
-import { newJob, nextItem, parseLines, MAX_SCHEDULED, MAX_TOTAL } from "./plan.js";
+import { newJob, takeBatch, remaining, sameMessage, MAX_SCHEDULED, MAX_TOTAL } from "./plan.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -203,8 +203,35 @@ function render() {
   summarize();
 }
 
+/** يضيف خانة رسالة. كل خانة رسالة كاملة، مهما كان عدد أسطرها. */
+function addMessage() {
+  const box = document.createElement("div");
+  const input = document.createElement("textarea");
+  input.rows = 5;
+  input.dir = "auto";
+  input.maxLength = 4096; // حد التليجرام للرسالة
+  input.setAttribute("aria-labelledby", "messagesLabel");
+  input.placeholder = "الصق رسالتك كاملة هنا";
+  box.append(input);
+  if ($("messages").children.length) {
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "link danger";
+    x.textContent = "حذف هذه الرسالة";
+    x.onclick = () => {
+      box.remove();
+      summarize();
+    };
+    box.append(x);
+  }
+  $("messages").append(box);
+  return input;
+}
+const messageTexts = () =>
+  [...$("messages").querySelectorAll("textarea")].map((t) => t.value).filter((t) => t.trim());
+
 function summarize() {
-  const lines = parseLines($("messages").value);
+  const lines = messageTexts();
   const repeats = $("repeats").valueAsNumber;
   const minutes = $("minutes").valueAsNumber;
   const total = lines.length * repeats;
@@ -222,7 +249,7 @@ function summarize() {
   const job = jobs.get();
   $("job").hidden = !job;
   if (job) $("jobText").textContent =
-    `باقي ${job.total - job.done} من ${job.total} رسالة. يضيفها التطبيق بالخلفية، فلا تسده من قائمة التطبيقات.`;
+    `باقي ${remaining(job)} من ${job.total} رسالة. يضيفها التطبيق بالخلفية، فلا تسده من قائمة التطبيقات.`;
   $("jobStop").disabled = busy;
   $("summary").textContent = text;
   $("submit").disabled = !ok || !loaded || busy || Boolean(job);
@@ -265,35 +292,46 @@ function continueJob() {
   const group = groups.find((g) => g.id === job.group);
   if (!group) return;
   return work(async () => {
-    background(`باقي ${job.total - job.done} رسالة`);
-    try {
-      const have = await pending(group);
-      for (let free = MAX_SCHEDULED - have.length; free > 0 && job.done < job.total; free--) {
+    background(`باقي ${remaining(job)} رسالة`);
+    if (!Array.isArray(job.trying)) job.trying = []; // جدول من نسخة أقدم
+    while (remaining(job)) {
+      let error;
+      try {
+        const have = await pending(group);
         // انقطع الاتصال بعد الإرسال وقبل الجواب؟ لا نكررها
-        const sent = job.trying && have.some((m) => m.when === job.trying.when && m.text === job.trying.text);
-        const item = sent ? job.trying : nextItem(job, nowSec());
-        if (!sent) {
-          status(`جاري الجدولة ${job.done + 1} من ${job.total}. تكدر تقفل الشاشة.`);
-          jobs.set({ ...job, trying: item });
-          await withTimeout(tg.schedule(group, item), CALL);
+        job.trying = job.trying.filter((t) => !have.some((m) => sameMessage(m, t)));
+        let free = MAX_SCHEDULED - have.length;
+        while (free > 0 && remaining(job) && !error) {
+          const batch = takeBatch(job, free, nowSec());
+          jobs.set(job);
+          status(`جاري الجدولة ${job.total - remaining(job) + 1} من ${job.total}. تكدر تقفل الشاشة.`);
+          const results = await Promise.allSettled(
+            batch.map((item) => withTimeout(tg.schedule(group, item), CALL)));
+          job.trying = job.trying.filter((m) => results[batch.indexOf(m)]?.status !== "fulfilled");
+          jobs.set(job);
+          error = results.find((r) => r.status === "rejected")?.reason;
+          free -= batch.length;
+          await pause(300);
         }
-        delete job.trying;
-        job.done++;
-        job.last = item.when;
-        jobs.set(job);
-        if (!sent) await pause(500);
+      } catch (e) {
+        error = e;
       }
-    } catch (e) {
-      if (!canRetry(e)) {
+      if (!error) break;
+      if (!canRetry(error)) {
         jobs.clear();
-        throw e;
+        throw error;
       }
-      retryAt = nowSec() + (e.seconds || 0);
-      status(`${explain(e)} نحاول وحدنا بعد شوية.`, true);
+      if (error.seconds <= 60) { // انتظار قصير طلبه التليجرام
+        status(`التليجرام طلب الانتظار ${error.seconds} ثانية، ونكمل وحدنا.`);
+        await pause((error.seconds + 1) * 1000);
+        continue;
+      }
+      retryAt = nowSec() + (error.seconds || 0);
+      status(`${explain(error)} نحاول وحدنا بعد شوية.`, true);
       return;
     }
-    if (job.done < job.total) {
-      background(`باقي ${job.total - job.done} رسالة، آخر وحدة مجدولة ${time(job.last)}`);
+    if (remaining(job)) {
+      background(`باقي ${remaining(job)} رسالة، آخر وحدة مجدولة ${time(job.last)}`);
       status("الجدولة مستمرة بالخلفية. تكدر تقفل الشاشة.");
     } else {
       jobs.clear();
@@ -307,12 +345,15 @@ setInterval(continueJob, 120_000);
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   if (busy || jobs.get()) return;
-  jobs.set(newJob($("group").value, parseLines($("messages").value),
+  jobs.set(newJob($("group").value, messageTexts(),
     $("minutes").valueAsNumber, $("repeats").valueAsNumber, nowSec()));
-  $("messages").value = "";
+  $("messages").replaceChildren();
+  addMessage();
   retryAt = 0;
   continueJob();
 };
+$("addMessage").onclick = () => addMessage().focus();
+addMessage();
 $("jobStop").onclick = () => {
   jobs.clear();
   status("توقفت الإضافة. الرسائل المجدولة تبقى، وتكدر تحذفها من القائمة.");

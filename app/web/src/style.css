@@ -48,5 +48,12 @@ a { color: var(--accent); }
 ul { list-style: none; margin: 0; padding: 0; }
 #list li { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 li time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-li bdi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+li bdi {
+  flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; margin: 10px 0;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+#messages { display: grid; gap: 10px; }
+#messages > div { display: grid; }
+#messages .link { justify-self: end; }
+#addMessage { color: var(--accent); justify-self: start; }
 .empty { color: var(--muted); padding: 10px 0; }

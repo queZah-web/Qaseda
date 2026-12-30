@@ -71,8 +71,9 @@
       <label for="group">المجموعة</label>
       <select id="group"></select>
 
-      <label for="messages">الأوامر <small>كل أمر بسطر</small></label>
-      <textarea id="messages" rows="5" dir="auto" autocapitalize="off" placeholder="اكتب الأمر الأول"></textarea>
+      <label id="messagesLabel">الرسالة <small>تنرسل كاملة، بكل أسطرها وفراغاتها</small></label>
+      <div id="messages"></div>
+      <button id="addMessage" type="button" class="link">+ رسالة ثانية مختلفة</button>
 
       <label for="minutes">الفاصل بين الرسائل</label>
       <div class="interval">
@@ -81,7 +82,7 @@
         <span>دقيقة</span>
       </div>
 
-      <label for="repeats">عدد تكرار القائمة</label>
+      <label for="repeats">عدد التكرار</label>
       <input id="repeats" type="number" inputmode="numeric" min="1" max="500" value="1" required>
 
       <p id="summary"></p>

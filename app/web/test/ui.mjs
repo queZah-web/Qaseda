@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { newJob, nextItem } from "../src/plan.js";
+import { newJob, takeBatch, remaining } from "../src/plan.js";
 
 for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 0));
 {
-  const job = newJob("g", ["/a", "/b"], 60, 2, 0);
-  assert.equal(job.total, 4);
-  assert.deepEqual(nextItem(job, 0), { when: 3600, text: "/a" });
-  Object.assign(job, { done: 1, last: 3600 });
-  assert.deepEqual(nextItem(job, 5), { when: 7200, text: "/b" });
-  assert.deepEqual(nextItem(job, 9000), { when: 12600, text: "/b" }); // فات الوقت
+  const job = newJob("g", ["/a", "/b"], 60, 4, 0);
+  const batch = takeBatch(job, 100, 0);
+  assert.deepEqual(batch.slice(0, 3), [
+    { when: 3600, text: "/a" }, { when: 7200, text: "/b" }, { when: 10800, text: "/a" }]);
+  assert.equal(batch.length, 5);
+  assert.equal(remaining(job), 8);
+  job.trying = [batch[0]]; // فشلت وفات وقتها: تأخذ وقتاً جديداً ثم تكمل البقية
+  assert.equal(remaining(job), 4);
+  const again = takeBatch(job, 2, 20000);
+  assert.deepEqual(again, [{ when: 23600, text: "/a" }, { when: 27200, text: "/b" }]);
+  assert.equal(remaining(job), 4);
 }
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -53,7 +58,9 @@ await answer("الكود", "12345");
 await answer("كلمة السر", "x");
 
 await page.locator("#count", { hasText: "0 من 100" }).waitFor();
-await page.fill("#messages", "/a_b_\n\n/c");
+await page.click("#addMessage")
+await page.locator("#messages textarea").nth(1).fill("/c");
+await page.fill("#messages textarea", "/a_b_");
 await page.fill("#minutes", "61");
 assert(await page.isDisabled("#submit"));
 await page.fill("#minutes", "1");
@@ -63,7 +70,7 @@ await page.fill("#repeats", "2");
 await page.click("#submit");
 await page.locator("#status", { hasText: "تمت جدولة 4" }).waitFor();
 assert.deepEqual(await page.locator("#list bdi").allTextContents(), ["/a_b_", "/c", "/a_b_", "/c"]);
-await page.fill("#messages", "/a_b_\n/c");
+await page.fill("#messages textarea", "🌙 قصيدة   اليوم 🌙\n\n   سطر بعد فراغ\n@my_user");
 await shot("home");
 await page.emulateMedia({ colorScheme: "dark" });
 await shot("home-dark");
@@ -77,7 +84,7 @@ await page.locator("#count", { hasText: "0 من 100" }).waitFor();
 assert.deepEqual(await page.locator("#group optgroup").evaluateAll((g) => g.map((x) => x.textContent)), ["مجموعتي", "مجموعة ثانية"]);
 await page.selectOption("#group", "2");
 await page.locator("#count", { hasText: "0 من 100" }).waitFor();
-await page.fill("#messages", "/m");
+await page.fill("#messages textarea", "/m");
 await page.fill("#repeats", "1");
 await page.click("#submit");
 await page.locator("#count", { hasText: "1 من 100" }).waitFor();
@@ -153,6 +160,8 @@ assert.deepEqual(errors, []);
         async sendText(o) {
           if (!o.noMarkdown || !o.forceOrdinary || !(o.scheduleDate > Date.now() / 1000)) throw { type: "BAD" };
           if (o.text === "/no") throw { type: "CHAT_WRITE_FORBIDDEN" };
+          if (window.delay) await new Promise((r) => setTimeout(r, window.delay));
+          if (window.floodOnce && items.length > 40) { window.floodOnce = false; throw { type: "FLOOD_WAIT_2" }; }
           if (window.offline) throw { type: "CONNECTION_FAILED" };
           if (items.length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
           items.push({ mid: next++, peer: o.peerId, date: o.scheduleDate, message: o.text, pFlags: {} });
@@ -192,12 +201,15 @@ assert.deepEqual(errors, []);
   await app.locator("#count", { hasText: "0 من 100" }).waitFor();
   assert.equal(shown.at(-1), "hide");
   assert.deepEqual(await app.locator("#group option").allTextContents(), ["مجموعتي", "مجموعة عضو"]);
-  await app.fill("#messages", "/a_b_\n/c'\"</script>");
+  const FULL = "✦ كلام   بفراغات ✦\n\n   سطر ثاني\n@my_user '\"</script>";
+  await app.fill("#messages textarea", FULL);
+  await app.fill("#repeats", "2");
   await app.fill("#minutes", "1");
   await app.click("#submit");
   await app.locator("#status", { hasText: "تمت جدولة 2" }).waitFor();
-  assert.deepEqual(await app.locator("#list bdi").allTextContents(), ["/a_b_", "/c'\"</script>"]);
-  await app.fill("#messages", "/no");
+  assert.deepEqual(await app.locator("#list bdi").allTextContents(), [FULL, FULL]);
+  await app.fill("#messages textarea", "/no");
+  await app.fill("#repeats", "1");
   await app.click("#submit");
   await app.locator("#status.error", { hasText: "صلاحية الكتابة" }).waitFor();
   assert(await app.isHidden("#job"));
@@ -206,12 +218,32 @@ assert.deepEqual(errors, []);
   await app.reload(); // الدخول محفوظ
   await app.locator("#count", { hasText: "1 من 100" }).waitFor();
 
+  // 100 رسالة مع تأخير شبكة ثانية كاملة لكل رسالة
+  await app.click("#clear");
+  await app.locator("#count", { hasText: "0 من 100" }).waitFor();
+  await fake.evaluate(() => { window.delay = 1000; window.floodOnce = true; });
+  await app.fill("#messages textarea", "/fast");
+  await app.fill("#minutes", "1");
+  await app.fill("#repeats", "100");
+  const started = Date.now();
+  await app.click("#submit");
+  await app.locator("#status", { hasText: "تمت جدولة 100" }).waitFor({ timeout: 60000 });
+  console.log(`100 رسالة: ${Math.round((Date.now() - started) / 1000)} ثانية`);
+  const times = await fake.evaluate(() => { window.delay = 0; return items.map((m) => m.date); });
+  assert.equal(new Set(times).size, 100); // بدون تكرار
+  times.sort((a, b) => a - b).slice(1).forEach((t, i) => assert.equal(t - times[i], 60));
+  await fake.evaluate(() => { items = []; });
+  await app.reload();
+  await app.locator("#count", { hasText: "0 من 100" }).waitFor();
+
   // أكثر من 100: يعبّي الأماكن، ينتظر، ثم يكمل بالخلفية
   await fake.evaluate(() => {
-    for (let i = 0; i < 96; i++)
+    for (let i = 0; i < 97; i++)
       items.push({ mid: next++, peer: -6, date: Date.now() / 1000 + 1e5, message: "old", pFlags: {} });
   });
-  await app.fill("#messages", "/x\n/y");
+  await app.click("#addMessage");
+  await app.locator("#messages textarea").nth(1).fill("/y");
+  await app.fill("#messages textarea", "/x");
   await app.fill("#minutes", "3");
   await app.fill("#repeats", "3");
   await app.click("#submit");
