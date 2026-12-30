@@ -1,5 +1,5 @@
 // الرد التلقائي على المحادثات الخاصة
-import { answer } from "./ai.js";
+import { answer, checkKey, cleanKey } from "./ai.js";
 
 const POLL_MS = 15_000;
 const SETTLE = 8; // ثواني ننتظرها حتى يخلص الشخص كتابة رسائله
@@ -14,9 +14,15 @@ const AI_ERRORS = {
   REGION: "Google ما تسمح من هذا البلد. بدّل دولة الـ VPN.",
   QUOTA: "خلص الحد المجاني حالياً. نحاول وحدنا بعد 10 دقايق.",
   NET: "ما وصلنا لخدمة الذكاء. تأكد من النت أو الـ VPN.",
+  SLOW: "خدمة الذكاء تأخرت بالجواب. جرّب مرة ثانية أو بدّل سيرفر الـ VPN.",
+  BLOCKED: "الـ VPN أو الشبكة تمنع خدمة الذكاء. بدّل سيرفر الـ VPN.",
+  DENIED: "Google رفضت المفتاح لهذه الخدمة. سوي مفتاح جديد من نفس الصفحة.",
   BUSY: "خدمة الذكاء مشغولة. نحاول وحدنا بعد شوية.",
   BAD: "خدمة الذكاء رفضت الطلب.",
 };
+
+/** النص مع التفاصيل، حتى نعرف السبب من صورة الشاشة. */
+const aiError = (e) => AI_ERRORS[e.ai] + (e.detail ? `\n\u2068${e.detail}\u2069` : "");
 
 const state = {
   on: false, key: "", about: "", label: true, since: 0, until: 0,
@@ -116,7 +122,7 @@ export function setupReplies(app) {
       }
       if (info && state.on) problem("");
     } catch (e) {
-      if (e.ai) problem(AI_ERRORS[e.ai], { QUOTA: 600, KEY: 600, REGION: 300 }[e.ai] || 60);
+      if (e.ai) problem(aiError(e), { QUOTA: 600, KEY: 600, REGION: 300 }[e.ai] || 60);
       else if (app.limited(e)) {
         state.on = false;
         problem(`${app.explain(e)} طفّينا الرد التلقائي حتى يرتاح حسابك.`);
@@ -165,17 +171,22 @@ export function setupReplies(app) {
   $("keyOpen").onclick = openKey;
   $("keyForm").onsubmit = async (e) => {
     e.preventDefault();
-    const key = $("aiKey").value.trim();
+    const key = cleanKey($("aiKey").value);
+    if (!key) {
+      $("keyResult").textContent = "هذا مو مفتاح كامل. انسخه من زر النسخ بصفحة Google: حروف وأرقام إنجليزية طويلة بدون فراغات.";
+      return;
+    }
+    $("aiKey").value = key;
     $("keySave").disabled = true;
     $("keyResult").textContent = "جاري الفحص…";
     try {
-      await answer({ key, about: "ماكو", history: [{ out: false, text: "هلو" }] });
+      await checkKey(key);
       state.key = key;
       problem("");
       $("keySheet").close();
       app.notice("المفتاح يشتغل وانحفظ ✓");
     } catch (x) {
-      $("keyResult").textContent = AI_ERRORS[x.ai] || app.explain(x);
+      $("keyResult").textContent = x.ai ? aiError(x) : app.explain(x);
     }
     $("keySave").disabled = false;
   };
@@ -198,7 +209,7 @@ export function setupReplies(app) {
       });
       $("tryResult").textContent = (reply || "ما يحتاج رد.") + (needsOwner ? "\n\n(ينبهك أن هذه تحتاجك)" : "");
     } catch (x) {
-      $("tryResult").textContent = AI_ERRORS[x.ai] || app.explain(x);
+      $("tryResult").textContent = x.ai ? aiError(x) : app.explain(x);
     }
     $("tryButton").disabled = false;
   };

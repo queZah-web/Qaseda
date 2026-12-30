@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { cleanKey } from "../src/ai.js";
 import { newJob, takeBatch, remaining, safeMinutes, paceOf, PACES } from "../src/plan.js";
 
 for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 0));
@@ -28,6 +29,13 @@ for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 
   assert.equal(takeBatch(late, 100, 9000)[0].when, 9600);
   assert.equal(paceOf({ safe: true }), PACES.medium); // جدول من نسخة 4.0
   assert.deepEqual([safeMinutes(1, 2), safeMinutes(1, 9), safeMinutes(20, 2), safeMinutes(1, 99)], [5, 9, 20, 60]);
+}
+
+{
+  const key = `AIza${"b-_9".repeat(9)}`;
+  for (const t of [key, `\u200f${key}\u200e`, ` ${key}\n`, `المفتاح: "${key}".`, `key=${key}`.replace("key=", "key ")]) assert.equal(cleanKey(t), key);
+  assert.equal(cleanKey(`AQ.${"Ab8_".repeat(10)}`), `AQ.${"Ab8_".repeat(10)}`);
+  assert.equal(cleanKey("هلو"), "");
 }
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -522,15 +530,18 @@ assert.deepEqual(errors, []);
 
   // الرد التلقائي: ذكاء وهمي، وكل من يراسل إلا البوتات والمستثنين والرسائل القديمة
   const asked = [];
+  const GOOD = `AIza${"g".repeat(35)}`;
   let mode = "ok";
   await app.route("https://generativelanguage.googleapis.com/**", async (route) => {
     const q = route.request();
     const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
     if (q.method() === "OPTIONS") return route.fulfill({ status: 200, headers: cors });
-    if (q.headers()["x-goog-api-key"] !== "good")
+    if (q.headers()["x-goog-api-key"] !== GOOD)
       return route.fulfill({ status: 400, headers: cors, json: { error: { details: [{ reason: "API_KEY_INVALID" }] } } });
     if (mode === "quota" || (mode === "lite" && !q.url().includes("lite")))
       return route.fulfill({ status: 429, headers: cors, json: {} });
+    if (mode === "html") return route.fulfill({ status: 403, headers: cors, body: "<html>" });
+    if (q.method() === "GET") return route.fulfill({ headers: cors, json: { models: [] } });
     const body = q.postDataJSON();
     asked.push(body);
     const said = body.contents[0].parts[0].text;
@@ -542,10 +553,14 @@ assert.deepEqual(errors, []);
   await app.locator("#reload:enabled").waitFor();
   await go(app, "replies");
   await app.locator("#replyOn").click(); // بدون مفتاح: يفتح شاشة المفتاح
-  await app.fill("#aiKey", "wrong");
+  await app.fill("#aiKey", "wrong".repeat(8));
   await app.click("#keySave");
   await app.locator("#keyResult", { hasText: "غير صحيح" }).waitFor();
-  await app.fill("#aiKey", "good");
+  mode = "html";
+  await app.fill("#aiKey", `\u200f${GOOD}\u200e`); // حروف مخفية من النسخ
+  await app.click("#keySave");
+  await app.locator("#keyResult", { hasText: "تمنع" }).waitFor();
+  mode = "ok";
   await app.click("#keySave");
   await app.locator("#keyState", { hasText: "مضاف" }).waitFor();
   await app.locator("#replyOn").click();

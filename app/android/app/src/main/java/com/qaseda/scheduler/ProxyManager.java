@@ -128,6 +128,8 @@ final class ProxyManager {
         relay = next;
         androidx.webkit.ProxyConfig config = new androidx.webkit.ProxyConfig.Builder()
                 .addProxyRule("http://127.0.0.1:" + next.port())
+                // بروكسيات التليجرام غالباً تمنع غيره، فخدمة الذكاء تمر مباشرة
+                .addBypassRule("generativelanguage.googleapis.com")
                 .build();
         ProxyController.getInstance().setProxyOverride(config, Runnable::run, () -> {
             closeQuietly(old);
