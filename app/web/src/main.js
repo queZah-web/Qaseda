@@ -1,5 +1,6 @@
 import * as keysTg from "./tg.js";
 import * as webTg from "./tg-web.js";
+import { setupReplies } from "./replies.js";
 import { newJob, takeBatch, remaining, sameMessage, paceOf, PACES, MAX_MINUTES, MAX_SCHEDULED, MAX_TOTAL,
   REFILL_AT, SAFE_GAP, safeMinutes } from "./plan.js";
 
@@ -58,7 +59,10 @@ const jobs = {
   remove: (group) => jobs.save(jobs.all().filter((j) => j.group !== group)),
   clear: () => jobs.save([]),
 };
-const background = (text) => window.QasedaNative?.background?.(text);
+let replies; // يتجهز بآخر الملف
+/** نص الإشعار الثابت. الفارغ يوقف الخدمة، إلا إذا الرد التلقائي شغال. */
+const background = (text) =>
+  window.QasedaNative?.background?.(text || (replies?.isOn() ? "الرد التلقائي شغال" : ""));
 {
   const old = localStorage.getItem("job"); // نسخة 3.0 وأقدم: جدول واحد
   if (old) localStorage.setItem("jobs", `[${old}]`);
@@ -84,12 +88,12 @@ function notice(text) {
 }
 $("status").onclick = () => status("");
 
-const TITLES = { new: "جدولة جديدة", list: "المجدولة", settings: "الإعدادات" };
+const TITLES = { new: "جدولة جديدة", list: "المجدولة", replies: "الردود", settings: "الإعدادات" };
 let tab = "new";
 function showTab(name) {
   tab = name;
   $("title").textContent = TITLES[name];
-  $("groupOpen").hidden = name === "settings" || !groups.length;
+  $("groupOpen").hidden = !["new", "list"].includes(name) || !groups.length;
   showGroupName();
   for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== name;
   if (!groups.length && name === "new") $("composer").hidden = true;
@@ -193,6 +197,7 @@ async function begin() {
   tg = account.web ? webTg : keysTg;
   view("loading");
   if (jobs.all().length) background("نكمل الجدولة…");
+  else if (replies.isOn()) background("");
   status("جاري الاتصال…");
   try {
     if (!(await withTimeout(tg.connect(account), 30))) {
@@ -858,8 +863,11 @@ async function fill(job, label) {
 }
 /** كل دقيقتين: يكمل الجداول، أو يعيد الاتصال إذا فتح التطبيق بدون نت وعنده جدول. */
 function tick() {
-  if (!$("offline").hidden && jobs.all().length && !document.querySelector("dialog[open]")) location.reload();
-  else continueJob();
+  if (!$("offline").hidden && (jobs.all().length || replies.isOn()) && !document.querySelector("dialog[open]")) location.reload();
+  else {
+    continueJob();
+    replies.poll();
+  }
 }
 window.onTick = tick;
 setInterval(tick, 120_000);
@@ -936,6 +944,7 @@ $("logout").onclick = async () => {
   } catch (e) {
     return status(explain(e), true);
   }
+  replies.reset();
   jobs.clear();
   store.clear();
   tab = "new";
@@ -1015,5 +1024,14 @@ for (const b of document.querySelectorAll(".openVpn")) {
   b.hidden = !native;
   b.onclick = () => native.openVpnSettings();
 }
+
+replies = setupReplies({
+  tg: () => tg,
+  ready: () => !$("home").hidden,
+  withTimeout, explain, clock, notice, icon,
+  limited: (e) => LIMITED.includes(codeOf(e)),
+  // الجدولة تكتب نصها بالإشعار إذا شغالة
+  changed: () => { if (!jobs.all().length) background(""); },
+});
 
 begin();

@@ -1,0 +1,262 @@
+// الرد التلقائي على المحادثات الخاصة
+import { answer } from "./ai.js";
+
+const POLL_MS = 15_000;
+const SETTLE = 8; // ثواني ننتظرها حتى يخلص الشخص كتابة رسائله
+const MAX_AGE = 3 * 3600; // ما نرد على رسالة قديمة
+const MAX_DAILY = 20; // لكل شخص باليوم، حتى لا يعلق بحوار ويا بوت ثاني
+const LABEL = "🤖 رد آلي";
+const $ = (id) => document.getElementById(id);
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+const AI_ERRORS = {
+  KEY: "المفتاح غير صحيح أو ملغي. غيّره من «مفتاح الذكاء».",
+  REGION: "Google ما تسمح من هذا البلد. بدّل دولة الـ VPN.",
+  QUOTA: "خلص الحد المجاني حالياً. نحاول وحدنا بعد 10 دقايق.",
+  NET: "ما وصلنا لخدمة الذكاء. تأكد من النت أو الـ VPN.",
+  BUSY: "خدمة الذكاء مشغولة. نحاول وحدنا بعد شوية.",
+  BAD: "خدمة الذكاء رفضت الطلب.",
+};
+
+const state = {
+  on: false, key: "", about: "", label: true, since: 0, until: 0,
+  done: {}, skip: {}, log: [], day: "", counts: {},
+  ...JSON.parse(localStorage.getItem("replies") || "{}"),
+};
+const save = () => localStorage.setItem("replies", JSON.stringify(state));
+
+/** app: أدوات من main.js. changed() يحدّث خدمة الخلفية بعد التشغيل أو الإيقاف. */
+export function setupReplies(app) {
+  let running = false;
+  let info = "";
+
+  function render() {
+    $("replyOn").checked = state.on;
+    $("replyInfo").textContent = info
+      || (state.on ? "شغال. خلي التطبيق والـ VPN شغالين حتى يرد." : "يرد على كل من يراسلك بالخاص");
+    $("replyInfo").classList.toggle("danger", Boolean(info));
+    $("keyState").textContent = state.key ? "مضاف ✓" : "مطلوب";
+    const skipped = Object.keys(state.skip).length;
+    $("skipCount").textContent = skipped || "ماكو";
+    $("replyLabel").checked = state.label;
+    $("replyLogBox").hidden = !state.log.length;
+    $("replyLog").replaceChildren(...state.log.map((x) => {
+      const row = document.createElement("div");
+      const head = document.createElement("p");
+      const name = document.createElement("bdi");
+      const said = document.createElement("p");
+      const reply = document.createElement("p");
+      row.className = "pad logItem";
+      name.textContent = x.name;
+      head.append(name, ` ${app.clock(x.at)}`);
+      if (x.needs) {
+        const b = document.createElement("b");
+        b.textContent = "يحتاجك";
+        head.append(b);
+      }
+      said.dir = reply.dir = "auto";
+      said.textContent = x.text;
+      reply.className = "reply";
+      reply.textContent = x.reply || "ما رد عليه";
+      row.append(head, said, reply);
+      return row;
+    }));
+  }
+  function problem(text, seconds = 0) {
+    info = text;
+    state.until = nowSec() + seconds;
+    save();
+    render();
+  }
+
+  async function sendOnce(chat, text) {
+    const id = (crypto.getRandomValues(new BigUint64Array(1))[0] >> 1n).toString();
+    for (let i = 0; ; i++) {
+      try {
+        return await app.withTimeout(app.tg().say(chat, text, id), 30);
+      } catch (e) {
+        const code = e?.errorMessage || e?.message;
+        if (code === "RANDOM_ID_DUPLICATE") return; // وصلت من المحاولة السابقة
+        if (i >= 2 || !["TIMEOUT", "CONNECTION_FAILED"].includes(code)) throw e;
+      }
+    }
+  }
+
+  async function handle(chat) {
+    const history = await app.withTimeout(app.tg().history(chat), 30);
+    const last = history.at(-1);
+    if (!last || last.out || last.id <= (state.done[chat.id] || 0)) return;
+    const { reply, needsOwner } = await answer({ key: state.key, about: state.about, history });
+    if (!state.on || state.skip[chat.id]) return; // انطفى أثناء التفكير
+    state.done[chat.id] = last.id; // قبل الإرسال، حتى لا نرد مرتين أبداً
+    save();
+    if (reply) await sendOnce(chat, state.label ? `${reply}\n\n${LABEL}` : reply);
+    state.counts[chat.id] = (state.counts[chat.id] || 0) + 1;
+    if (reply || needsOwner) state.log = [
+      { name: chat.name, text: last.text.slice(0, 300), reply, needs: needsOwner, at: nowSec() }, ...state.log,
+    ].slice(0, 30);
+    save();
+    render();
+  }
+
+  async function poll() {
+    if (running || !state.on || !app.ready() || nowSec() < state.until) return;
+    running = true;
+    try {
+      const day = new Date().toDateString();
+      if (state.day !== day) Object.assign(state, { day, counts: {} });
+      const chats = await app.withTimeout(app.tg().chats(), 30);
+      const from = Math.max(state.since, nowSec() - MAX_AGE);
+      for (const chat of chats) {
+        if (!state.on) break;
+        if (!chat.unread || chat.out || chat.date < from || state.skip[chat.id]) continue;
+        if (chat.last <= (state.done[chat.id] || 0) || (state.counts[chat.id] || 0) >= MAX_DAILY) continue;
+        if (Math.abs(nowSec() - chat.date) < SETTLE) continue;
+        await handle(chat);
+      }
+      if (info && state.on) problem("");
+    } catch (e) {
+      if (e.ai) problem(AI_ERRORS[e.ai], { QUOTA: 600, KEY: 600, REGION: 300 }[e.ai] || 60);
+      else if (app.limited(e)) {
+        state.on = false;
+        problem(`${app.explain(e)} طفّينا الرد التلقائي حتى يرتاح حسابك.`);
+        app.changed();
+      } else problem(app.explain(e), e?.seconds || 30);
+    } finally {
+      running = false;
+    }
+  }
+  setInterval(poll, POLL_MS);
+
+  $("about").value = state.about;
+  $("about").oninput = () => {
+    state.about = $("about").value;
+    save();
+  };
+  $("replyOn").onchange = () => {
+    const want = $("replyOn").checked;
+    info = "";
+    if (want && !state.key) {
+      render();
+      return openKey();
+    }
+    if (want && !state.about.trim()) {
+      problem("اكتب معلومات عنك أولاً، حتى يعرف شنو يجاوب.");
+      return $("about").focus();
+    }
+    state.on = want;
+    state.since = nowSec(); // الرسائل الجديدة فقط
+    state.until = 0;
+    save();
+    render();
+    app.changed();
+  };
+  $("replyLabel").onchange = () => {
+    state.label = $("replyLabel").checked;
+    save();
+  };
+
+  function openKey() {
+    $("aiKey").value = state.key;
+    $("keyResult").textContent = "";
+    $("keyOff").hidden = !state.key;
+    $("keySheet").showModal();
+  }
+  $("keyOpen").onclick = openKey;
+  $("keyForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const key = $("aiKey").value.trim();
+    $("keySave").disabled = true;
+    $("keyResult").textContent = "جاري الفحص…";
+    try {
+      await answer({ key, about: "ماكو", history: [{ out: false, text: "هلو" }] });
+      state.key = key;
+      problem("");
+      $("keySheet").close();
+      app.notice("المفتاح يشتغل وانحفظ ✓");
+    } catch (x) {
+      $("keyResult").textContent = AI_ERRORS[x.ai] || app.explain(x);
+    }
+    $("keySave").disabled = false;
+  };
+  $("keyOff").onclick = () => {
+    state.key = "";
+    state.on = false;
+    problem("");
+    app.changed();
+    $("keySheet").close();
+  };
+
+  $("tryForm").onsubmit = async (e) => {
+    e.preventDefault();
+    if (!state.key) return openKey();
+    $("tryButton").disabled = true;
+    $("tryResult").textContent = "يفكر…";
+    try {
+      const { reply, needsOwner } = await answer({
+        key: state.key, about: state.about || "ماكو", history: [{ out: false, text: $("tryText").value }],
+      });
+      $("tryResult").textContent = (reply || "ما يحتاج رد.") + (needsOwner ? "\n\n(ينبهك أن هذه تحتاجك)" : "");
+    } catch (x) {
+      $("tryResult").textContent = AI_ERRORS[x.ai] || app.explain(x);
+    }
+    $("tryButton").disabled = false;
+  };
+
+  const note = (text) => {
+    const p = document.createElement("p");
+    p.className = "pad";
+    p.textContent = text;
+    $("skipList").replaceChildren(p);
+  };
+  $("skipOpen").onclick = async () => {
+    note("جاري التحميل…");
+    $("skipSheet").showModal();
+    let chats = [];
+    try {
+      chats = await app.withTimeout(app.tg().chats(), 30);
+    } catch (e) {
+      return note(app.explain(e));
+    }
+    const names = { ...state.skip, ...Object.fromEntries(chats.map((c) => [c.id, c.name])) };
+    const show = () => $("skipList").replaceChildren(...Object.entries(names).map(([id, name]) => {
+      const b = document.createElement("button");
+      const n = document.createElement("bdi");
+      b.className = "cell";
+      n.textContent = name;
+      b.append(n);
+      if (state.skip[id]) b.append(app.icon("check"));
+      b.ariaPressed = String(Boolean(state.skip[id]));
+      b.onclick = () => {
+        if (state.skip[id]) delete state.skip[id];
+        else state.skip[id] = name;
+        save();
+        render();
+        const top = $("skipSheet").scrollTop;
+        show();
+        $("skipSheet").scrollTop = top;
+      };
+      return b;
+    }));
+    show();
+    if (!Object.keys(names).length) note("ماكو محادثات خاصة.");
+  };
+  $("logClear").onclick = () => {
+    state.log = [];
+    save();
+    render();
+  };
+  render();
+
+  return {
+    poll,
+    isOn: () => state.on,
+    /** عند الخروج: بيانات الحساب تنحذف، والمفتاح والمعلومات تبقى. */
+    reset() {
+      Object.assign(state, { on: false, done: {}, skip: {}, log: [], counts: {}, until: 0 });
+      info = "";
+      save();
+      render();
+    },
+  };
+}

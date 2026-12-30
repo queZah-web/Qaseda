@@ -4,7 +4,7 @@
     <string name="cancel">إلغاء</string>
     <string name="share_proxy">إضافة بروكسي</string>
     <string name="job_channel">الجدولة بالخلفية</string>
-    <string name="job_title">الجدولة مستمرة</string>
+    <string name="job_title">ميعاد يشتغل</string>
     <string name="retry">إعادة المحاولة</string>
     <string name="vpn_settings">إعدادات الـ VPN</string>
     <string name="site_opening">جاري فتح موقع التليجرام…</string>

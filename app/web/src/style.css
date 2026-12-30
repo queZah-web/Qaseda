@@ -162,7 +162,7 @@ nav {
   position: fixed; inset: auto 0 0; display: flex; justify-content: center;
   background: var(--glass); backdrop-filter: blur(20px); border-top: 1px solid var(--line);
 }
-nav button { flex: 1; max-width: 186px; min-height: 64px; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: .78rem; font-weight: 600; color: var(--muted); position: relative; }
+nav button { flex: 1; max-width: 140px; min-height: 64px; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: .78rem; font-weight: 600; color: var(--muted); position: relative; }
 nav button[aria-current] { color: var(--gold); }
 #badge { position: absolute; top: 5px; inset-inline-start: calc(50% + 8px); min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--fill); color: var(--on-fill); font-size: .7rem; line-height: 20px; }
 
@@ -175,6 +175,21 @@ dialog::backdrop { background: var(--shade); }
 .sheetBar { display: flex; align-items: center; justify-content: space-between; min-height: 60px; position: sticky; top: -8px; background: var(--bg); z-index: 1; }
 .sheetBar .plain { padding-inline-end: 4px; }
 #proxyForm { display: grid; gap: 12px; }
+#keyForm { display: grid; gap: 12px; }
+ol { margin: 0; padding-inline-start: 22px; }
+li { padding: 4px 0; }
+.field.card { background: var(--card); border-radius: 18px; }
+.under { padding: 8px 16px 0; }
+#tryResult { white-space: pre-wrap; color: var(--ink); }
+#tryResult:not(:empty) { padding-top: 14px; }
+.logItem + .logItem { border-top: 1px solid var(--line); }
+.logItem bdi { color: var(--ink); font-weight: 700; }
+.logItem b { color: var(--danger); margin-inline-start: 8px; }
+.logItem p { overflow-wrap: anywhere; }
+.logItem .reply { color: var(--gold); white-space: pre-wrap; }
+.skipList { margin-top: 14px; min-height: 56px; }
+.skipList bdi { color: var(--ink); max-width: none; }
+.skipList svg { color: var(--gold); }
 #groupList { margin-top: 4px; min-height: 40vh; }
 #groupList .cell bdi { color: var(--ink); max-width: none; }
 #groupList .cell svg { color: var(--gold); }

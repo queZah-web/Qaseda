@@ -125,3 +125,42 @@ export const remove = (group, ids) =>
 
 /** يعيد تحميل الموقع إذا علق اتصاله. */
 export const reset = () => window.QasedaNative.siteReload?.();
+
+const raw = (method, params) =>
+  call(async (m, method, params) => {
+    const r = await m.apiManager.invokeApi(method, params, { floodMaxTimeout: 0 });
+    const { dialogs = [], messages = [], users = [] } = r || {};
+    return { dialogs, messages, users };
+  }, method, params);
+
+const said = (m) => m.message || (m.media ? "[أرسل صورة أو صوت أو ملف، ما نكدر نشوفه]" : "");
+
+/** آخر المحادثات الخاصة، بدون البوتات وحساب التليجرام الرسمي. */
+export async function chats() {
+  const r = await raw("messages.getDialogs", {
+    folder_id: 0, offset_date: 0, offset_id: 0, offset_peer: { _: "inputPeerEmpty" }, limit: 100, hash: "0",
+  });
+  const users = new Map(r.users.map((u) => [String(u.id), u]));
+  return r.dialogs.flatMap((d) => {
+    const u = users.get(String(d.peer?.user_id));
+    const f = u?.pFlags || {};
+    if (!u || f.bot || f.self || f.deleted || f.support || f.min || String(u.id) === "777000") return [];
+    const top = r.messages.find((m) => m.id === d.top_message && String(m.peer_id?.user_id) === String(u.id));
+    return [{
+      id: String(u.id), name: [u.first_name, u.last_name].filter(Boolean).join(" ") || "بدون اسم",
+      unread: d.unread_count || 0, last: d.top_message, date: top?.date || 0, out: Boolean(top?.pFlags?.out),
+      peer: { _: "inputPeerUser", user_id: u.id, access_hash: u.access_hash },
+    }];
+  });
+}
+
+export async function history(chat) {
+  const r = await raw("messages.getHistory", {
+    peer: chat.peer, offset_id: 0, offset_date: 0, add_offset: 0, limit: 12, max_id: 0, min_id: 0, hash: "0",
+  });
+  return r.messages.map((m) => ({ id: m.id, out: Boolean(m.pFlags?.out), text: said(m) }))
+    .filter((m) => m.text).sort((a, b) => a.id - b.id);
+}
+
+export const say = (chat, text, id) =>
+  raw("messages.sendMessage", { peer: chat.peer, message: text, random_id: id }).then(() => {});

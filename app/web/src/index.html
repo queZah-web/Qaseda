@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src wss://*.web.telegram.org; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src wss://*.web.telegram.org https://generativelanguage.googleapis.com; style-src 'self'">
 <title>ميعاد</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -13,6 +13,7 @@
   <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 20h8M15.5 4.6a2 2 0 0 1 2.9 2.9L7.5 18.4 3.6 19.5l1.1-3.9z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.2V12l3.2 2"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9"/><circle cx="15.2" cy="7.5" r="2.2"/><circle cx="8.8" cy="16.5" r="2.2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5c0 4-3.6 7-8 7-1 0-2-.2-2.9-.5L4.500 19.500l1.300-3.400A6.500 6.500 0 0 1 4 11.500c0-4 3.600-7 8-7s8 3 8 7z"/><path d="M8.800 11.500h.01M12 11.500h.01M15.200 11.500h.01"/></symbol>
   <symbol id="i-reload" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.6 3.6v3.9h-3.9"/></symbol>
   <symbol id="i-go" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V4.8h5V7M7 7l.8 12h8.4L17 7M10.3 10.5v5M13.7 10.5v5"/></symbol>
@@ -172,6 +173,28 @@
       <button id="clear" class="group cell danger" hidden>حذف كل المجدولة</button>
     </div>
 
+    <div data-pane="replies" hidden>
+      <div class="group">
+        <label class="cell"><span>الرد التلقائي<small id="replyInfo"></small></span><input id="replyOn" type="checkbox" role="switch"></label>
+        <button id="keyOpen" class="cell"><span>مفتاح الذكاء</span><bdi id="keyState"></bdi><svg><use href="#i-go"/></svg></button>
+        <button id="skipOpen" class="cell"><span>أشخاص ما نرد عليهم</span><bdi id="skipCount"></bdi><svg><use href="#i-go"/></svg></button>
+        <label class="cell"><span>توضيح أنه رد آلي<small>يضيف «🤖 رد آلي» بنهاية كل رد</small></span><input id="replyLabel" type="checkbox" role="switch"></label>
+      </div>
+      <h3 id="aboutLabel">معلومات عنك</h3>
+      <textarea id="about" class="field card" rows="7" dir="auto" maxlength="8000" aria-labelledby="aboutLabel" placeholder="مثال:&#10;اسمي علي. أبيع حسابات ألعاب.&#10;السعر 10 آلاف، والدفع زين كاش.&#10;أرد بنفسي بعد الساعة 6 مساءً.&#10;أسلوبي: مختصر ومحترم."></textarea>
+      <p class="under">يجاوب من هذا الكلام فقط، وإذا ما يعرف يگول إنك راح ترد. لا تكتب كلمات سر أو أسرار.</p>
+      <h3>جرّب قبل ما تشغله</h3>
+      <form id="tryForm" class="group pad">
+        <input id="tryText" class="field" dir="auto" placeholder="اكتب رسالة كأنك شخص ثاني" aria-label="رسالة للتجربة" required>
+        <button id="tryButton" class="secondary">شوف الرد</button>
+        <p id="tryResult" dir="auto" role="status"></p>
+      </form>
+      <div id="replyLogBox" hidden>
+        <div class="heading"><h3>آخر الردود</h3><button id="logClear" class="plain">مسح</button></div>
+        <div id="replyLog" class="group"></div>
+      </div>
+    </div>
+
     <div data-pane="settings" hidden>
       <h3>الاتصال</h3>
       <div class="group">
@@ -191,6 +214,7 @@
 <nav id="tabs" hidden>
   <button data-tab="new"><svg><use href="#i-new"/></svg>جديدة</button>
   <button data-tab="list"><svg><use href="#i-list"/></svg>المجدولة<b id="badge" hidden></b></button>
+  <button data-tab="replies"><svg><use href="#i-chat"/></svg>الردود</button>
   <button data-tab="settings"><svg><use href="#i-settings"/></svg>الإعدادات</button>
 </nav>
 
@@ -198,6 +222,29 @@
   <div class="sheetBar"><h2 id="groupTitle">المجموعة</h2><button class="plain close">تم</button></div>
   <input id="groupSearch" class="field" type="search" placeholder="بحث" aria-label="بحث بالمجموعات">
   <div id="groupList"></div>
+</dialog>
+
+<dialog id="keySheet" class="sheet" aria-labelledby="keyTitle">
+  <form id="keyForm">
+    <div class="sheetBar"><h2 id="keyTitle">مفتاح الذكاء</h2><button type="button" class="plain close">تم</button></div>
+    <p>الذكاء من Google (Gemini)، وبيه استخدام مجاني بحد يومي.</p>
+    <ol>
+      <li>افتح <a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a> وادخل بحساب Google.</li>
+      <li>اضغط Create API key وانسخ المفتاح.</li>
+      <li>الصقه هنا.</li>
+    </ol>
+    <input id="aiKey" class="field" type="password" dir="ltr" autocomplete="off" aria-label="المفتاح" required>
+    <p>الرسائل اللي يرد عليها تنرسل لـ Google. بالاستخدام المجاني ممكن Google تستخدمها لتحسين خدماتها ويقرأها موظفون. استثني المحادثات الحساسة.</p>
+    <p id="keyResult" role="status"></p>
+    <button id="keySave" class="primary">فحص وحفظ</button>
+    <button id="keyOff" type="button" class="plain danger">حذف المفتاح</button>
+  </form>
+</dialog>
+
+<dialog id="skipSheet" class="sheet" aria-labelledby="skipTitle">
+  <div class="sheetBar"><h2 id="skipTitle">ما نرد عليهم</h2><button class="plain close">تم</button></div>
+  <p>أشّر على الأشخاص اللي ترد عليهم بنفسك، مثل أهلك.</p>
+  <div id="skipList" class="group skipList"></div>
 </dialog>
 
 <dialog id="templateSheet" class="sheet" aria-labelledby="templateTitle">

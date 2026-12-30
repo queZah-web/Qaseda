@@ -201,6 +201,13 @@ assert.deepEqual(errors, []);
   const context = await browser.newContext({ viewport: { width: 380, height: 800 } });
   const fake = await context.newPage();
   await fake.setContent(`<script>
+    const people = [], talk = {}, replies = [];
+    function say(id, message, ago = 60, out = false) {
+      let u = people.find((u) => u.id === id);
+      if (!u) people.push(u = { id, name: "شخص " + id, unread: 0, pFlags: id === 13 ? { bot: true } : {} });
+      u.unread++;
+      (talk[id] ??= []).push({ id: next++, message, date: Date.now() / 1000 - ago | 0, pFlags: { out }, peer_id: { user_id: id } });
+    }
     let items = [], next = 1; const flooded = new Set();
     const chats = {
       5: { title: "مجموعة عضو", pFlags: {} },
@@ -212,6 +219,20 @@ assert.deepEqual(errors, []);
     var rootScope = { myId: 0, managers: {
       apiManager: { logOut() { rootScope.myId = 0; }, async invokeApi(method, p, o) {
         if (o.floodMaxTimeout !== 0) throw { type: "BAD" };
+        if (method === "messages.getDialogs") return {
+          users: people.map((u) => ({ first_name: u.name, access_hash: "9", ...u })),
+          dialogs: [{ peer: { _: "peerChannel", channel_id: 6 } }, ...people.map((u) => ({
+            peer: { _: "peerUser", user_id: u.id }, unread_count: u.unread, top_message: talk[u.id].at(-1).id }))],
+          messages: people.map((u) => talk[u.id].at(-1)),
+        };
+        if (method === "messages.getHistory") return { users: [], messages: [...talk[p.peer.user_id]].reverse() };
+        if (method === "messages.sendMessage" && p.peer._ === "inputPeerUser") {
+          if (p.schedule_date) throw { type: "BAD" };
+          replies.push([p.peer.user_id, p.message]);
+          say(p.peer.user_id, p.message, 0, true);
+          people.find((u) => u.id === p.peer.user_id).unread = 0;
+          return {};
+        }
         const peer = p.peer.id;
         if (method === "messages.getScheduledHistory")
           return { messages: items.filter((m) => m.peer === peer) };
@@ -498,6 +519,78 @@ assert.deepEqual(errors, []);
   await app.locator("#reload:enabled").waitFor();
   await target(app, "مجموعتي", "مجموعة عضو");
   await app.locator(".paceRow span", { hasText: "سريعة" }).click();
+
+  // الرد التلقائي: ذكاء وهمي، وكل من يراسل إلا البوتات والمستثنين والرسائل القديمة
+  const asked = [];
+  let mode = "ok";
+  await app.route("https://generativelanguage.googleapis.com/**", async (route) => {
+    const q = route.request();
+    const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 200, headers: cors });
+    if (q.headers()["x-goog-api-key"] !== "good")
+      return route.fulfill({ status: 400, headers: cors, json: { error: { details: [{ reason: "API_KEY_INVALID" }] } } });
+    if (mode === "quota" || (mode === "lite" && !q.url().includes("lite")))
+      return route.fulfill({ status: 429, headers: cors, json: {} });
+    const body = q.postDataJSON();
+    asked.push(body);
+    const said = body.contents[0].parts[0].text;
+    const out = said.includes("تمام") ? { reply: "", needsOwner: false }
+      : said.includes("وين بيتك") ? { reply: "راح يرد عليك بنفسه", needsOwner: true } : { reply: "السعر 10", needsOwner: false };
+    return route.fulfill({ headers: cors, json: { candidates: [{ content: { parts: [{ text: "x", thought: true }, { text: JSON.stringify(out) }] } }] } });
+  });
+  await fake.evaluate(() => { say(11, "رسالة قديمة", 600); say(13, "بوت"); say(777000, "Login code: 12345"); });
+  await app.locator("#reload:enabled").waitFor();
+  await go(app, "replies");
+  await app.locator("#replyOn").click(); // بدون مفتاح: يفتح شاشة المفتاح
+  await app.fill("#aiKey", "wrong");
+  await app.click("#keySave");
+  await app.locator("#keyResult", { hasText: "غير صحيح" }).waitFor();
+  await app.fill("#aiKey", "good");
+  await app.click("#keySave");
+  await app.locator("#keyState", { hasText: "مضاف" }).waitFor();
+  await app.locator("#replyOn").click();
+  await app.locator("#replyInfo", { hasText: "اكتب معلومات" }).waitFor();
+  assert(!(await app.isChecked("#replyOn")));
+  await app.fill("#about", "السعر 10 آلاف");
+  await app.fill("#tryText", "شكد السعر؟");
+  await app.click("#tryButton");
+  await app.locator("#tryResult", { hasText: "السعر 10" }).waitFor();
+  assert(asked.at(-1).systemInstruction.parts[0].text.includes("السعر 10 آلاف"));
+  await app.click("#skipOpen");
+  await app.locator("#skipList button").first().waitFor();
+  assert.deepEqual(await app.locator("#skipList bdi").allTextContents(), ["شخص 11"]);
+  await app.click("#skipSheet .close");
+  await app.locator("#replyOn").click();
+  assert(shown.at(-1).startsWith("bg:الرد التلقائي"));
+  const answers = () => fake.evaluate(() => replies);
+  const poll = async () => { await app.evaluate(() => window.onTick()); await app.waitForTimeout(1500); };
+  await poll();
+  assert.deepEqual(await answers(), []); // قبل التشغيل
+  const since = (s) => app.evaluate((s) => { const r = JSON.parse(localStorage.replies); r.since -= s; localStorage.replies = JSON.stringify(r); }, s);
+  await since(120);
+  await app.reload();
+  await app.locator("#reload:enabled").waitFor();
+  await fake.evaluate(() => { say(12, "هلو"); say(12, "شكد السعر"); say(14, "وين بيتك"); say(15, "تمام"); say(16, "بعده يكتب", 0); });
+  mode = "lite"; // خلص حد الأول: يستخدم الثاني
+  await poll();
+  await poll();
+  assert.deepEqual(await answers(), [[12, "السعر 10\n\n🤖 رد آلي"], [14, "راح يرد عليك بنفسه\n\n🤖 رد آلي"]]);
+  assert(!JSON.stringify(asked).includes("Login code"));
+  await go(app, "replies");
+  assert.equal(await app.locator(".logItem").count(), 2);
+  assert.equal(await app.locator(".logItem b").count(), 1);
+  if (shots) await app.screenshot({ path: `${shots}/replies.png`, fullPage: true });
+  await app.click("#skipOpen");
+  await app.locator("#skipList button", { hasText: "شخص 12" }).click();
+  if (shots) await app.screenshot({ path: `${shots}/skip.png` });
+  await app.click("#skipSheet .close");
+  mode = "quota";
+  await fake.evaluate(() => { people.find((u) => u.id === 16).unread = 0; say(12, "ثاني"); say(14, "ثاني"); });
+  await poll();
+  await app.locator("#replyInfo", { hasText: "الحد المجاني" }).waitFor();
+  assert.equal((await answers()).length, 2);
+  await app.locator("#replyOn").click();
+  assert.equal(shown.at(-1), "bg:");
 
   // جدول محفوظ من نسخة 3.0
   await app.evaluate(() => localStorage.setItem("job", JSON.stringify({ group: "-5", messages: ["/old"], minutes: 5, total: 1, done: 0, last: 0, trying: [], filling: true })));
