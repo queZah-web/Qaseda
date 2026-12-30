@@ -28,7 +28,7 @@ final class ProxyManager {
         if (text.isEmpty()) return null;
         try {
             return ProxyConfig.parse(text, prefs.getBoolean("http", false));
-        } catch (ProxyConfig.MtProtoException | IllegalArgumentException e) {
+        } catch (IllegalArgumentException e) {
             return null;
         }
     }
@@ -38,10 +38,16 @@ final class ProxyManager {
         return c == null ? "" : c.label();
     }
 
+    /** البروكسي الحالي إذا كان MTProto، وإلا null. */
+    ProxyConfig mtProto() {
+        ProxyConfig c = saved();
+        return c != null && c.isMtProto() ? c : null;
+    }
+
     /** عند فتح التطبيق. */
     synchronized void restore(Runnable done) {
         ProxyConfig c = saved();
-        if (c == null || !supported()) {
+        if (c == null || c.isMtProto() || !supported()) {
             done.run();
             return;
         }
@@ -54,19 +60,29 @@ final class ProxyManager {
 
     /** يفحص البروكسي، ولا يحفظه إلا إذا وصل للتليجرام فعلاً. */
     synchronized void set(String text, boolean http, java.util.function.Consumer<String> result) {
+        ProxyConfig parsed;
+        try {
+            parsed = ProxyConfig.parse(text, http);
+        } catch (IllegalArgumentException e) {
+            result.accept("invalid");
+            return;
+        }
+        if (parsed.isMtProto()) {
+            if (!MtProxy.reachesTelegram(parsed)) {
+                result.accept("dead");
+                return;
+            }
+            save(text, http);
+            stopRelay(() -> result.accept("ok")); // الصفحة تفتح اتصالاتها عبر MtSockets
+            return;
+        }
         if (!supported()) {
             result.accept("unsupported");
             return;
         }
         ProxyRelay candidate;
         try {
-            candidate = new ProxyRelay(ProxyConfig.parse(text, http));
-        } catch (ProxyConfig.MtProtoException e) {
-            result.accept("mtproto");
-            return;
-        } catch (IllegalArgumentException e) {
-            result.accept("invalid");
-            return;
+            candidate = new ProxyRelay(parsed);
         } catch (IOException e) {
             result.accept("dead");
             return;
@@ -76,12 +92,20 @@ final class ProxyManager {
             result.accept("dead");
             return;
         }
-        prefs.edit().putString("text", text).putBoolean("http", http).apply();
+        save(text, http);
         use(candidate, () -> result.accept("ok"));
     }
 
     synchronized void clear(Runnable done) {
         prefs.edit().clear().apply();
+        stopRelay(done);
+    }
+
+    private void save(String text, boolean http) {
+        prefs.edit().putString("text", text).putBoolean("http", http).apply();
+    }
+
+    private void stopRelay(Runnable done) {
         if (!supported()) {
             done.run();
             return;

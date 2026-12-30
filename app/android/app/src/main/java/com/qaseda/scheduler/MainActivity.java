@@ -3,6 +3,7 @@ package com.qaseda.scheduler;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -32,6 +33,7 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private KeysView keys;
     private ProxyManager proxy;
+    private final MtSockets sockets = new MtSockets(this::sendSocketEvent);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile String shared = "";
 
@@ -87,6 +89,13 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.onShared && onShared()", null);
     }
 
+    private void sendSocketEvent(int id, String type, String base64) {
+        runOnUiThread(() -> {
+            if (!isDestroyed()) web.evaluateJavascript(
+                    "window.onSocket && onSocket(" + id + ",'" + type + "','" + base64 + "')", null);
+        });
+    }
+
     private void sendProxyResult(String result) {
         runOnUiThread(() -> {
             if (!isDestroyed()) web.evaluateJavascript("onProxy(" + JSONObject.quote(result) + ")", null);
@@ -96,6 +105,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closeKeys();
+        sockets.closeAll();
         worker.execute(proxy::close);
         worker.shutdown();
         web.destroy();
@@ -125,6 +135,28 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
+        @JavascriptInterface
+        public boolean usesMtProxy() {
+            return proxy.mtProto() != null;
+        }
+
+        @JavascriptInterface
+        public void socketOpen(int id, int dc) {
+            ProxyConfig c = proxy.mtProto();
+            if (c == null) sendSocketEvent(id, "close", "");
+            else sockets.open(id, dc, c);
+        }
+
+        @JavascriptInterface
+        public void socketSend(int id, String base64) {
+            sockets.send(id, base64);
+        }
+
+        @JavascriptInterface
+        public void socketClose(int id) {
+            sockets.close(id);
+        }
+
         @JavascriptInterface
         public String proxyLabel() {
             return proxy.label();
@@ -157,7 +189,7 @@ public class MainActivity extends Activity {
         public void fetchKeys() {
             runOnUiThread(() -> {
                 if (keys != null || isDestroyed()) return;
-                keys = new KeysView(MainActivity.this, new KeysView.Listener() {
+                keys = new KeysView(MainActivity.this, proxy.mtProto() != null, new KeysView.Listener() {
                     @Override
                     public void onKeys(long apiId, String apiHash) {
                         closeKeys();
@@ -176,6 +208,11 @@ public class MainActivity extends Activity {
     }
 
     private class Client extends WebViewClient {
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            sockets.closeAll(); // اتصالات الصفحة السابقة
+        }
+
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();

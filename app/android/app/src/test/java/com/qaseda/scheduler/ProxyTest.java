@@ -29,10 +29,30 @@ public class ProxyTest {
 
     @Test
     public void rejectsOthers() throws Exception {
-        assertThrows(ProxyConfig.MtProtoException.class,
-                () -> parse("https://t.me/proxy?server=1.2.3.4&port=443&secret=ee00"));
-        for (String bad : new String[] {"", "hello", "1.1.1.1:0", "1.1.1.1:70000", "t.me/socks?server=a"})
+        for (String bad : new String[] {"", "hello", "1.1.1.1:0", "1.1.1.1:70000", "t.me/socks?server=a",
+                "https://t.me/proxy?server=1.2.3.4&port=443&secret=ee00", "https://t.me/proxy?server=1.2.3.4&port=443"})
             assertThrows(bad, IllegalArgumentException.class, () -> parse(bad));
+    }
+
+    @Test
+    public void readsMtProtoSecrets() throws Exception {
+        String key = "0123456789abcdef0123456789abcdef";
+        String link = "https://t.me/proxy?server=a.com&port=443&secret=";
+        assertEquals("MTProto a.com:443", parse(link + key).label());
+        assertEquals(17, parse(link + "dd" + key).secret.length);
+        byte[] tls = parse(link + "ee" + key + "676f6f676c652e636f6d").secret;
+        assertEquals("google.com", new String(tls, 17, tls.length - 17));
+        String b64 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(tls);
+        assertArrayEquals(tls, parse("tg://proxy?server=a.com&port=443&secret=" + b64).secret);
+        assertFalse(parse("1.1.1.1:5").isMtProto());
+    }
+
+    @Test
+    public void clientHelloIsWellFormed() {
+        byte[] h = MtProxy.clientHello("www.google.com");
+        assertEquals(517, h.length);
+        assertEquals(512, (h[3] & 0xff) << 8 | h[4] & 0xff);
+        assertEquals(508, (h[7] & 0xff) << 8 | h[8] & 0xff);
     }
 
     @Test

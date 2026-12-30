@@ -2,6 +2,9 @@
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
 import bigInt from "big-integer";
+import { NativeConnection, NativeSocket, onSocket } from "./mtproxy.js";
+
+window.onSocket = onSocket;
 
 let client;
 
@@ -10,6 +13,9 @@ export async function connect({ apiId, apiHash, session }) {
     connectionRetries: 5,
     useWSS: true,
     deviceModel: "Qaseda",
+    ...(window.QasedaNative?.usesMtProxy()
+      ? { connection: NativeConnection, networkSocket: NativeSocket }
+      : {}),
   });
   client.setLogLevel("error");
   if (!(await client.connect())) throw new Error("CONNECTION_FAILED");

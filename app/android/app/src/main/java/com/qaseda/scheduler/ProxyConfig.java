@@ -1,16 +1,14 @@
 package com.qaseda.scheduler;
 
 import java.net.URLDecoder;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** بروكسي SOCKS5 أو HTTP، يُقرأ من رابط تليجرام أو من عنوان مكتوب. */
+/** بروكسي SOCKS5 أو HTTP أو MTProto، يُقرأ من رابط تليجرام أو من عنوان مكتوب. */
 final class ProxyConfig {
-    /** رابط MTProto: خاص بتطبيق التليجرام ولا يمرّر مواقع الويب. */
-    static final class MtProtoException extends Exception { }
-
     private static final Pattern LINK = Pattern.compile(
             "(?:tg://|(?:https?://)?(?:t|telegram)\\.me/)(socks|proxy)\\?(\\S+)",
             Pattern.CASE_INSENSITIVE);
@@ -25,8 +23,11 @@ final class ProxyConfig {
     final int port;
     final String user;
     final String pass;
+    /** مفتاح MTProto، أو null لبقية الأنواع. */
+    final byte[] secret;
 
-    private ProxyConfig(boolean http, String host, String port, String user, String pass) {
+    private ProxyConfig(boolean http, String host, String port, String user, String pass,
+                        byte[] secret) {
         int p;
         try {
             p = Integer.parseInt(port);
@@ -40,28 +41,46 @@ final class ProxyConfig {
         this.port = p;
         this.user = user == null ? "" : user;
         this.pass = pass == null ? "" : pass;
+        this.secret = secret;
+    }
+
+    boolean isMtProto() {
+        return secret != null;
+    }
+
+    /** hex أو base64: إما 16 بايت، أو dd + 16، أو ee + 16 + اسم موقع. */
+    private static byte[] parseSecret(String s) {
+        if (s == null) throw new IllegalArgumentException("secret");
+        byte[] b = s.matches("(?:[0-9a-fA-F]{2})+") ? MtProxy.hex(s)
+                : Base64.getUrlDecoder().decode(
+                        s.replace('+', '-').replace('/', '_').replaceAll("=+$", ""));
+        boolean ok = b.length == 16
+                || b.length == 17 && b[0] == (byte) 0xdd
+                || b.length > 17 && b.length <= 17 + 182 && b[0] == (byte) 0xee;
+        if (!ok) throw new IllegalArgumentException("secret");
+        return b;
     }
 
     /** @param plainHttp نوع العنوان المكتوب بدون رابط: HTTP أو SOCKS5 */
-    static ProxyConfig parse(String text, boolean plainHttp) throws MtProtoException {
+    static ProxyConfig parse(String text, boolean plainHttp) {
         Matcher m = LINK.matcher(text);
         if (m.find()) {
-            if (m.group(1).equalsIgnoreCase("proxy")) throw new MtProtoException();
             Map<String, String> q = new HashMap<>();
             for (String part : m.group(2).split("&")) {
                 int eq = part.indexOf('=');
                 if (eq > 0) q.put(part.substring(0, eq), decode(part.substring(eq + 1)));
             }
-            return new ProxyConfig(false, q.get("server"), q.get("port"), q.get("user"), q.get("pass"));
+            byte[] secret = m.group(1).equalsIgnoreCase("proxy") ? parseSecret(q.get("secret")) : null;
+            return new ProxyConfig(false, q.get("server"), q.get("port"), q.get("user"), q.get("pass"), secret);
         }
         m = URL.matcher(text);
         if (m.find()) {
             return new ProxyConfig(m.group(1).equalsIgnoreCase("http"), m.group(4), m.group(5),
-                    decode(m.group(2)), decode(m.group(3)));
+                    decode(m.group(2)), decode(m.group(3)), null);
         }
         m = PLAIN.matcher(text.trim());
         if (m.matches())
-            return new ProxyConfig(plainHttp, m.group(1), m.group(2), m.group(3), m.group(4));
+            return new ProxyConfig(plainHttp, m.group(1), m.group(2), m.group(3), m.group(4), null);
         throw new IllegalArgumentException("format");
     }
 
@@ -76,6 +95,6 @@ final class ProxyConfig {
 
     /** للعرض، بدون كلمة السر. */
     String label() {
-        return (http ? "HTTP " : "SOCKS5 ") + host + ":" + port;
+        return (isMtProto() ? "MTProto " : http ? "HTTP " : "SOCKS5 ") + host + ":" + port;
     }
 }

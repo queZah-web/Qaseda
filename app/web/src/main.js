@@ -276,8 +276,7 @@ const native = window.QasedaNative;
 const PROXY = {
   ok: "البروكسي يشتغل وانحفظ ✓",
   off: "توقف البروكسي.",
-  mtproto: "هذا بروكسي MTProto، يشتغل بتطبيق التليجرام فقط. نحتاج رابط SOCKS5 يبدأ بـ t.me/socks",
-  invalid: "ما عرفنا نقرأ العنوان. لازم يكون رابط t.me/socks أو مثل 1.2.3.4:1080",
+  invalid: "ما عرفنا نقرأ العنوان. لازم يكون رابط t.me/proxy أو t.me/socks كامل، أو مثل 1.2.3.4:1080",
   dead: "البروكسي ما يوصل للتليجرام. جرّب غيره.",
   unsupported: "حدّث Android System WebView من متجر Play وجرّب مرة ثانية.",
 };

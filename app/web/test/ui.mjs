@@ -94,7 +94,7 @@ await page.addInitScript(() => {
     proxyLabel: () => localStorage.proxy || "",
     takeShared: () => { const s = shared; shared = ""; return s; },
     setProxy: (t) => setTimeout(() => {
-      if (t.includes("/proxy?")) return window.onProxy("mtproto");
+      if (t.includes("dead")) return window.onProxy("dead");
       localStorage.proxy = "SOCKS5 1.2.3.4:1080";
       window.onProxy("ok");
     }, 50),
@@ -106,9 +106,9 @@ await page.locator("#proxy").waitFor();
 const link = await page.inputValue("#proxyText");
 assert.match(link, /1\.2\.3\.4/);
 await shot("proxy");
-await page.fill("#proxyText", "https://t.me/proxy?server=a");
+await page.fill("#proxyText", "https://t.me/proxy?server=dead");
 await page.click("#proxySave");
-await page.locator("#proxyResult", { hasText: "MTProto" }).waitFor();
+await page.locator("#proxyResult", { hasText: "ما يوصل" }).waitFor();
 await page.fill("#proxyText", link);
 await Promise.all([page.waitForEvent("load"), page.click("#proxySave")]);
 await page.locator("#home").waitFor();

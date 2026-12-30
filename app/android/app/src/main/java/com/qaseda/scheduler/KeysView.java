@@ -46,7 +46,7 @@ class KeysView extends LinearLayout {
     private boolean failed;
     private boolean closed;
 
-    KeysView(MainActivity activity, Listener listener) {
+    KeysView(MainActivity activity, boolean mtProto, Listener listener) {
         super(activity);
         this.listener = listener;
         script = readScript(activity);
@@ -101,7 +101,7 @@ class KeysView extends LinearLayout {
         offline.setGravity(Gravity.CENTER);
         offline.setPadding(pad * 2, pad * 2, pad * 2, pad * 2);
         TextView message = new TextView(activity);
-        message.setText(R.string.keys_offline);
+        message.setText(mtProto ? R.string.keys_offline_mtproto : R.string.keys_offline);
         message.setTextColor(0xFFFFFFFF);
         message.setTextSize(17);
         message.setGravity(Gravity.CENTER);
