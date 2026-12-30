@@ -96,6 +96,12 @@ public class NumberActivity extends DialogActivity {
 
     private void store(Prefs prefs, List<Rule> rules) {
         prefs.rules(rules);
+        // The plan searches for numbers exactly as long as there are any.
+        List<Step> plan = prefs.steps();
+        boolean searches = plan.stream().anyMatch(s -> s.type == Step.NUMBERS);
+        if (rules.isEmpty()) plan.removeIf(s -> s.type == Step.NUMBERS);
+        else if (!searches) plan.add(Step.of(Step.NUMBERS));
+        prefs.steps(plan);
         if (ClickService.instance != null) ClickService.instance.reload();
         finish();
     }

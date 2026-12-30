@@ -137,6 +137,13 @@ final class ImageMatcher {
         return best;
     }
 
+    /** Like find, but looks only around one place, which takes a fraction of the time. */
+    static Match findAt(Picture screen, Picture t, double threshold, int x, int y) {
+        if (t.w > screen.w || t.h > screen.h) return null;
+        Match m = refine(screen, t, new Sampler(t.gray(1), t.w, t.h, screen.w, 1500), x, y, 2);
+        return m != null && m.score >= threshold ? m : null;
+    }
+
     private static Match refine(Picture s, Picture t, Sampler fine, int x0, int y0, int r) {
         int left = Math.max(0, x0 - r), top = Math.max(0, y0 - r);
         int right = Math.min(s.w - t.w, x0 + r), bottom = Math.min(s.h - t.h, y0 + r);

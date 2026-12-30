@@ -10,11 +10,18 @@ import org.json.JSONException;
 /** User settings. */
 final class Prefs {
     static final int MIN_INTERVAL = 10, MAX_INTERVAL = 5000;
-    static final int POINTS = 0, IMAGE = 1, NUMBERS = 2;
+    /** Follow the plan, or press any saved image the moment it appears. */
+    static final int PLAN = 0, ANY_IMAGE = 1;
     private final SharedPreferences p;
 
     Prefs(Context c) {
         p = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (mode() == 2) { // version 2.1 had a separate mode for numbers
+            List<Step> plan = steps();
+            plan.add(0, Step.of(Step.NUMBERS));
+            steps(plan);
+            mode(PLAN);
+        }
     }
 
     /** Milliseconds between clicks. */
@@ -33,8 +40,7 @@ final class Prefs {
     int limit() { return p.getInt("limit", 0); }
     void limit(int v) { p.edit().putInt("limit", v).apply(); }
 
-    /** What starts the clicks: nothing, an image, or numbers that are high enough. */
-    int mode() { return p.getInt("mode", p.getBoolean("imageMode", false) ? IMAGE : POINTS); }
+    int mode() { return p.getInt("mode", p.getBoolean("imageMode", false) ? ANY_IMAGE : PLAN); }
     void mode(int v) { p.edit().putInt("mode", v).apply(); }
 
     /** Whether one number that is high enough will do, instead of all of them. */
@@ -63,6 +69,14 @@ final class Prefs {
         }
     }
     void search(List<Step> v) { p.edit().putString("search", Profiles.json(v).toString()).apply(); }
+
+    /** Whether the panel is folded and the circles are out of the way. */
+    boolean folded() { return p.getBoolean("folded", false); }
+    void folded(boolean v) { p.edit().putBoolean("folded", v).apply(); }
+
+    int panelX(int none) { return p.getInt("panelX", none); }
+    int panelY(int none) { return p.getInt("panelY", none); }
+    void panelAt(int x, int y) { p.edit().putInt("panelX", x).putInt("panelY", y).apply(); }
 
     boolean panelVisible() { return p.getBoolean("panel", true); }
     void panelVisible(boolean v) { p.edit().putBoolean("panel", v).apply(); }

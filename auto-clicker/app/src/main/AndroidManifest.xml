@@ -52,6 +52,25 @@
             android:theme="@style/Dialog" />
 
         <activity
+            android:name=".PlanActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:screenOrientation="behind"
+            android:taskAffinity=""
+            android:theme="@style/Dialog" />
+
+        <activity
+            android:name=".AddActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:screenOrientation="behind"
+            android:taskAffinity=""
+            android:theme="@style/Dialog" />
+
+        <activity
             android:name=".FilesActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:excludeFromRecents="true"

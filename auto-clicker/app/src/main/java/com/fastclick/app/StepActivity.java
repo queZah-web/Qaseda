@@ -7,7 +7,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.List;
 
-/** Edits one button: position, clicks, speed, and the wait before the next button. */
+/** Edits one step of the plan, or one search button. */
 public class StepActivity extends DialogActivity {
     static final String INDEX = "index", SEARCH = "search";
     private boolean search;
@@ -25,34 +25,52 @@ public class StepActivity extends DialogActivity {
         }
         Step s = steps.get(i);
         Point screen = CaptureService.screenSize(this);
-        title((search ? "زر البحث " : "الزر ") + (i + 1));
+        title((search ? "زر البحث " : PlanView.NAMES[s.type] + " · ") + (i + 1));
+        if (s.type == Step.IMAGE) {
+            page.addView(PlanView.picture(ui, Templates.file(this, Templates.STEPS, s.image)),
+                    new LinearLayout.LayoutParams(-1, ui.dp(88)));
+            ((LinearLayout.LayoutParams) page.getChildAt(1).getLayoutParams()).topMargin = ui.dp(16);
+        }
 
         LinearLayout f = ui.column();
         page.addView(f, Ui.wide(ui.dp(12)));
-        EditText count = ui.number(f, "عدد الضغطات", search ? "في كل بحث" : "في كل دورة", "" + s.count, null);
-        f.addView(ui.divider());
-        EditText interval = ui.number(f, "السرعة", "مللي ثانية بين الضغطات. الأقل أسرع، وفارغ = السرعة العامة",
+        boolean presses = s.type == Step.TAP || s.type == Step.IMAGE;
+        EditText count = !presses ? null : ui.number(f, "عدد الضغطات", search ? "في كل بحث" : "في كل دورة", "" + s.count, null);
+        if (presses) f.addView(ui.divider());
+        EditText interval = !presses ? null : ui.number(f, "السرعة", "مللي ثانية بين الضغطات. الأقل أسرع، وفارغ = السرعة العامة",
                 s.interval == 0 ? "" : "" + s.interval, null);
-        interval.setHint("" + prefs.interval());
-        f.addView(ui.divider());
+        if (presses) {
+            interval.setHint("" + prefs.interval());
+            f.addView(ui.divider());
+        }
         EditText wait = ui.number(f, "الانتظار بعده", search ? "حتى تظهر الأرقام الجديدة. 1000 = ثانية"
-                : "مللي ثانية قبل الزر التالي. 1000 = ثانية", "" + s.wait, null);
-        f.addView(ui.divider());
-        EditText x = ui.number(f, "المكان الأفقي", "من يسار الشاشة", "" + s.x, null);
-        f.addView(ui.divider());
-        EditText y = ui.number(f, "المكان العمودي", "من أعلى الشاشة", "" + s.y, null);
+                : "قبل الخطوة التالية. 1000 = ثانية", "" + s.wait, null);
+        boolean appears = s.type == Step.IMAGE || s.type == Step.LOADING;
+        if (appears) f.addView(ui.divider());
+        EditText patience = !appears ? null : ui.number(f, "أقصى انتظار لظهورها",
+                "بعدها ينتقل للخطوة التالية. 0 = ينتظر دائماً", "" + s.patience, null);
+        boolean fixed = s.type == Step.TAP;
+        if (fixed) f.addView(ui.divider());
+        EditText x = !fixed ? null : ui.number(f, "المكان الأفقي", "من يسار الشاشة", "" + s.x, null);
+        if (fixed) f.addView(ui.divider());
+        EditText y = !fixed ? null : ui.number(f, "المكان العمودي", "من أعلى الشاشة", "" + s.y, null);
 
         page.addView(ui.primary("حفظ", v -> {
-            s.x = Profiles.clamp(Ui.value(x, s.x), 0, screen.x - 1);
-            s.y = Profiles.clamp(Ui.value(y, s.y), 0, screen.y - 1);
-            s.count = Profiles.clamp(Ui.value(count, 1), 1, Step.MAX_COUNT);
-            int speed = Ui.value(interval, 0);
-            s.interval = speed == 0 ? 0 : Profiles.clamp(speed, Prefs.MIN_INTERVAL, Step.MAX_INTERVAL);
+            if (fixed) {
+                s.x = Profiles.clamp(Ui.value(x, s.x), 0, screen.x - 1);
+                s.y = Profiles.clamp(Ui.value(y, s.y), 0, screen.y - 1);
+            }
+            if (presses) {
+                s.count = Profiles.clamp(Ui.value(count, 1), 1, Step.MAX_COUNT);
+                int speed = Ui.value(interval, 0);
+                s.interval = speed == 0 ? 0 : Profiles.clamp(speed, Prefs.MIN_INTERVAL, Step.MAX_INTERVAL);
+            }
+            if (appears) s.patience = Profiles.clamp(Ui.value(patience, 0), 0, Step.MAX_WAIT);
             s.wait = Profiles.clamp(Ui.value(wait, 0), 0, Step.MAX_WAIT);
             store(prefs, steps);
         }), Ui.wide(ui.dp(20)));
         LinearLayout r = new LinearLayout(this);
-        TextView delete = ui.quiet("حذف الزر", null);
+        TextView delete = ui.quiet(search ? "حذف الزر" : "حذف الخطوة", null);
         delete.setOnClickListener(v -> ui.confirmOnButton(delete, "تأكيد الحذف؟", () -> {
             steps.remove(i);
             store(prefs, steps);

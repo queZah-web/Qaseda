@@ -12,7 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Click sequences saved by name, one JSON file each. */
+/** Plans saved by name, one JSON file each. */
 final class Profiles {
     static final class Profile {
         final File file;
@@ -25,12 +25,8 @@ final class Profiles {
             name = data.optString("name", file.getName());
         }
 
-        int buttons() {
-            return steps(data.optJSONArray("steps")).size();
-        }
-
-        int numbers() {
-            return data.optBoolean("numbers") ? Rule.list(data.optJSONArray("rules")).size() : 0;
+        int steps() {
+            return Profiles.steps(data.optJSONArray("steps")).size();
         }
 
         int rounds() {
@@ -59,7 +55,7 @@ final class Profiles {
         return null;
     }
 
-    /** Saves the current buttons and settings, replacing a file with the same name. */
+    /** Saves the current plan and settings, replacing a file with the same name. */
     static void save(Context c, String name) throws IOException {
         Prefs prefs = new Prefs(c);
         Profile old = named(c, name);
@@ -71,7 +67,7 @@ final class Profiles {
                     .put("limit", prefs.limit())
                     .put("rounds", prefs.rounds())
                     .put("steps", json(prefs.steps()))
-                    .put("numbers", prefs.mode() == Prefs.NUMBERS)
+                    .put("mode", prefs.mode())
                     .put("anyNumber", prefs.anyNumber())
                     .put("readTime", prefs.readTime())
                     .put("rules", Rule.json(prefs.rules()))
@@ -86,16 +82,18 @@ final class Profiles {
         prefs.profile(name);
     }
 
-    /** Makes a saved file the current sequence. */
+    /** Makes a saved file the current plan. */
     static void use(Context c, Profile p) {
         Prefs prefs = new Prefs(c);
         prefs.interval(clamp(p.data.optInt("interval", 50), Prefs.MIN_INTERVAL, Prefs.MAX_INTERVAL));
         prefs.limit(Math.max(0, p.data.optInt("limit")));
         prefs.rounds(Math.max(0, p.data.optInt("rounds")));
-        prefs.steps(steps(p.data.optJSONArray("steps")));
-        boolean numbers = p.data.optBoolean("numbers");
-        prefs.mode(numbers ? Prefs.NUMBERS : Prefs.POINTS);
-        if (numbers) {
+        List<Step> plan = steps(p.data.optJSONArray("steps"));
+        // Files from version 2.1 kept the numbers apart from the steps.
+        if (p.data.optBoolean("numbers")) plan.add(0, Step.of(Step.NUMBERS));
+        prefs.steps(plan);
+        prefs.mode(p.data.optInt("mode") == Prefs.ANY_IMAGE ? Prefs.ANY_IMAGE : Prefs.PLAN);
+        if (plan.stream().anyMatch(s -> s.type == Step.NUMBERS)) {
             prefs.anyNumber(p.data.optBoolean("anyNumber"));
             prefs.readTime(clamp(p.data.optInt("readTime", 3000), 0, Step.MAX_INTERVAL));
             prefs.rules(Rule.list(p.data.optJSONArray("rules")));
@@ -109,7 +107,8 @@ final class Profiles {
         try {
             for (Step s : steps) {
                 a.put(new JSONObject().put("x", s.x).put("y", s.y).put("count", s.count)
-                        .put("interval", s.interval).put("wait", s.wait));
+                        .put("interval", s.interval).put("wait", s.wait)
+                        .put("type", s.type).put("image", s.image).put("patience", s.patience));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e); // only possible for non-finite numbers
@@ -127,6 +126,9 @@ final class Profiles {
             int interval = o.optInt("interval");
             s.interval = interval <= 0 ? 0 : clamp(interval, Prefs.MIN_INTERVAL, Step.MAX_INTERVAL);
             s.wait = clamp(o.optInt("wait"), 0, Step.MAX_WAIT);
+            s.type = clamp(o.optInt("type"), Step.TAP, Step.LOADING);
+            s.image = o.optString("image");
+            s.patience = clamp(o.optInt("patience"), 0, Step.MAX_WAIT);
             out.add(s);
         }
         return out;

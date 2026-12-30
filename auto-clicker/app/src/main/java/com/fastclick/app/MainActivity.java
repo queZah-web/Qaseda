@@ -30,7 +30,7 @@ import java.util.function.IntFunction;
 public class MainActivity extends Activity {
     private static final int[] ICONS =
             {R.drawable.ic_dial, R.drawable.ic_files, R.drawable.ic_image, R.drawable.ic_guide};
-    private static final String[] NAMES = {"الرئيسية", "الضغطات", "التعرّف", "الدليل"};
+    private static final String[] NAMES = {"الرئيسية", "الخطة", "التعرّف", "الدليل"};
 
     private Ui ui;
     private Prefs prefs;
@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private TextView state, detail, enable, locked, start, hide;
     private DialView dial;
     private FilesView files;
+    private PlanView plan;
     private LinearLayout images, numbers;
 
     @Override
@@ -134,8 +135,14 @@ public class MainActivity extends Activity {
 
     private void clicks() {
         LinearLayout p = screen(1, NAMES[1]);
-        files = new FilesView(this, this::refresh);
-        p.addView(files, Ui.wide(ui.dp(24)));
+        plan = new PlanView(this);
+        p.addView(plan, Ui.wide(ui.dp(24)));
+        p.addView(ui.label("التكرار"), Ui.wide(ui.dp(32)));
+        files = new FilesView(this, () -> {
+            plan.refresh();
+            refresh();
+        });
+        p.addView(files, Ui.wide(ui.dp(4)));
     }
 
     private void pictures() {
@@ -157,7 +164,7 @@ public class MainActivity extends Activity {
                 v -> prefs.similarity(v + 60), v -> (v + 60) + "%");
         slider(p, "إعادة الضغط", "الانتظار قبل الضغط على نفس المكان", 99, prefs.imageWait() / 50 - 1,
                 v -> prefs.imageWait((v + 1) * 50), v -> (v + 1) * 50 + " مللي ثانية");
-        p.addView(ui.label("الصور المحفوظة"), Ui.wide(ui.dp(32)));
+        p.addView(ui.label("صور طريقة «أي صورة»"), Ui.wide(ui.dp(32)));
         images = ui.column();
         p.addView(images, Ui.wide(ui.dp(12)));
     }
@@ -165,11 +172,12 @@ public class MainActivity extends Activity {
     private void guide() {
         LinearLayout p = screen(3, NAMES[3]);
         String[][] parts = {
-                {"نقاط", "اضغط «إضافة» في اللوحة العائمة، واسحب الدائرة إلى المكان المطلوب، ثم «تشغيل»."},
-                {"تعديل زر", "اضغط على الدائرة لتغيير سرعتها وعدد ضغطاتها والانتظار بعدها ومكانها."},
-                {"ملفات", "احفظ ترتيب الأزرار باسم، وافتحه متى شئت من «ملفات»."},
-                {"صور", "حوّل الوضع إلى «صورة»، واضغط «إضافة»، وارسم مربعاً حول الصورة. بعد «تشغيل» يضغط عليها كلما ظهرت."},
-                {"أرقام", "حوّل الوضع إلى «أرقام». اضغط «حدد رقم» وارسم مربعاً حول الرقم، واكتب الحد الأدنى. ثم أضف «زر بحث» وضعه على زر التالي. وأضف «زر عمل» لما يُضغط بعد العثور عليها."},
+                {"أضف خطوات", "اضغط «إضافة» في اللوحة العائمة واختر: زر، أو صورة، أو رقم، أو Loading. تعمل الخطوات بالترتيب الذي أضفتها به."},
+                {"زر", "المس كل مكان تريد ضغطه، ثم «تم». اسحب الدائرة لنقلها، واضغط عليها لتغيير سرعتها وعدد ضغطاتها والانتظار بعدها."},
+                {"صورة", "ارسم مربعاً حول الصورة. عندما يصل إليها الدور ينتظر حتى تظهر، ثم يضغط عليها."},
+                {"شاشة Loading", "اختر «شاشة Loading»، وعندما تظهر اضغط «التقط»، وارسم مربعاً حول جزء ثابت فيها. كلما ظهرت يتوقف الضغط، وعندما تنتهي يكمل من مكانه."},
+                {"رقم", "ارسم مربعاً حول الرقم واكتب الحد الأدنى، ثم أضف «زر بحث» وضعه على زر التالي. يبحث حتى تكفي الأرقام، ثم ينتقل للخطوة التالية."},
+                {"ترتيب وحفظ", "من «الخطة» تغيّر ترتيب الخطوات وعدد الدورات، وتحفظها في ملف باسم."},
                 {"إيقاف فوري", "زر «إيقاف» في اللوحة، أو زر خفض الصوت."}};
         for (int i = 0; i < parts.length; i++) {
             LinearLayout r = new LinearLayout(this);
@@ -281,6 +289,7 @@ public class MainActivity extends Activity {
         ClickService.onConnected = this::uncover;
         uncover();
         files.refresh();
+        plan.refresh();
     }
 
     /** Keeps the floating panel from covering this screen. */
@@ -304,12 +313,12 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         boolean on = ClickService.instance != null, shown = prefs.panelVisible();
-        int buttons = prefs.steps().size();
+        int steps = prefs.steps().size();
         state.setText(on ? "جاهز" : "غير مفعّل");
         detail.setText(!on ? "فعّل «كليك سريع» من إعدادات إمكانية الوصول ليعمل فوق التطبيقات."
-                : buttons == 0 ? "اضغط «ابدأ» لتظهر اللوحة العائمة فوق تطبيقاتك."
+                : steps == 0 ? "اضغط «ابدأ» لتظهر اللوحة العائمة فوق تطبيقاتك."
                 : (prefs.profile().isEmpty() ? "" : prefs.profile() + " · ")
-                        + FilesView.describe(buttons, prefs.rounds()));
+                        + FilesView.describe(steps, prefs.rounds()));
         enable.setVisibility(on ? View.GONE : View.VISIBLE);
         locked.setVisibility(on || Build.VERSION.SDK_INT < 33 ? View.GONE : View.VISIBLE);
         start.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -323,7 +332,7 @@ public class MainActivity extends Activity {
         numbers.removeAllViews();
         List<Rule> all = prefs.rules();
         if (all.isEmpty()) {
-            numbers.addView(ui.text("لا توجد أرقام بعد. حوّل اللوحة العائمة إلى وضع «أرقام» واضغط «حدد رقم».",
+            numbers.addView(ui.text("لا توجد أرقام بعد. اضغط «إضافة» في اللوحة العائمة ثم «رقم».",
                     14, Ui.REGULAR, Ui.PEWTER));
         }
         for (int i = 0; i < all.size(); i++) {
@@ -337,9 +346,9 @@ public class MainActivity extends Activity {
 
     private void showImages() {
         images.removeAllViews();
-        List<File> all = Templates.files(this);
+        List<File> all = Templates.files(this, Templates.IMAGES);
         if (all.isEmpty()) {
-            images.addView(ui.text("لا توجد صور بعد. حوّل اللوحة العائمة إلى وضع «صورة» واضغط «إضافة».",
+            images.addView(ui.text("هذه الصور لطريقة «أي صورة»: تُضغط فور ظهورها بلا ترتيب. اخترها من شاشة الخطة.",
                     14, Ui.REGULAR, Ui.PEWTER));
         }
         for (int i = 0; i < all.size(); i++) {

@@ -81,6 +81,21 @@ public class ImageMatcherTest {
         assertNull(ImageMatcher.find(pic(s), template(260, 96, new Color(200, 40, 40)), 0.85));
     }
 
+    @Test public void checksOnePlaceOnly() {
+        BufferedImage with = screen(3), without = screen(3);
+        Color red = new Color(200, 40, 40);
+        button(with, 400, 1500, 260, 96, red, "GO");
+        Picture t = template(260, 96, red), yes = pic(with), no = pic(without);
+        assertNotNull(ImageMatcher.findAt(yes, t, 0.85, 400, 1500));
+        assertNotNull(ImageMatcher.findAt(yes, t, 0.85, 401, 1499));
+        assertNull(ImageMatcher.findAt(yes, t, 0.85, 440, 1500));
+        assertNull(ImageMatcher.findAt(no, t, 0.85, 400, 1500));
+        assertNull(ImageMatcher.findAt(yes, t, 0.85, 5000, 5000)); // a place from a turned screen
+        long start = System.nanoTime();
+        for (int i = 0; i < 200; i++) ImageMatcher.findAt(no, t, 0.85, 400, 1500);
+        System.out.printf("one place: %.2f ms%n", (System.nanoTime() - start) / 2e8);
+    }
+
     @Test public void toleratesNoise() {
         BufferedImage s = screen(2);
         button(s, 503, 1201, 120, 90, new Color(200, 40, 40), "GO");

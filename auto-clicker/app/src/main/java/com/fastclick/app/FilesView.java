@@ -29,11 +29,11 @@ final class FilesView extends LinearLayout {
         setOrientation(VERTICAL);
         setLayoutDirection(LAYOUT_DIRECTION_RTL);
 
-        rounds = ui.number(this, "عدد الدورات", "كم مرة تُعاد الضغطات. 0 = بلا توقف", "", prefs::rounds);
+        rounds = ui.number(this, "عدد الدورات", "كم مرة تُعاد الخطة. 0 = بلا توقف", "", prefs::rounds);
         addView(ui.divider());
         limit = ui.number(this, "الحد الأقصى", "مجموع الضغطات كلها. 0 = بلا حد", "", prefs::limit);
 
-        addView(ui.label("حفظ الضغطات الحالية"), Ui.wide(ui.dp(28)));
+        addView(ui.label("حفظ الخطة الحالية"), Ui.wide(ui.dp(28)));
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
         name = ui.field("");
@@ -69,7 +69,7 @@ final class FilesView extends LinearLayout {
         List<Profiles.Profile> all = Profiles.all(getContext());
         list.addView(ui.label("الملفات المحفوظة"));
         if (all.isEmpty()) {
-            list.addView(ui.text("لا توجد ملفات بعد. رتّب الأزرار على الشاشة ثم احفظها هنا باسم.",
+            list.addView(ui.text("لا توجد ملفات بعد. جهّز خطتك ثم احفظها هنا باسم.",
                     14, Ui.REGULAR, Ui.PEWTER), Ui.wide(ui.dp(12)));
         }
         for (int i = 0; i < all.size(); i++) {
@@ -84,16 +84,15 @@ final class FilesView extends LinearLayout {
             }));
             actions.addView(use);
             actions.addView(delete);
-            LinearLayout row = ui.row(list, p.name, describe(p.buttons(), p.rounds())
-                    + (p.numbers() > 0 ? " · الأرقام " + p.numbers() : ""), actions, -2);
+            LinearLayout row = ui.row(list, p.name, describe(p.steps(), p.rounds()), actions, -2);
             if (p.name.equals(prefs.profile())) {
                 ((TextView) ((LinearLayout) row.getChildAt(0)).getChildAt(0)).setTextColor(Ui.CHAMPAGNE);
             }
         }
     }
 
-    static String describe(int buttons, int rounds) {
-        return "الأزرار " + buttons + " · الدورات " + (rounds == 0 ? "بلا توقف" : rounds);
+    static String describe(int steps, int rounds) {
+        return "الخطوات " + steps + " · الدورات " + (rounds == 0 ? "بلا توقف" : rounds);
     }
 
     private void use(Profiles.Profile p) {
@@ -108,8 +107,8 @@ final class FilesView extends LinearLayout {
         String n = name.getText().toString().trim();
         if (n.isEmpty()) {
             toast("اكتب اسم الملف أولاً");
-        } else if (prefs.steps().isEmpty() && (prefs.mode() != Prefs.NUMBERS || prefs.rules().isEmpty())) {
-            toast("لا توجد أزرار لحفظها. أضف زراً من اللوحة العائمة أولاً");
+        } else if (prefs.steps().isEmpty()) {
+            toast("الخطة فارغة. أضف خطوة من اللوحة العائمة أولاً");
         } else if (Profiles.named(getContext(), n) == null) {
             write(n);
         } else {

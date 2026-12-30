@@ -32,6 +32,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.fastclick.app.Sequence.Tap;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -42,20 +43,22 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
-/** The floating panel, the click targets, and the engine that performs the clicks. */
+/** The floating panel, the circles on the screen, and the engine that carries out the plan. */
 public class ClickService extends AccessibilityService {
     static ClickService instance;
     /** Lets an open settings screen know that the service has just been enabled. */
     static Runnable onConnected;
 
     private static final int BATCH_MS = 100, IDLE_MS = 100, WATCHDOG_MS = 3000, CANCELLED = -1,
-            STEADY_MS = 150;
+            STEADY_MS = 150, LOADING_SETTLE_MS = 400;
+    /** What the user can add. */
+    static final int ADD_TAP = 0, ADD_IMAGE = 1, ADD_LOADING = 2, ADD_LOADING_STEP = 3, ADD_NUMBER = 4, ADD_SEARCH = 5;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    /** The buttons to click, and their circles on the screen, in the same order. */
+    /** The plan, and the circles of its buttons; each circle's tag is its step. */
     private final List<Step> steps = new ArrayList<>();
     private final List<TextView> targets = new ArrayList<>();
-    /** Numbers mode: buttons that search further, and the places where the numbers are. */
+    /** Buttons that search further, and the places where the numbers are. */
     private final List<Step> search = new ArrayList<>();
     private final List<TextView> searchTargets = new ArrayList<>();
     private final List<Rule> rules = new ArrayList<>();
@@ -70,15 +73,32 @@ public class ClickService extends AccessibilityService {
 
     private LinearLayout panel;
     private TextView handle;
-    private LinearLayout play, mode, number, add, work, remove, files, settings, close;
+    private LinearLayout play, add, plan, fold, shoot, cancel;
     private CropView crop;
+    private PickView pick;
+    /** Waiting for the user to catch a loading screen. */
+    private boolean armed;
     private boolean covered;
 
     /** Changes on every start and stop, so callbacks from an older run are ignored. */
     private volatile int run;
     private volatile boolean running;
-    /** Running, but still waiting for the right numbers. */
-    private boolean searching;
+    /** Pressing search buttons, which don't count as clicks. */
+    private volatile boolean searching;
+    /** This run looks at the screen, so nothing of ours may cover it. */
+    private volatile boolean watching;
+    /** A loading screen is showing: nothing is pressed. */
+    private volatile boolean loading;
+    /** Loading screens that came and went since the last press. */
+    private volatile int loadingsPassed;
+    // Scanner thread only: the newest picture of the screen, and the loading screens to look for in it.
+    private ImageMatcher.Picture screen;
+    private long shotAt, loadingSeen;
+    private boolean loadingShown;
+    private List<ImageMatcher.Picture> loadings = new ArrayList<>();
+    /** Where each loading screen's picture was cut from, or last seen. */
+    private Point[] loadingAt = {};
+    private long searchAgainAt;
     private volatile long[] lastRead;
     private int clicks;
     private String progress = "";
@@ -140,19 +160,20 @@ public class ClickService extends AccessibilityService {
             buildPanel();
         }
         Point s = CaptureService.screenSize(this);
-        replace(steps, targets, s);
-        replace(search, searchTargets, s);
+        replace(targets, s);
+        replace(searchTargets, s);
         moveInside(panel, s);
         refresh();
     }
 
     /** Puts circles back where they belong after the screen turned. */
-    private void replace(List<Step> list, List<TextView> views, Point screen) {
-        for (int i = 0; i < views.size(); i++) {
-            LayoutParams p = (LayoutParams) views.get(i).getLayoutParams();
-            p.x = list.get(i).x - p.width / 2;
-            p.y = list.get(i).y - p.height / 2;
-            moveInside(views.get(i), screen);
+    private void replace(List<TextView> views, Point screen) {
+        for (TextView v : views) {
+            LayoutParams p = (LayoutParams) v.getLayoutParams();
+            Step s = (Step) v.getTag();
+            p.x = s.x - p.width / 2;
+            p.y = s.y - p.height / 2;
+            moveInside(v, screen);
         }
     }
 
@@ -213,51 +234,23 @@ public class ClickService extends AccessibilityService {
         handle.setIncludeFontPadding(false);
         handle.setMinHeight(ui.dp(26));
         handle.setContentDescription("نقل اللوحة");
-        panel.addView(handle, new LinearLayout.LayoutParams(ui.dp(52), -2));
-        play = button(R.drawable.ic_play, "تشغيل", null);
-        // React on touch-down: very fast clicks can cancel a finger's touch before it lifts.
-        play.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                if (running) stop(null); else start();
-            }
-            return true;
+        panel.addView(handle, new LinearLayout.LayoutParams(ui.dp(60), -2));
+        LayoutParams p = overlay(-2, -2, prefs.panelX(ui.dp(8)), prefs.panelY(ui.dp(140)));
+        play = button(p, R.drawable.ic_play, "تشغيل", () -> {
+            if (running) stop(null); else start();
         });
-        mode = button(R.drawable.ic_point, "نقاط", v -> {
-            prefs.mode((prefs.mode() + 1) % 3);
+        add = button(p, R.drawable.ic_add, "إضافة", () -> open(AddActivity.class));
+        plan = button(p, R.drawable.ic_plan, "الخطة", () -> open(PlanActivity.class));
+        fold = button(p, R.drawable.ic_less, "تصغير", () -> {
+            prefs.folded(!prefs.folded());
             refresh();
-            toast(new String[] {"الوضع: اضغط على النقاط", "الوضع: اضغط على الصورة إذا ظهرت",
-                    "الوضع: ابحث حتى تكفي الأرقام، ثم اضغط الأزرار"}[prefs.mode()]);
         });
-        number = button(R.drawable.ic_number, "رقم", v -> withCapture(() -> beginCrop("الرقم وحده", this::addNumber)));
-        add = button(R.drawable.ic_add, "إضافة", v -> {
-            if (prefs.mode() == Prefs.IMAGE) {
-                withCapture(() -> beginCrop("الصورة", this::addImage));
-            } else if (prefs.mode() == Prefs.NUMBERS) {
-                Point s = CaptureService.screenSize(this);
-                Step next = new Step(s.x / 2, s.y * 2 / 3);
-                next.wait = 3000; // time for the next numbers to appear
-                search.add(next);
-                addTarget(search, searchTargets, search.size() - 1);
-                prefs.search(search);
-                toast("اسحب «ب" + search.size() + "» إلى زر البحث، واضغط عليه لتحديد مدة الانتظار");
-            } else {
-                addStep();
-            }
+        shoot = button(p, R.drawable.ic_camera, "التقط", this::shootLoading);
+        cancel = button(p, R.drawable.ic_close, "إلغاء", () -> {
+            armed = false;
+            refresh();
         });
-        work = button(R.drawable.ic_point, "زر عمل", v -> addStep());
-        remove = button(R.drawable.ic_remove, "حذف", v -> {
-            if (targets.isEmpty()) return;
-            wm.removeView(targets.remove(targets.size() - 1));
-            steps.remove(steps.size() - 1);
-            prefs.steps(steps);
-        });
-        files = button(R.drawable.ic_files, "ملفات", v -> startActivity(
-                new Intent(this, FilesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
-        settings = button(R.drawable.ic_settings, "إعدادات", v -> startActivity(
-                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
-        close = button(R.drawable.ic_close, "إخفاء", v -> showPanel(false));
-        LayoutParams p = overlay(-2, -2, ui.dp(8), ui.dp(140));
-        makeDraggable(handle, panel, p, () -> {}, () -> {});
+        drag(handle, p, () -> {});
         // The panel grows back when clicking stops; keep all of its buttons reachable.
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
@@ -269,33 +262,31 @@ public class ClickService extends AccessibilityService {
         wm.addView(panel, p);
     }
 
-    private void addStep() {
-        Point s = CaptureService.screenSize(this);
-        int shift = targets.size() % 5 * ui.dp(56);
-        steps.add(new Step(s.x / 2, s.y / 3 + shift));
-        addTarget(steps, targets, steps.size() - 1);
-        prefs.steps(steps);
-        if (steps.size() == 1) toast("اسحب الدائرة لنقلها، واضغط عليها لتعديل إعداداتها");
+    private void open(Class<?> window) {
+        startActivity(new Intent(this, window).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
-    private LinearLayout button(int icon, String label, View.OnClickListener click) {
+    private void drag(View grip, LayoutParams p, Runnable tapped) {
+        makeDraggable(grip, panel, p, () -> prefs.panelAt(p.x, p.y), tapped);
+    }
+
+    /** A panel button. The panel can be dragged by any of them. */
+    private LinearLayout button(LayoutParams window, int icon, String label, Runnable click) {
         LinearLayout b = new LinearLayout(this);
         b.setOrientation(LinearLayout.VERTICAL);
         b.setGravity(Gravity.CENTER);
         ImageView i = new ImageView(this);
         i.setImageResource(icon);
         i.setColorFilter(Ui.ALABASTER);
-        b.addView(i, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-        TextView t = ui.text(label, 9.5f, Ui.MEDIUM, Ui.PEWTER);
+        b.addView(i, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        TextView t = ui.text(label, 10.5f, Ui.MEDIUM, Ui.PEWTER);
         t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         t.setIncludeFontPadding(false);
         b.addView(t, new LinearLayout.LayoutParams(-1, -2));
         b.setContentDescription(label);
-        if (click != null) {
-            b.setOnClickListener(click);
-            Ui.detent(b);
-        }
-        panel.addView(b, new LinearLayout.LayoutParams(ui.dp(52), ui.dp(44)));
+        b.setOnClickListener(v -> click.run()); // for screen readers; touches go to the listener below
+        drag(b, window, click);
+        panel.addView(b, new LinearLayout.LayoutParams(ui.dp(60), ui.dp(54)));
         return b;
     }
 
@@ -309,37 +300,37 @@ public class ClickService extends AccessibilityService {
     /** Brings every overlay in line with the current state. */
     private void refresh() {
         if (panel == null) return;
-        int m = prefs.mode();
-        boolean image = m == Prefs.IMAGE, numbers = m == Prefs.NUMBERS;
+        boolean ordered = prefs.mode() == Prefs.PLAN, folded = prefs.folded();
         boolean show = prefs.panelVisible() && crop == null && !covered;
-        panel.setVisibility(show ? View.VISIBLE : View.GONE);
-        look(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل",
-                Ui.CHAMPAGNE);
-        look(mode, image ? R.drawable.ic_image : numbers ? R.drawable.ic_number : R.drawable.ic_point,
-                image ? "صورة" : numbers ? "أرقام" : "نقاط", Ui.ALABASTER);
-        look(number, R.drawable.ic_frame, "حدد رقم", Ui.ALABASTER);
-        look(add, R.drawable.ic_add, numbers ? "زر بحث" : "إضافة", Ui.ALABASTER);
-        int idle = running ? View.GONE : View.VISIBLE;
-        for (View b : new View[] {mode, add, settings, close}) b.setVisibility(idle);
-        number.setVisibility(running || !numbers ? View.GONE : View.VISIBLE);
-        work.setVisibility(running || !numbers ? View.GONE : View.VISIBLE);
-        remove.setVisibility(running || m != Prefs.POINTS ? View.GONE : View.VISIBLE);
-        files.setVisibility(running || image ? View.GONE : View.VISIBLE);
-        handle.setText(running ? clicks + progress : "");
+        panel.setVisibility(show && pick == null ? View.VISIBLE : View.GONE);
+        look(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل", Ui.CHAMPAGNE);
+        look(fold, folded ? R.drawable.ic_more : R.drawable.ic_less, folded ? "توسيع" : "تصغير", Ui.ALABASTER);
+        look(shoot, R.drawable.ic_camera, "التقط", Ui.CHAMPAGNE);
+        play.setVisibility(armed ? View.GONE : View.VISIBLE);
+        fold.setVisibility(armed || running ? View.GONE : View.VISIBLE);
+        for (View b : new View[] {add, plan}) b.setVisibility(armed || running || folded ? View.GONE : View.VISIBLE);
+        for (View b : new View[] {shoot, cancel}) b.setVisibility(armed ? View.VISIBLE : View.GONE);
+        showStatus();
         handle.setPadding(0, running ? ui.dp(12) : 0, 0, running ? ui.dp(4) : 0);
-        // Nothing of ours may cover the numbers while they are being read.
-        showTargets(targets, show && !image && !searching);
-        showTargets(searchTargets, show && numbers && !running);
-        for (View v : ruleViews) v.setVisibility(show && numbers && !running ? View.VISIBLE : View.GONE);
+        // Nothing of ours may cover the screen while it is being watched.
+        boolean circles = show && ordered && !armed && (pick != null || !folded) && !(running && watching);
+        showTargets(targets, circles);
+        showTargets(searchTargets, circles && !running);
+        boolean numbers = circles && !running && steps.stream().anyMatch(s -> s.type == Step.NUMBERS);
+        for (View v : ruleViews) v.setVisibility(numbers ? View.VISIBLE : View.GONE);
+    }
+
+    private void showStatus() {
+        if (handle != null) handle.setText(!running ? "" : loading ? clicks + "\nLoading" : clicks + progress);
     }
 
     private void showTargets(List<TextView> views, boolean show) {
         for (TextView t : views) {
             t.setVisibility(show ? View.VISIBLE : View.GONE);
             t.setAlpha(running ? 0.35f : 1);
-            // Targets must let the clicks through to the app below.
+            // Circles must let touches through to the app below, or to the place picker.
             LayoutParams p = (LayoutParams) t.getLayoutParams();
-            p.flags = running ? p.flags | LayoutParams.FLAG_NOT_TOUCHABLE : p.flags & ~LayoutParams.FLAG_NOT_TOUCHABLE;
+            p.flags = running || pick != null ? p.flags | LayoutParams.FLAG_NOT_TOUCHABLE : p.flags & ~LayoutParams.FLAG_NOT_TOUCHABLE;
             wm.updateViewLayout(t, p);
         }
     }
@@ -347,6 +338,7 @@ public class ClickService extends AccessibilityService {
     void showPanel(boolean show) {
         prefs.panelVisible(show);
         if (!show) {
+            armed = false;
             stop(null);
             stopService(new Intent(this, CaptureService.class));
         }
@@ -370,7 +362,9 @@ public class ClickService extends AccessibilityService {
         rules.addAll(prefs.rules());
         for (int i = 0; i < rules.size(); i++) addRule(i);
         for (int i = 0; i < search.size(); i++) addTarget(search, searchTargets, i);
-        for (int i = 0; i < steps.size(); i++) addTarget(steps, targets, i);
+        for (int i = 0; i < steps.size(); i++) {
+            if (steps.get(i).type == Step.TAP) addTarget(steps, targets, i);
+        }
         refresh();
     }
 
@@ -396,6 +390,18 @@ public class ClickService extends AccessibilityService {
                 down[0] = e.getRawX();
                 down[1] = e.getRawY();
                 dragging[0] = false;
+                // These act on touch-down: very fast clicks can cancel a finger's touch before it lifts,
+                // and a loading screen may be gone by then.
+                if (grip == shoot || (grip == play && running)) {
+                    tapped.run();
+                    down[0] = Float.NaN; // the rest of this touch does nothing
+                    return true;
+                }
+                grip.setAlpha(0.6f);
+            } else if (Float.isNaN(down[0])) {
+                return true;
+            } else if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                grip.setAlpha(1);
             } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
                 if (Math.hypot(e.getRawX() - down[0], e.getRawY() - down[1]) > slop) dragging[0] = true;
                 if (!dragging[0]) return true;
@@ -403,6 +409,7 @@ public class ClickService extends AccessibilityService {
                 p.y = Math.round(from[1] + e.getRawY());
                 moveInside(window, CaptureService.screenSize(this));
             } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                grip.setAlpha(1);
                 (dragging[0] ? moved : tapped).run();
             }
             return true;
@@ -468,6 +475,7 @@ public class ClickService extends AccessibilityService {
         boolean searches = list == search;
         Step s = list.get(i);
         TextView t = new TextView(this);
+        t.setTag(s);
         t.setText((searches ? "ب" : "") + (i + 1));
         t.setTextColor(searches ? Ui.CHAMPAGNE : Ui.ALABASTER);
         t.setTextSize(16);
@@ -494,7 +502,104 @@ public class ClickService extends AccessibilityService {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
-    // ---- Choosing an image or a number ----
+    // ---- Adding to the plan ----
+
+    /** Starts adding one of the ADD_ things, once the window that asked has closed. */
+    void add(int what) {
+        main.postDelayed(() -> {
+            if (panel == null) return;
+            prefs.panelVisible(true);
+            // Everything but images and loading screens only makes sense in a plan.
+            if (what == ADD_TAP || what == ADD_SEARCH || what == ADD_NUMBER || what == ADD_LOADING_STEP) {
+                prefs.mode(Prefs.PLAN);
+            }
+            refresh();
+            switch (what) {
+                case ADD_TAP:
+                    beginPick("المس كل مكان تريد ضغطه، بالترتيب", (x, y) -> {
+                        steps.add(new Step(x, y));
+                        prefs.steps(steps);
+                        addTarget(steps, targets, steps.size() - 1);
+                        refresh();
+                    });
+                    break;
+                case ADD_SEARCH:
+                    beginPick("المس زر البحث أو التالي", (x, y) -> {
+                        Step next = new Step(x, y);
+                        next.wait = 3000; // time for the next numbers to appear
+                        search.add(next);
+                        prefs.search(search);
+                        addTarget(search, searchTargets, search.size() - 1);
+                        closePick();
+                        toast("اضغط على الدائرة لتغيير مدة الانتظار بعد البحث");
+                    });
+                    break;
+                case ADD_IMAGE:
+                    withCapture(() -> beginCrop("الصورة", this::addImage));
+                    break;
+                case ADD_NUMBER:
+                    withCapture(() -> beginCrop("الرقم وحده", this::addNumber));
+                    break;
+                case ADD_LOADING_STEP:
+                    steps.add(Step.of(Step.LOADING));
+                    prefs.steps(steps);
+                    toast("أضيفت الخطوة " + steps.size() + ": انتظار Loading");
+                    break;
+                case ADD_LOADING:
+                    withCapture(() -> {
+                        armed = true;
+                        refresh();
+                        toast("عندما تظهر شاشة Loading اضغط «التقط»");
+                    });
+                    break;
+            }
+        }, 350);
+    }
+
+    private void beginPick(String hint, PickView.Listener touched) {
+        if (pick != null || crop != null) return;
+        pick = new PickView(this, hint, touched, this::closePick);
+        wm.addView(pick, overlay(-1, -1, 0, 0));
+        refresh();
+    }
+
+    private void closePick() {
+        if (pick != null) wm.removeView(pick);
+        pick = null;
+        refresh();
+    }
+
+    /** Loading screens are gone in a moment, so this takes what is on the screen right now. */
+    private void shootLoading() {
+        armed = false;
+        Bitmap shot = CaptureService.takeFrame();
+        if (shot == null) {
+            refresh();
+            toast("تعذر التقاط الشاشة، حاول مرة أخرى");
+            return;
+        }
+        showCrop(shot, "جزء ثابت، مثل الشعار أو كلمة Loading", (whole, box) -> {
+            if (box != null) {
+                addLoading(whole, box);
+                return;
+            }
+            armed = true; // the wrong moment: let the user try again
+            refresh();
+        });
+    }
+
+    private void addLoading(Bitmap shot, Rect box) {
+        try {
+            Templates.save(this, Templates.LOADING, cut(shot, box), new Point(box.left, box.top));
+            toast("تم. سيتوقف الضغط كلما ظهرت هذه الشاشة");
+        } catch (java.io.IOException e) {
+            toast("تعذر حفظ الصورة");
+        }
+    }
+
+    private static Bitmap cut(Bitmap shot, Rect box) {
+        return Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height());
+    }
 
     private void withCapture(Runnable action) {
         if (CaptureService.active()) {
@@ -506,6 +611,7 @@ public class ClickService extends AccessibilityService {
     }
 
     private interface Chosen {
+        /** box is null when the user cancelled. */
         void at(Bitmap shot, Rect box);
     }
 
@@ -524,19 +630,25 @@ public class ClickService extends AccessibilityService {
                 toast("تعذر التقاط الشاشة، حاول مرة أخرى");
                 return;
             }
-            crop = new CropView(this, shot, what, box -> {
-                closeCrop();
-                refresh();
-                if (box != null) chosen.at(shot, box);
-            });
-            wm.addView(crop, overlay(-1, -1, 0, 0));
+            showCrop(shot, what, chosen);
         }, 700);
     }
 
+    private void showCrop(Bitmap shot, String what, Chosen chosen) {
+        crop = new CropView(this, shot, what, box -> {
+            closeCrop();
+            refresh();
+            chosen.at(shot, box);
+        });
+        wm.addView(crop, overlay(-1, -1, 0, 0));
+        refresh();
+    }
+
     private void addNumber(Bitmap shot, Rect box) {
+        if (box == null) return;
         scanner.post(() -> {
             if (reader == null) reader = new NumberReader();
-            long read = reader.readSurely(Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height()));
+            long read = reader.readSurely(cut(shot, box));
             main.post(() -> startActivity(new Intent(this, NumberActivity.class)
                     .putExtra(NumberActivity.BOX, box).putExtra(NumberActivity.READ, read)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
@@ -544,9 +656,18 @@ public class ClickService extends AccessibilityService {
     }
 
     private void addImage(Bitmap shot, Rect box) {
+        if (box == null) return;
         try {
-            Templates.save(this, Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height()));
-            toast("تم حفظ الصورة. اضغط تشغيل");
+            if (prefs.mode() == Prefs.ANY_IMAGE) {
+                Templates.save(this, Templates.IMAGES, cut(shot, box));
+                toast("تم حفظ الصورة. اضغط تشغيل");
+                return;
+            }
+            Step s = Step.of(Step.IMAGE);
+            s.image = Templates.save(this, Templates.STEPS, cut(shot, box));
+            steps.add(s);
+            prefs.steps(steps);
+            toast("أضيفت الخطوة " + steps.size() + ": صورة");
         } catch (java.io.IOException e) {
             toast("تعذر حفظ الصورة");
         }
@@ -555,50 +676,287 @@ public class ClickService extends AccessibilityService {
     private void closeCrop() {
         if (crop != null) wm.removeView(crop);
         crop = null;
+        if (pick != null) wm.removeView(pick);
+        pick = null;
     }
 
     // ---- Click engine ----
 
     private void start() {
-        if (prefs.mode() == Prefs.NUMBERS) {
-            startNumbers();
-            return;
-        }
-        if (prefs.mode() == Prefs.IMAGE) {
-            if (Templates.files(this).isEmpty()) {
-                toast("أضف صورة أولاً بزر الإضافة");
+        if (running) return;
+        if (prefs.mode() == Prefs.ANY_IMAGE) {
+            if (Templates.files(this, Templates.IMAGES).isEmpty()) {
+                toast("أضف صورة أولاً بزر «إضافة»");
                 return;
             }
             withCapture(() -> {
                 if (panel == null || running) return;
-                int id = begin();
-                scanner.post(() -> watch(id));
+                int id = begin(true);
+                scanner.postDelayed(() -> {
+                    prepare(true);
+                    watch(id);
+                }, 150);
             });
             return;
         }
         if (steps.isEmpty()) {
-            toast("أضف نقطة أولاً بزر الإضافة");
+            toast("الخطة فارغة. اضغط «إضافة» أولاً");
             return;
         }
-        if (steps.stream().allMatch(s -> onPanel(new Point(s.x, s.y)))) {
-            toast("أبعد اللوحة عن النقاط");
+        boolean numbers = false, eyes = !Templates.files(this, Templates.LOADING).isEmpty();
+        for (int i = 0; i < steps.size(); i++) {
+            Step s = steps.get(i);
+            eyes |= s.type != Step.TAP;
+            numbers |= s.type == Step.NUMBERS;
+            String wrong = s.type == Step.IMAGE && !Templates.file(this, Templates.STEPS, s.image).exists()
+                    ? "صورتها غير موجودة، احذفها وأضفها من جديد"
+                    : s.type == Step.NUMBERS && rules.isEmpty() ? "لا توجد أرقام محددة"
+                    : s.type == Step.LOADING && Templates.files(this, Templates.LOADING).isEmpty()
+                    ? "أضف شاشة Loading أولاً" : null;
+            if (wrong != null) {
+                toast("الخطوة " + (i + 1) + ": " + wrong);
+                return;
+            }
+        }
+        Rect p = panelBounds();
+        if (steps.stream().anyMatch(s -> s.type == Step.TAP && p.contains(s.x, s.y))
+                || (numbers && (rules.stream().anyMatch(r -> Rect.intersects(p, r.box))
+                || search.stream().anyMatch(s -> p.contains(s.x, s.y))))) {
+            toast("اللوحة تغطي أحد الأماكن. اسحبها بعيداً ثم اضغط تشغيل");
             return;
         }
-        clickButtons(begin());
+        List<Step> todo = new ArrayList<>(steps), next = new ArrayList<>(search);
+        List<Rule> wanted = new ArrayList<>(rules);
+        boolean watch = eyes;
+        Runnable go = () -> {
+            if (panel == null || running) return;
+            int id = begin(watch);
+            // Let our own circles leave the screen, or at least become transparent to touches.
+            scanner.postDelayed(() -> {
+                prepare(watch);
+                follow(id, todo, wanted, next);
+            }, watch ? 500 : 150);
+        };
+        if (watch) withCapture(go); else go.run();
     }
 
-    private void clickButtons(int id) {
+    // ---- The plan. Everything here runs on the scanner thread, which waits for each step to finish. ----
+
+    private void prepare(boolean watch) {
+        loadings = new ArrayList<>();
+        List<Point> places = new ArrayList<>();
+        if (watch) {
+            for (File f : Templates.files(this, Templates.LOADING)) {
+                ImageMatcher.Picture p = Templates.load(f);
+                if (p == null) continue;
+                loadings.add(p);
+                places.add(Templates.place(f));
+            }
+        }
+        loadingAt = places.toArray(new Point[0]);
+        searchAgainAt = 0;
+        loadingShown = false;
+        loadingSeen = -LOADING_SETTLE_MS;
+        screen = null;
+    }
+
+    private void follow(int id, List<Step> plan, List<Rule> wanted, List<Step> next) {
         int rounds = prefs.rounds();
-        Sequence q = new Sequence(new ArrayList<>(steps), rounds, prefs.interval());
-        // Give the targets a moment to become transparent to touches.
-        main.postDelayed(() -> clickNext(id, q,
-                () -> "\nدورة " + q.round() + (rounds > 0 ? "/" + rounds : ""),
-                // Don't make the user sit through the last button's wait when nothing follows it.
-                false, () -> stop("اكتملت الدورات: " + q.round())), 150);
+        if (watching) look(id, 200); // know about a loading screen before the first press
+        if (plan.stream().allMatch(s -> s.type == Step.TAP)) {
+            // One sequence for all rounds keeps the timing exact, even for a single very fast button.
+            Sequence q = new Sequence(plan, rounds, prefs.interval());
+            play(id, q, () -> round(q.round(), rounds), false);
+            main.post(() -> {
+                if (id == run) stop("اكتملت الدورات: " + q.round());
+            });
+            return;
+        }
+        List<ImageMatcher.Picture> pictures = new ArrayList<>();
+        for (Step s : plan) {
+            pictures.add(s.type != Step.IMAGE ? null : Templates.load(Templates.file(this, Templates.STEPS, s.image)));
+        }
+        for (int round = 1; id == run && (rounds == 0 || round <= rounds); round++) {
+            String note = round(round, rounds);
+            for (int i = 0; i < plan.size() && id == run; i++) {
+                Step s = plan.get(i);
+                int number = i + 1;
+                status(id, note + "\nخطوة " + number);
+                if (s.type == Step.TAP) {
+                    int from = i;
+                    while (i + 1 < plan.size() && plan.get(i + 1).type == Step.TAP) i++;
+                    // Don't make the user sit through the last wait when nothing follows it.
+                    boolean last = round == rounds && i == plan.size() - 1;
+                    play(id, new Sequence(plan.subList(from, i + 1), 1, prefs.interval()),
+                            () -> note + "\nخطوة " + number, !last);
+                    continue;
+                }
+                if (s.type == Step.IMAGE) pressImage(id, s, pictures.get(i));
+                if (s.type == Step.NUMBERS) hunt(id, wanted, next, note);
+                if (s.type == Step.LOADING) passLoading(id, s);
+                if (round != rounds || i < plan.size() - 1) rest(id, s.wait);
+            }
+        }
+        boolean found = plan.size() == 1 && plan.get(0).type == Step.NUMBERS;
+        main.post(() -> {
+            if (id != run) return;
+            String message = found ? "وجدت المطلوب: " + showRead() : "اكتملت الدورات: " + rounds;
+            lastRead = null;
+            stop(message);
+        });
     }
 
-    private int begin() {
+    private static String round(int round, int rounds) {
+        return "\nدورة " + round + (rounds > 0 ? "/" + rounds : "");
+    }
+
+    private void status(int id, String text) {
+        main.post(() -> {
+            if (id != run) return;
+            progress = text;
+            showStatus();
+        });
+    }
+
+    /**
+     * Takes the newest picture of the screen, waiting up to timeout for one, and notes whether a loading
+     * screen is on it. True when there is a new picture.
+     */
+    private boolean look(int id, long timeout) {
+        if (!CaptureService.active()) {
+            main.post(() -> {
+                if (id == run) stop("توقف عرض الشاشة");
+            });
+            SystemClock.sleep(20);
+            return false;
+        }
+        ImageMatcher.Picture frame = CaptureService.awaitFrame(screen, timeout);
+        // The picture is known to match the screen at this moment; searching it takes time.
+        shotAt = SystemClock.uptimeMillis();
+        if (frame != null) {
+            screen = frame;
+            loadingShown = findLoading();
+        }
+        if (loadingShown) loadingSeen = shotAt;
+        // Loading screens fade and flicker; it is over only once it stays away.
+        boolean on = shotAt - loadingSeen < LOADING_SETTLE_MS;
+        if (on != loading && id == run) {
+            if (!on) loadingsPassed++;
+            loading = on;
+            main.post(this::showStatus);
+        }
+        return frame != null;
+    }
+
+    private boolean findLoading() {
+        double similar = prefs.similarity() / 100.0;
+        // It nearly always shows in the same place, and looking there keeps up with every picture.
+        for (int i = 0; i < loadings.size(); i++) {
+            Point p = loadingAt[i];
+            if (p != null && ImageMatcher.findAt(screen, loadings.get(i), similar, p.x, p.y) != null) return true;
+        }
+        // The slower search of the whole screen is for the odd one that moved, or a turned screen. It gets a
+        // small share of the time, so that on a slow phone it doesn't delay noticing the usual place.
+        if (shotAt < searchAgainAt) return false;
+        for (int i = 0; i < loadings.size(); i++) {
+            ImageMatcher.Match m = ImageMatcher.find(screen, loadings.get(i), similar, null);
+            if (m == null) continue;
+            loadingAt[i] = new Point(m.x, m.y);
+            return true;
+        }
+        searchAgainAt = shotAt + 30 * (SystemClock.uptimeMillis() - shotAt);
+        return false;
+    }
+
+    /** Waits for something done on the main thread, watching out for loading screens meanwhile. */
+    private void await(int id, CountDownLatch done) {
+        if (loadings.isEmpty()) {
+            awaitOnly(id, done);
+            return;
+        }
+        while (id == run && done.getCount() > 0) look(id, 15);
+    }
+
+    private void awaitOnly(int id, CountDownLatch done) {
+        try {
+            while (id == run && !done.await(50, TimeUnit.MILLISECONDS)) {}
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Waits, not counting the time that a loading screen shows. */
+    private void rest(int id, long ms) {
+        long last = SystemClock.uptimeMillis();
+        while (id == run && ms > 0) {
+            if (loadings.isEmpty()) SystemClock.sleep(Math.min(ms, 50)); else look(id, Math.min(ms, 50));
+            long now = SystemClock.uptimeMillis();
+            if (!loading) ms -= now - last;
+            last = now;
+        }
+    }
+
+    private void play(int id, Sequence q, Supplier<String> note, boolean waitAtEnd) {
+        CountDownLatch done = new CountDownLatch(1);
+        main.post(() -> clickNext(id, q, note, waitAtEnd, done::countDown));
+        await(id, done);
+    }
+
+    /** Waits until the picture shows, then presses it. Goes on without it when the step's patience ends. */
+    private void pressImage(int id, Step s, ImageMatcher.Picture picture) {
+        if (picture == null) return;
+        SystemClock.sleep(80); // let the screen react to the press before
+        long waited = 0, last = SystemClock.uptimeMillis();
+        boolean unseen = true;
+        while (id == run && (s.patience == 0 || waited < s.patience)) {
+            unseen |= look(id, unseen ? 10 : IDLE_MS);
+            long now = SystemClock.uptimeMillis();
+            if (!loading) waited += now - last;
+            last = now;
+            if (loading || !unseen || screen == null) continue;
+            unseen = false;
+            ImageMatcher.Match m = ImageMatcher.find(screen, picture, prefs.similarity() / 100.0, null);
+            scanNanos += (SystemClock.uptimeMillis() - now) * 1_000_000;
+            scans++;
+            if (m == null) continue;
+            Step at = new Step(m.x + picture.w / 2, m.y + picture.h / 2);
+            at.count = s.count;
+            at.interval = s.interval;
+            if (panelBounds().contains(at.x, at.y)) {
+                main.post(this::dodge);
+                rest(id, 300);
+                unseen = true;
+                continue;
+            }
+            String note = progress;
+            play(id, new Sequence(Collections.singletonList(at), 1, prefs.interval()), () -> note, true);
+            return;
+        }
+    }
+
+    /** Moves the panel to the other side of the screen, away from something that must be pressed. */
+    private void dodge() {
+        if (panel == null) return;
+        LayoutParams p = (LayoutParams) panel.getLayoutParams();
+        Point s = CaptureService.screenSize(this);
+        p.x = p.x + panel.getWidth() / 2 < s.x / 2 ? s.x : 0;
+        moveInside(panel, s);
+    }
+
+    /** Waits for a loading screen to come and go, unless one already did since the last press. */
+    private void passLoading(int id, Step s) {
+        long end = SystemClock.uptimeMillis() + s.patience;
+        while (id == run && (loading || loadingsPassed == 0)) {
+            look(id, 50);
+            if (!loading && s.patience > 0 && SystemClock.uptimeMillis() > end) return;
+        }
+    }
+
+    private int begin(boolean watch) {
         running = true;
+        watching = watch;
+        searching = loading = false;
+        loadingsPassed = 0;
         clicks = scans = 0;
         progress = "";
         lastRead = null;
@@ -610,7 +968,7 @@ public class ClickService extends AccessibilityService {
     private void stop(String message) {
         run++;
         if (!running) return;
-        running = searching = false;
+        running = searching = loading = false;
         refresh();
         if (message == null && lastRead != null) message = "آخر قراءة: " + showRead();
         String speed = scans == 0 ? null : String.format(Locale.US,
@@ -626,8 +984,12 @@ public class ClickService extends AccessibilityService {
             done.run();
             return;
         }
+        if (loading) {
+            main.postDelayed(() -> clickNext(id, q, note, waitAtEnd, done), 30);
+            return;
+        }
         progress = note.get();
-        handle.setText(clicks + progress);
+        showStatus();
         long now = SystemClock.uptimeMillis();
         List<Tap> taps = q.next(BATCH_MS, GestureDescription.getMaxStrokeCount());
         taps.removeIf(t -> onPanel(new Point(t.x, t.y)));
@@ -650,9 +1012,15 @@ public class ClickService extends AccessibilityService {
 
     /** Clicks on the panel itself would press its own buttons. */
     private boolean onPanel(Point p) {
+        return panelBounds().contains(p.x, p.y);
+    }
+
+    private Rect panelBounds() {
         int[] at = new int[2];
-        panel.getLocationOnScreen(at);
-        return new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight()).contains(p.x, p.y);
+        View v = panel;
+        if (v == null) return new Rect();
+        v.getLocationOnScreen(at);
+        return new Rect(at[0], at[1], at[0] + v.getWidth(), at[1] + v.getHeight());
     }
 
     /** Performs the taps, then passes on how many were done, or CANCELLED. Main thread only. */
@@ -671,8 +1039,9 @@ public class ClickService extends AccessibilityService {
             if (finished[0]) return;
             finished[0] = true;
             if (id != run) return;
-            clicks += Math.max(0, result);
-            handle.setText(clicks + progress);
+            if (result > 0) loadingsPassed = 0;
+            if (!searching) clicks += Math.max(0, result);
+            showStatus();
             if (limit > 0 && clicks >= limit) stop("اكتمل العدد: " + clicks);
             else next.accept(result);
         };
@@ -697,29 +1066,21 @@ public class ClickService extends AccessibilityService {
      * somewhere else is pressed immediately.
      */
     private void watch(int id) {
-        List<ImageMatcher.Picture> images = Templates.load(this);
+        List<ImageMatcher.Picture> images = Templates.load(this, Templates.IMAGES);
         ImageMatcher.Match[] seen = new ImageMatcher.Match[images.size()];
         ImageMatcher.Match[] last = new ImageMatcher.Match[images.size()];
         Point[] pressed = new Point[images.size()];
         long[] pressedAt = new long[images.size()];
         boolean[] checked = new boolean[images.size()]; // whether seen[i] is about the current screen
-        ImageMatcher.Picture screen = null;
         long pause = IDLE_MS;
         while (id == run) {
-            if (!CaptureService.active()) {
-                main.post(() -> {
-                    if (id == run) stop("توقف عرض الشاشة");
-                });
-                return;
-            }
-            ImageMatcher.Picture frame = CaptureService.awaitFrame(screen, pause);
-            // The picture is known to match the screen at this moment; searching it takes time.
-            long current = SystemClock.uptimeMillis();
-            if (frame != null) {
-                screen = frame;
-                Arrays.fill(checked, false);
-            }
+            if (look(id, pause)) Arrays.fill(checked, false);
+            long current = shotAt;
             if (screen == null) continue;
+            if (loading) {
+                pause = 50;
+                continue;
+            }
             pause = IDLE_MS;
             for (int i = 0; i < images.size() && id == run; i++) {
                 ImageMatcher.Picture t = images.get(i);
@@ -759,49 +1120,26 @@ public class ClickService extends AccessibilityService {
 
     // ---- Numbers ----
 
-    private void startNumbers() {
-        if (rules.isEmpty()) {
-            toast("حدد مكان رقم أولاً بزر «حدد رقم»");
-            return;
-        }
-        withCapture(() -> {
-            if (panel == null || running) return;
-            int[] at = new int[2];
-            panel.getLocationOnScreen(at);
-            Rect p = new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight());
-            if (rules.stream().anyMatch(r -> Rect.intersects(p, r.box))) {
-                toast("أبعد اللوحة عن الأرقام");
-                return;
-            }
-            if (!search.isEmpty() && search.stream().allMatch(s -> p.contains(s.x, s.y))) {
-                toast("أبعد اللوحة عن أزرار البحث");
-                return;
-            }
-            searching = true;
-            int id = begin();
-            progress = "\nبحث 1";
-            handle.setText(clicks + progress);
-            List<Rule> wanted = new ArrayList<>(rules);
-            List<Step> next = new ArrayList<>(search);
-            // Let our own circles and outlines leave the screen first.
-            scanner.postDelayed(() -> hunt(id, wanted, next), 500);
-        });
-    }
-
-    /** Reads the numbers and presses the search buttons until they are high enough. Scanner thread only. */
-    private void hunt(int id, List<Rule> wanted, List<Step> next) {
+    /** Reads the numbers and presses the search buttons until they are high enough. */
+    private void hunt(int id, List<Rule> wanted, List<Step> next, String note) {
         if (reader == null) reader = new NumberReader();
-        ImageMatcher.Picture[] screen = new ImageMatcher.Picture[1];
         for (int round = 1; id == run; round++) {
-            if (enough(id, wanted, screen)) {
-                main.post(() -> found(id));
+            String now = note + "\nبحث " + round;
+            status(id, now);
+            if (enough(id, wanted)) {
+                String message = "وجدت المطلوب: " + showRead();
+                main.post(() -> {
+                    if (id != run) return;
+                    Vibrator v = getSystemService(Vibrator.class);
+                    if (v != null) v.vibrate(VibrationEffect.createOneShot(300, VibrationEffect.DEFAULT_AMPLITUDE));
+                    toast(message);
+                });
                 return;
             }
             if (id != run || next.isEmpty()) continue; // without search buttons, just keep watching
-            CountDownLatch done = new CountDownLatch(1);
-            String note = "\nبحث " + (round + 1);
-            main.post(() -> clickNext(id, new Sequence(next, 1, prefs.interval()), () -> note, true, done::countDown));
-            await(id, done);
+            searching = true;
+            play(id, new Sequence(next, 1, prefs.interval()), () -> now, true);
+            searching = false;
         }
     }
 
@@ -810,27 +1148,24 @@ public class ClickService extends AccessibilityService {
      * are taken moments apart, so values still counting up are not trusted, and each prepares the picture
      * differently, so one that is misread once is not simply misread again.
      */
-    private boolean enough(int id, List<Rule> wanted, ImageMatcher.Picture[] screen) {
+    private boolean enough(int id, List<Rule> wanted) {
         long[] min = new long[wanted.size()], before = null, earlier = null;
         for (int i = 0; i < min.length; i++) min[i] = wanted.get(i).min;
         boolean any = prefs.anyNumber();
         long deadline = SystemClock.uptimeMillis() + prefs.readTime();
         int reads = 0, sinceChange = 0;
         while (id == run) {
-            if (!CaptureService.active()) {
-                main.post(() -> {
-                    if (id == run) stop("توقف عرض الشاشة");
-                });
-                return false;
-            }
-            ImageMatcher.Picture frame = CaptureService.awaitFrame(screen[0], reads == 0 ? 0 : STEADY_MS);
-            if (frame != null) {
-                screen[0] = frame;
-                sinceChange = 0;
+            boolean changed = look(id, reads == 0 ? 10 : STEADY_MS);
+            if (changed) sinceChange = 0;
+            if (loading) { // start over once it is gone
+                before = earlier = null;
+                reads = sinceChange = 0;
+                deadline = SystemClock.uptimeMillis() + prefs.readTime();
+                continue;
             }
             // However slow the phone is, take enough readings before giving up.
             boolean late = SystemClock.uptimeMillis() > deadline;
-            if (screen[0] == null) {
+            if (screen == null) {
                 if (late) return false;
                 SystemClock.sleep(STEADY_MS);
                 continue;
@@ -842,7 +1177,7 @@ public class ClickService extends AccessibilityService {
             }
             long started = SystemClock.elapsedRealtimeNanos();
             long[] now = new long[min.length];
-            for (int i = 0; i < now.length; i++) now[i] = reader.read(screen[0], wanted.get(i).box, reads);
+            for (int i = 0; i < now.length; i++) now[i] = reader.read(screen, wanted.get(i).box, reads);
             scanNanos += SystemClock.elapsedRealtimeNanos() - started;
             scans++;
             reads++;
@@ -853,40 +1188,15 @@ public class ClickService extends AccessibilityService {
             if (verdict != 0) return verdict > 0;
             earlier = before;
             before = now;
-            if (frame != null) SystemClock.sleep(STEADY_MS);
+            if (changed) SystemClock.sleep(STEADY_MS);
         }
         return false;
-    }
-
-    private void found(int id) {
-        if (id != run) return;
-        searching = false;
-        clicks = 0;
-        Vibrator v = getSystemService(Vibrator.class);
-        if (v != null) v.vibrate(VibrationEffect.createOneShot(300, VibrationEffect.DEFAULT_AMPLITUDE));
-        String message = "وجدت المطلوب: " + showRead();
-        if (steps.isEmpty()) {
-            lastRead = null;
-            stop(message);
-            return;
-        }
-        toast(message);
-        refresh();
-        clickButtons(id);
     }
 
     private String showRead() {
         StringBuilder b = new StringBuilder();
         for (long v : lastRead) b.append(b.length() > 0 ? " · " : "").append(Numbers.show(v));
         return b.toString();
-    }
-
-    private void await(int id, CountDownLatch done) {
-        try {
-            while (id == run && !done.await(50, TimeUnit.MILLISECONDS)) {}
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     /** Presses one point and waits for the press to finish. False when it could not be pressed. */
@@ -903,7 +1213,7 @@ public class ClickService extends AccessibilityService {
                 done.countDown();
             });
         });
-        await(id, done);
+        awaitOnly(id, done);
         return ok[0];
     }
 }

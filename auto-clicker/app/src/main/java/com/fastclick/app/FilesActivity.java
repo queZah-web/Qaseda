@@ -2,12 +2,12 @@ package com.fastclick.app;
 
 import android.os.Bundle;
 
-/** Floating window with the saved click files. */
+/** Floating window with the saved plans. */
 public class FilesActivity extends DialogActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        title("الضغطات");
+        title("الملفات");
         FilesView files = new FilesView(this, this::finish);
         files.refresh();
         page.addView(files, Ui.wide(ui.dp(12)));
