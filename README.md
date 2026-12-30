@@ -27,3 +27,14 @@ python scheduler.py
 ```
 python -m unittest
 ```
+
+## تطبيق أندرويد
+
+نفس الجدولة بواجهة عربية، لأندرويد 8 أو أحدث. الواجهة في `app/web` والغلاف في `app/android`. البناء يحتاج Android SDK 35:
+
+```
+cd app/web && npm ci && npm test && npm run build
+cd ../android && gradle assembleDebug
+```
+
+الملف الناتج: `app/android/app/build/outputs/apk/debug/app-debug.apk`
