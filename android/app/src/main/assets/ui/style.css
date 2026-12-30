@@ -107,6 +107,8 @@ details > summary + * { margin-top: 8px; }
 
 .signin { background: var(--stone); border: 1.5px solid var(--gold); border-radius: 14px; padding: 18px 16px 16px; text-align: center; }
 .signin p { font-size: 14px; color: var(--dim); }
+.signin .tip { margin-top: 14px; }
+.signin .tip b { color: var(--gold); }
 #code { display: block; margin-top: 12px; font-size: 30px; font-weight: 700; letter-spacing: .12em; -webkit-user-select: text; user-select: text; }
 
 .log ol { list-style: none; padding: 0; margin-top: 8px; }

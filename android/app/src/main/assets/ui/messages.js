@@ -3,7 +3,8 @@
 const REASONS = [
   [/unverified_username|notAuthenticated|not authenticated|online.?mode|xbox/i, 'السيرفر أصلي ويحتاج حساب مايكروسوفت. أوقف البوت وغيّر «حساب البوت».'],
   [/refused the bot's account/i, 'السيرفر رفض حساب البوت. إذا البوت بدون حساب، غيّر «حساب البوت» إلى مايكروسوفت.'],
-  [/could not open the NetherNet/i, 'السيرفر رد، بس اتصال اللعبة (UDP) ما انفتح. تأكد إن بورت UDP مفتوح بالسيرفر.'],
+  [/could not open the NetherNet.*?port ([\d, ]+)/i, 'السيرفر رد، بس ماكو جواب على بورت اللعبة (UDP $1). تأكد إنه مفتوح بالسيرفر.'],
+  [/NetherNet connection was opened but not completed/i, 'وصلنا لبورت اللعبة، بس السيرفر ما كمّل الاتصال.'],
   [/refused to connect/i, 'السيرفر رفض الاتصال.'],
   [/duplicate_login|loggedinOtherLocation|logged in from another/i, 'أحد دخل بنفس الاسم أو الحساب.'],
   [/whitelist|white-list|notAllowed/i, 'السيرفر عليه whitelist. ضيف اسم البوت للقائمة.'],
@@ -20,7 +21,7 @@ const REASONS = [
 
 function explain (reason) {
   const known = REASONS.find(([pattern]) => pattern.test(reason))
-  return known ? known[1] : reason
+  return known ? known[1].replace('$1', reason.match(known[0])[1]) : reason
 }
 
 // Each entry: [colour, title, optional detail]

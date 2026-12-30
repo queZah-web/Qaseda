@@ -128,7 +128,8 @@ public final class MainActivity extends Activity {
             if (!url.startsWith("https://")) return;
             runOnUiThread(() -> getSystemService(ClipboardManager.class)
                     .setPrimaryClip(ClipData.newPlainText("code", code)));
-            open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            // Microsoft's page fills in the code by itself when the link carries it.
+            open(new Intent(Intent.ACTION_VIEW, Uri.parse(url).buildUpon().appendQueryParameter("otc", code).build()));
         }
 
         private void open(Intent intent) {

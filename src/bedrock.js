@@ -19,6 +19,7 @@ const nethernetVersions = Object.keys(Versions)
   .filter((version) => Versions[version] >= Versions['1.26.51'])
   .sort((a, b) => Versions[b] - Versions[a])
 let wrongGuesses = 0
+let tryRaknet = false // NetherNet answered last time, but its connection did not open
 
 // raknet-native looks up its prebuilt file by OS major version and only ships
 // one per platform, so report the version it was built for while it loads.
@@ -56,6 +57,8 @@ async function findServer (config) {
   const giveUp = Promise.any([viaRaknet, viaLan]).then(() => sleep(HTTP_GRACE_MS), () => new Promise(() => {}))
   const http = await Promise.race([viaHttp.catch(() => null), giveUp])
   if (http) {
+    const raknet = tryRaknet && await viaRaknet.catch(() => null)
+    if (raknet) return raknet
     // Some servers leave their version out of the HTTP reply but not elsewhere.
     if (http.protocol || http.version) return http
     const other = await Promise.any([viaLan, viaRaknet]).catch(() => ({}))
@@ -102,8 +105,12 @@ function connect (config, hooks) {
     joined = true
     hooks.onSpawn()
   }
-  const onDown = (reason) => {
-    if (client && !joined && !closed) wrongGuesses++
+  let down = false
+  const onDown = (reason, code) => {
+    if (down) return
+    down = true
+    tryRaknet = code === 'NETHERNET_OPEN'
+    if (client && !joined && !closed && !tryRaknet) wrongGuesses++
     hooks.onDown(reason)
   }
 
@@ -129,6 +136,7 @@ function connect (config, hooks) {
       version,
       transport: server.transport,
       nethernet: { networkId: server.networkId },
+      connectTimeout: server.transport === 'nethernet' ? 30_000 : 9000, // NetherNet has its own, shorter limit
       skipPing: true, // already done above
       viewDistance: 4,
       conLog: null,
@@ -313,7 +321,7 @@ function play (client, config, { emit, onSpawn, onDown, answerLogin }, version, 
   })
   client.on('error', (err) => {
     if (spawned || err.unreadable) return
-    onDown(err.message || 'unknown error')
+    onDown(err.message || 'unknown error', err.code)
     close()
   })
   client.on('close', () => {
