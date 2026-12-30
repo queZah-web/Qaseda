@@ -10,14 +10,33 @@
 <body>
 <header>
   <h1>جدولة الرسائل</h1>
-  <button id="logout" class="link" hidden>خروج</button>
+  <div>
+    <button id="proxyOpen" class="link" hidden>بروكسي</button>
+    <button id="logout" class="link" hidden>خروج</button>
+  </div>
 </header>
 <main>
   <p id="status" role="status">جاري الاتصال…</p>
 
+  <form id="proxy" hidden>
+    <h2>البروكسي</h2>
+    <p id="proxyNow"></p>
+    <label for="proxyText">الرابط أو العنوان</label>
+    <textarea id="proxyText" rows="3" dir="ltr" autocapitalize="off" spellcheck="false" placeholder="https://t.me/socks?server=…" required></textarea>
+    <p>من التليجرام: انسخ رابط بروكسي <b>SOCKS5</b> والصقه هنا.</p>
+    <label for="proxyKind">النوع <small>إذا كتبت عنوان بدون رابط</small></label>
+    <select id="proxyKind"><option value="socks">SOCKS5</option><option value="http">HTTP</option></select>
+    <p id="proxyResult" role="status"></p>
+    <button id="proxySave" class="primary">فحص وحفظ</button>
+    <div class="row">
+      <button id="proxyClose" type="button" class="link">رجوع</button>
+      <button id="proxyOff" type="button" class="link danger">إيقاف البروكسي</button>
+    </div>
+  </form>
+
   <section id="offline" class="card" hidden>
     <h2>ما كدرنا نوصل للتليجرام</h2>
-    <p>شغّل الـ VPN وارجع اضغط إعادة المحاولة. تحتاجه بس وقت الجدولة، وبعدها التليجرام يرسل وحده حتى لو طفيته.</p>
+    <p>شغّل الـ VPN أو ضيف بروكسي من فوك، وارجع اضغط إعادة المحاولة. تحتاجه بس وقت الجدولة، وبعدها التليجرام يرسل وحده حتى لو طفيته.</p>
     <button id="retry" class="primary">إعادة المحاولة</button>
     <button id="openVpn" class="link">إعدادات الـ VPN</button>
   </section>

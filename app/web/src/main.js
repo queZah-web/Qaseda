@@ -50,7 +50,7 @@ const ERRORS = {
   SCHEDULE_TOO_MUCH: "وصلت حد التليجرام: 100 رسالة مجدولة.",
   CHAT_WRITE_FORBIDDEN: "ما عندك صلاحية الكتابة بهذه المجموعة.",
   USER_BANNED_IN_CHANNEL: "التليجرام مقيّد حسابك من الكتابة بالمجموعات حالياً.",
-  CONNECTION_FAILED: "انقطع الاتصال بالتليجرام. تأكد من الـ VPN.",
+  CONNECTION_FAILED: "انقطع الاتصال بالتليجرام. تأكد من الـ VPN أو البروكسي.",
   TIMEOUT: "انقطع الاتصال بالتليجرام. تأكد من الـ VPN، وشوف القائمة قبل ما تعيد.",
 };
 function explain(e) {
@@ -197,7 +197,7 @@ function summarize() {
   }
   $("summary").textContent = text;
   $("submit").disabled = !ok || !loaded || busy;
-  $("clear").disabled = $("group").disabled = $("logout").disabled = busy;
+  $("clear").disabled = $("group").disabled = $("logout").disabled = $("proxyOpen").disabled = busy;
 }
 
 async function work(fn) {
@@ -214,6 +214,7 @@ async function work(fn) {
   busy = false;
   render();
   if (failure) status(explain(failure), true);
+  if (native) window.onShared();
 }
 
 const removeItems = (ids) =>
@@ -271,8 +272,55 @@ $("fetchKeys").onclick = () => {
   if (window.QasedaNative) window.QasedaNative.fetchKeys();
   else status("هذه الميزة تشتغل داخل تطبيق الأندرويد فقط.", true);
 };
+const native = window.QasedaNative;
+const PROXY = {
+  ok: "البروكسي يشتغل وانحفظ ✓",
+  off: "توقف البروكسي.",
+  mtproto: "هذا بروكسي MTProto، يشتغل بتطبيق التليجرام فقط. نحتاج رابط SOCKS5 يبدأ بـ t.me/socks",
+  invalid: "ما عرفنا نقرأ العنوان. لازم يكون رابط t.me/socks أو مثل 1.2.3.4:1080",
+  dead: "البروكسي ما يوصل للتليجرام. جرّب غيره.",
+  unsupported: "حدّث Android System WebView من متجر Play وجرّب مرة ثانية.",
+};
+function showProxy(text) {
+  const label = native.proxyLabel();
+  $("proxyNow").textContent = label ? `الحالي: \u2068${label}\u2069` : "ماكو بروكسي حالياً.";
+  $("proxyOff").hidden = !label;
+  if (text) $("proxyText").value = text;
+  $("proxyResult").textContent = "";
+  $("proxy").hidden = false;
+  $("proxy").scrollIntoView();
+}
+function proxyWaiting(on) {
+  for (const id of ["proxySave", "proxyOff", "proxyClose"]) $(id).disabled = on;
+}
+window.onProxy = (result) => {
+  proxyWaiting(false);
+  $("proxyResult").textContent = PROXY[result];
+  // نعيد الاتصال حتى يمر من الطريق الجديد
+  if (result === "ok" || result === "off") setTimeout(() => location.reload(), 1500);
+};
+window.onShared = () => {
+  if (busy) return; // يبقى محفوظاً، ويظهر بعد انتهاء الجدولة
+  const text = native.takeShared();
+  if (text) showProxy(text);
+};
+$("proxy").onsubmit = (e) => {
+  e.preventDefault();
+  proxyWaiting(true);
+  $("proxyResult").textContent = "جاري الفحص…";
+  native.setProxy($("proxyText").value, $("proxyKind").value === "http");
+};
+$("proxyOff").onclick = () => {
+  proxyWaiting(true);
+  native.clearProxy();
+};
+$("proxyClose").onclick = () => { $("proxy").hidden = true; };
+$("proxyOpen").onclick = () => showProxy();
+$("proxyOpen").hidden = !native;
+if (native) window.onShared();
+
 $("retry").onclick = () => location.reload();
-$("openVpn").hidden = !window.QasedaNative;
+$("openVpn").hidden = !native;
 $("openVpn").onclick = () => window.QasedaNative.openVpnSettings();
 
 begin();

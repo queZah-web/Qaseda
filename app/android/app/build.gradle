@@ -7,9 +7,14 @@ android {
         applicationId "com.qaseda.scheduler"
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName "1.3"
+        versionCode 5
+        versionName "1.4"
     }
     // الواجهة تُبنى أولاً: cd ../web && npm run build
     sourceSets.main.assets.srcDirs = ["../../web/dist"]
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.12.1"
+    testImplementation "junit:junit:4.13.2"
 }

@@ -20,6 +20,8 @@ import android.widget.FrameLayout;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** يعرض الواجهة المرفقة داخل التطبيق. */
 public class MainActivity extends Activity {
@@ -29,6 +31,9 @@ public class MainActivity extends Activity {
     private WebView web;
     private FrameLayout root;
     private KeysView keys;
+    private ProxyManager proxy;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private volatile String shared = "";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -57,12 +62,42 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(root);
-        web.loadUrl("https://" + HOST + "/index.html");
+
+        // إعادة إنشاء النشاط تعيد نفس الـ Intent، فلا نعرض المشاركة مرتين
+        if (state == null) readShared(getIntent());
+        proxy = new ProxyManager(this);
+        worker.execute(() -> proxy.restore(() -> runOnUiThread(() -> {
+            if (!isDestroyed()) web.loadUrl("https://" + HOST + "/index.html");
+        })));
+    }
+
+    private boolean readShared(Intent intent) {
+        String text = Intent.ACTION_SEND.equals(intent.getAction())
+                ? intent.getStringExtra(Intent.EXTRA_TEXT) : null;
+        if (text == null) return false;
+        shared = text;
+        return true;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!readShared(intent)) return;
+        closeKeys();
+        web.evaluateJavascript("window.onShared && onShared()", null);
+    }
+
+    private void sendProxyResult(String result) {
+        runOnUiThread(() -> {
+            if (!isDestroyed()) web.evaluateJavascript("onProxy(" + JSONObject.quote(result) + ")", null);
+        });
     }
 
     @Override
     protected void onDestroy() {
         closeKeys();
+        worker.execute(proxy::close);
+        worker.shutdown();
         web.destroy();
         super.onDestroy();
     }
@@ -90,6 +125,29 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
+        @JavascriptInterface
+        public String proxyLabel() {
+            return proxy.label();
+        }
+
+        @JavascriptInterface
+        public void setProxy(String text, boolean http) {
+            worker.execute(() -> proxy.set(text, http, MainActivity.this::sendProxyResult));
+        }
+
+        @JavascriptInterface
+        public void clearProxy() {
+            worker.execute(() -> proxy.clear(() -> sendProxyResult("off")));
+        }
+
+        /** النص المشارَك من تطبيق آخر؛ يُعرض للمستخدم ولا يُطبّق وحده. */
+        @JavascriptInterface
+        public String takeShared() {
+            String text = shared;
+            shared = "";
+            return text;
+        }
+
         @JavascriptInterface
         public void openVpnSettings() {
             runOnUiThread(MainActivity.this::openVpnSettings);

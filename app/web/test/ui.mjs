@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { buildPlan } from "../src/plan.js";
 
 for (const bad of [0, 61, 1.5]) assert.throws(() => buildPlan(["/a"], bad, 1, 0));
@@ -18,7 +17,11 @@ page.on("pageerror", (e) => errors.push(e.message));
 page.on("dialog", (d) => d.accept());
 const shot = (n) => shots && page.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
 
-await page.goto(pathToFileURL("dist-mock/index.html").href);
+// نفس عنوان التطبيق الحقيقي؛ التخزين غير ثابت مع file://
+const ORIGIN = "https://appassets.androidplatform.net";
+await page.route(`${ORIGIN}/**`, (r) =>
+  r.fulfill({ path: `dist-mock${new URL(r.request().url()).pathname}` }));
+await page.goto(`${ORIGIN}/index.html`);
 await shot("setup");
 await page.evaluate((h) => { window.QasedaNative = { fetchKeys: () => window.onKeys(7, h) }; }, "b".repeat(32));
 await page.click("#fetchKeys");
@@ -83,6 +86,39 @@ await shot("offline");
 await page.evaluate(() => localStorage.removeItem("offline"));
 await page.click("#retry");
 await page.locator("#home").waitFor();
+// البروكسي: مشاركة رابط، رفض، ثم حفظ
+await page.addInitScript(() => {
+  let shared = localStorage.shareUsed ? "" : "https://t.me/socks?server=1.2.3.4&port=1080";
+  localStorage.shareUsed = 1;
+  window.QasedaNative = {
+    proxyLabel: () => localStorage.proxy || "",
+    takeShared: () => { const s = shared; shared = ""; return s; },
+    setProxy: (t) => setTimeout(() => {
+      if (t.includes("/proxy?")) return window.onProxy("mtproto");
+      localStorage.proxy = "SOCKS5 1.2.3.4:1080";
+      window.onProxy("ok");
+    }, 50),
+    clearProxy: () => { localStorage.removeItem("proxy"); window.onProxy("off"); },
+  };
+});
+await page.reload();
+await page.locator("#proxy").waitFor();
+const link = await page.inputValue("#proxyText");
+assert.match(link, /1\.2\.3\.4/);
+await shot("proxy");
+await page.fill("#proxyText", "https://t.me/proxy?server=a");
+await page.click("#proxySave");
+await page.locator("#proxyResult", { hasText: "MTProto" }).waitFor();
+await page.fill("#proxyText", link);
+await Promise.all([page.waitForEvent("load"), page.click("#proxySave")]);
+await page.locator("#home").waitFor();
+assert(await page.isHidden("#proxy"));
+await page.click("#proxyOpen");
+await page.locator("#proxyNow", { hasText: "1.2.3.4:1080" }).waitFor();
+await Promise.all([page.waitForEvent("load"), page.click("#proxyOff")]);
+await page.click("#proxyOpen");
+assert(await page.isHidden("#proxyOff"));
+
 assert.deepEqual(errors, []);
 
 // قراءة المفاتيح من نسخة تقريبية لصفحات my.telegram.org
