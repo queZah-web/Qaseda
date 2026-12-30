@@ -4,13 +4,11 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -28,7 +26,8 @@ final class CropView extends FrameLayout {
     private final int[] origin = new int[2];
     private final LinearLayout bar;
     private final TextView hint;
-    private final Button save;
+    private final TextView save;
+    private final Ui ui;
     private int x0, y0;
     private Rect box;
 
@@ -36,39 +35,39 @@ final class CropView extends FrameLayout {
         super(c);
         this.shot = shot;
         setWillNotDraw(false);
-        float d = getResources().getDisplayMetrics().density;
+        ui = new Ui(c);
         dim.setColor(0x99000000);
-        line.setColor(0xFF22C58B);
+        line.setColor(Ui.CHAMPAGNE);
         line.setStyle(Paint.Style.STROKE);
-        line.setStrokeWidth(2 * d);
+        line.setStrokeWidth(ui.dp(1.5f));
 
         bar = new LinearLayout(c);
         bar.setGravity(Gravity.CENTER);
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        bar.setBackgroundColor(0xF0171E2B);
-        int pad = (int) (10 * d);
-        bar.setPadding(pad, pad, pad, pad);
-        hint = new TextView(c);
-        hint.setTextColor(Color.WHITE);
-        hint.setTextSize(15);
-        hint.setText("اسحب إصبعك حول الصورة");
-        bar.addView(hint, new LinearLayout.LayoutParams(0, -2, 1));
-        save = new Button(c);
-        save.setText("حفظ");
-        save.setEnabled(false);
-        save.setOnClickListener(v -> listener.done(
+        bar.setBackground(ui.surface(0xF5111317, 28));
+        bar.setPaddingRelative(ui.dp(20), ui.dp(8), ui.dp(8), ui.dp(8));
+        hint = ui.text("اسحب إصبعك حول الصورة", 14, Ui.REGULAR, Ui.ALABASTER);
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -2, 1);
+        wide.setMarginEnd(ui.dp(8));
+        bar.addView(hint, wide);
+        bar.addView(ui.quiet("إلغاء", v -> listener.done(null)));
+        save = ui.primary("حفظ", v -> listener.done(
                 Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height())));
+        save.setMinHeight(ui.dp(48));
+        save.setMinWidth(ui.dp(80));
+        enable(false);
         bar.addView(save);
-        Button cancel = new Button(c);
-        cancel.setText("إلغاء");
-        cancel.setOnClickListener(v -> listener.done(null));
-        bar.addView(cancel);
         placeBar(Gravity.BOTTOM);
+    }
+
+    private void enable(boolean on) {
+        save.setVisibility(on ? VISIBLE : GONE);
     }
 
     private void placeBar(int gravity) {
         LayoutParams p = new LayoutParams(-1, -2, gravity);
-        p.topMargin = p.bottomMargin = (int) (56 * getResources().getDisplayMetrics().density);
+        p.topMargin = p.bottomMargin = ui.dp(56);
+        p.leftMargin = p.rightMargin = ui.dp(16);
         if (bar.getParent() == null) addView(bar, p); else bar.setLayoutParams(p);
     }
 
@@ -125,7 +124,7 @@ final class CropView extends FrameLayout {
             hint.setText("احفظ الصورة أو ارسم المربع من جديد");
             ok = true;
         }
-        save.setEnabled(ok);
+        enable(ok);
         placeBar(box.centerY() > shot.getHeight() / 2 ? Gravity.TOP : Gravity.BOTTOM);
         bar.setVisibility(VISIBLE);
     }

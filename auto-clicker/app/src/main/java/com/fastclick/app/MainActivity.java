@@ -1,22 +1,21 @@
 package com.fastclick.app;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.BitmapFactory;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.Editable;
-import android.text.InputFilter;
-import android.text.InputType;
-import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
-import android.view.WindowInsets;
-import android.widget.Button;
-import android.widget.EditText;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -24,101 +23,262 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.File;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
 
-/** Setup and settings screen. */
+/** The app's own screens: speed, click files, images and a short guide. */
 public class MainActivity extends Activity {
-    static final int TEXT = 0xFFF2F5FA, MUTED = 0xFFA9B4C6;
+    private static final int[] ICONS =
+            {R.drawable.ic_dial, R.drawable.ic_files, R.drawable.ic_image, R.drawable.ic_guide};
+    private static final String[] NAMES = {"الرئيسية", "الضغطات", "الصور", "الدليل"};
+
+    private Ui ui;
     private Prefs prefs;
-    private LinearLayout page, images;
-    private TextView status;
-    private Button enable, appInfo, panel;
-    private EditText rounds, limit;
+    private FrameLayout root;
+    private LinearLayout dock;
+    private final ScrollView[] screens = new ScrollView[4];
+    private int tab;
+
+    private TextView state, detail, enable, locked, start, hide;
+    private DialView dial;
+    private FilesView files;
+    private LinearLayout images;
 
     @Override
-    protected void onCreate(Bundle state) {
-        super.onCreate(state);
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        ui = new Ui(this);
         prefs = new Prefs(this);
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        page.setPadding(dp(16), dp(16), dp(16), dp(24));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(page);
-        if (Build.VERSION.SDK_INT >= 30) {
-            scroll.setOnApplyWindowInsetsListener((v, i) -> {
-                android.graphics.Insets b = i.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                v.setPadding(b.left, b.top, b.right, b.bottom);
-                return i;
-            });
-        } else {
-            scroll.setFitsSystemWindows(true);
-        }
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
+        root = new FrameLayout(this);
+        root.setBackground(new Surface(Ui.OBSIDIAN, 0, 1, 0, 0));
+        home();
+        clicks();
+        pictures();
+        guide();
+        buildDock();
+        root.setOnApplyWindowInsetsListener((v, i) -> {
+            int bottom = i.getSystemWindowInsetBottom();
+            boolean typing = bottom > ui.dp(160);
+            for (ScrollView s : screens) {
+                s.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(), i.getSystemWindowInsetRight(),
+                        bottom + (typing ? 0 : ui.dp(96)));
+            }
+            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) dock.getLayoutParams();
+            p.bottomMargin = bottom + ui.dp(16);
+            dock.setLayoutParams(p);
+            dock.setVisibility(typing ? View.GONE : View.VISIBLE);
+            return i;
+        });
+        setContentView(root);
+        select(saved == null ? 0 : saved.getInt("tab"), false);
+    }
 
-        page.addView(text(getString(R.string.app_name), 26, TEXT));
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putInt("tab", tab);
+    }
 
-        LinearLayout c = card(null);
-        status = text("", 16, TEXT);
-        c.addView(status);
-        enable = button(c, "تفعيل الخدمة", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        appInfo = button(c, "الخيار مقفل؟ افتح معلومات التطبيق", v -> startActivity(new Intent(
+    // ---- Screens ----
+
+    private LinearLayout screen(int i, String title) {
+        LinearLayout page = ui.column();
+        page.setPadding(ui.dp(24), ui.dp(32), ui.dp(24), ui.dp(24));
+        page.setFocusableInTouchMode(true);
+        TextView t = ui.text(title, 40, Ui.LIGHT, Ui.ALABASTER);
+        t.setIncludeFontPadding(false);
+        page.addView(ui.label("كليك سريع"));
+        page.addView(t, Ui.wide(ui.dp(4)));
+        ScrollView s = new ScrollView(this);
+        s.setVerticalScrollBarEnabled(false);
+        s.setClipToPadding(false);
+        s.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // A readable measure on tablets and in landscape.
+        int width = Math.min(getResources().getDisplayMetrics().widthPixels, ui.dp(560));
+        s.addView(page, new FrameLayout.LayoutParams(width, -2, Gravity.CENTER_HORIZONTAL));
+        root.addView(s);
+        screens[i] = s;
+        if (i == 0) state = t;
+        return page;
+    }
+
+    private void home() {
+        LinearLayout p = screen(0, "");
+        detail = ui.text("", 15, Ui.REGULAR, Ui.PEWTER);
+        p.addView(detail, Ui.wide(ui.dp(8)));
+        dial = new DialView(ui, prefs.interval(), prefs::interval);
+        LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(-1, -2);
+        d.gravity = Gravity.CENTER_HORIZONTAL;
+        d.topMargin = ui.dp(32);
+        d.bottomMargin = ui.dp(24);
+        p.addView(dial, d);
+        enable = ui.primary("تفعيل الخدمة", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        p.addView(enable, Ui.wide(ui.dp(8)));
+        locked = ui.quiet("الخيار مقفل؟ افتح معلومات التطبيق", v -> startActivity(new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
-        panel = button(c, "", v -> {
-            ClickService.instance.showPanel(!prefs.panelVisible());
+        p.addView(locked, Ui.wide(ui.dp(4)));
+        start = ui.primary("ابدأ", v -> {
+            if (ClickService.instance != null) ClickService.instance.showPanel(true);
+            moveTaskToBack(true); // back to the user's app, where the panel is waiting
+        });
+        p.addView(start, Ui.wide(ui.dp(8)));
+        hide = ui.quiet("إخفاء اللوحة العائمة", v -> {
+            if (ClickService.instance != null) ClickService.instance.showPanel(false);
             refresh();
         });
-
-        c = card("السرعة العامة");
-        c.addView(text("تُستعمل لكل زر لم تحدد له سرعة خاصة.", 14, MUTED));
-        // Logarithmic scale: fine control where it matters, at high speeds.
-        double span = Math.log((double) Prefs.MAX_INTERVAL / Prefs.MIN_INTERVAL);
-        slider(c, 1000, (int) Math.round(1000 - 1000 * Math.log((double) prefs.interval() / Prefs.MIN_INTERVAL) / span),
-                v -> prefs.interval(speed(v, span)),
-                v -> String.format(Locale.US, "نقرة كل %d مللي ثانية (حوالي %.1f في الثانية)",
-                        speed(v, span), 1000.0 / speed(v, span)));
-
-        c = card("الدورات والملفات");
-        rounds = number(c, "كم مرة تُعاد الضغطات (0 = بلا توقف)", prefs::rounds);
-        limit = number(c, "الحد الأقصى لعدد النقرات كلها (0 = بلا حد)", prefs::limit);
-        button(c, "ملفات الضغطات", v -> startActivity(new Intent(this, FilesActivity.class)));
-        c = card("التعرف على الصور");
-        slider(c, 38, prefs.similarity() - 60, v -> prefs.similarity(v + 60),
-                v -> "نسبة التطابق المطلوبة: " + (v + 60) + "%");
-        slider(c, 99, prefs.imageWait() / 50 - 1, v -> prefs.imageWait((v + 1) * 50),
-                v -> "الانتظار قبل إعادة الضغط على نفس المكان: " + (v + 1) * 50 + " مللي ثانية");
-        images = new LinearLayout(this);
-        images.setOrientation(LinearLayout.VERTICAL);
-        c.addView(images);
-
-        c = card("طريقة الاستخدام");
-        c.addView(text("النقاط: اضغط «إضافة» في اللوحة العائمة، اسحب الدائرة إلى المكان المطلوب، ثم «تشغيل».\n\n"
-                + "تعديل الزر: اضغط على الدائرة لتغيير مكانها وسرعتها وعدد ضغطاتها والانتظار بعدها.\n\n"
-                + "الملفات: اضغط «ملفات» لحفظ الضغطات باسم، أو لاستعمال ملف محفوظ، أو لتحديد عدد الدورات.\n\n"
-                + "الصور: اضغط «نقاط» لتتحول إلى «صورة»، ثم افتح الشاشة التي تظهر فيها الصورة واضغط «إضافة» "
-                + "وارسم مربعاً حولها. اضغط «تشغيل»، وسيضغط التطبيق عليها كلما ظهرت.\n\n"
-                + "للإيقاف: زر «إيقاف» أو زر خفض الصوت.", 14, MUTED));
-        setContentView(scroll);
+        p.addView(hide, Ui.wide(ui.dp(4)));
     }
 
-    private static int speed(int v, double span) {
-        return (int) Math.round(Prefs.MIN_INTERVAL * Math.exp(span * (1000 - v) / 1000));
+    private void clicks() {
+        LinearLayout p = screen(1, NAMES[1]);
+        files = new FilesView(this, this::refresh);
+        p.addView(files, Ui.wide(ui.dp(24)));
     }
+
+    private void pictures() {
+        LinearLayout p = screen(2, NAMES[2]);
+        slider(p, "دقة التطابق", "الأعلى أدق، والأقل يتسامح مع الاختلاف", 38, prefs.similarity() - 60,
+                v -> prefs.similarity(v + 60), v -> (v + 60) + "%");
+        slider(p, "إعادة الضغط", "الانتظار قبل الضغط على نفس المكان", 99, prefs.imageWait() / 50 - 1,
+                v -> prefs.imageWait((v + 1) * 50), v -> (v + 1) * 50 + " مللي ثانية");
+        p.addView(ui.label("الصور المحفوظة"), Ui.wide(ui.dp(32)));
+        images = ui.column();
+        p.addView(images, Ui.wide(ui.dp(12)));
+    }
+
+    private void guide() {
+        LinearLayout p = screen(3, NAMES[3]);
+        String[][] parts = {
+                {"نقاط", "اضغط «إضافة» في اللوحة العائمة، واسحب الدائرة إلى المكان المطلوب، ثم «تشغيل»."},
+                {"تعديل زر", "اضغط على الدائرة لتغيير سرعتها وعدد ضغطاتها والانتظار بعدها ومكانها."},
+                {"ملفات", "احفظ ترتيب الأزرار باسم، وافتحه متى شئت من «ملفات»."},
+                {"صور", "حوّل الوضع إلى «صورة»، واضغط «إضافة»، وارسم مربعاً حول الصورة. بعد «تشغيل» يضغط عليها كلما ظهرت."},
+                {"إيقاف فوري", "زر «إيقاف» في اللوحة، أو زر خفض الصوت."}};
+        for (int i = 0; i < parts.length; i++) {
+            LinearLayout r = new LinearLayout(this);
+            r.addView(ui.text(String.valueOf(i + 1), 28, Ui.LIGHT, 0xFF55575C),
+                    new LinearLayout.LayoutParams(ui.dp(48), -2));
+            LinearLayout words = ui.column();
+            words.addView(ui.text(parts[i][0], 16, Ui.MEDIUM, Ui.ALABASTER));
+            TextView body = ui.text(parts[i][1], 14, Ui.REGULAR, Ui.PEWTER);
+            body.setLineSpacing(ui.dp(3), 1);
+            words.addView(body, Ui.wide(ui.dp(4)));
+            r.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            p.addView(r, Ui.wide(ui.dp(i == 0 ? 32 : 24)));
+        }
+    }
+
+    private void slider(LinearLayout p, String title, String note, int max, int value, IntConsumer save,
+                        IntFunction<String> label) {
+        TextView v = ui.text(label.apply(value), 15, Ui.REGULAR, Ui.ALABASTER);
+        LinearLayout r = ui.row(p, title, note, v, -2);
+        r.setPadding(0, ui.dp(24), 0, 0);
+        SliderView s = new SliderView(this, max, value);
+        s.setContentDescription(title);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int x, boolean user) {
+                v.setText(label.apply(x));
+                if (user) save.accept(x);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { b.invalidate(); }
+            @Override public void onStopTrackingTouch(SeekBar b) { b.invalidate(); }
+        });
+        p.addView(s);
+    }
+
+    // ---- Navigation ----
+
+    private void buildDock() {
+        // Content dissolves into the canvas before it reaches the dock.
+        View fade = new View(this);
+        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[] {Ui.OBSIDIAN, 0xD907080A, 0x0007080A}));
+        root.addView(fade, new FrameLayout.LayoutParams(-1, ui.dp(140), Gravity.BOTTOM));
+        dock = new LinearLayout(this);
+        dock.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        dock.setBackground(ui.surface(Ui.GLASS, 32));
+        dock.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        for (int i = 0; i < ICONS.length; i++) {
+            int n = i;
+            FrameLayout cell = new FrameLayout(this);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(ICONS[i]);
+            cell.addView(icon, new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(Ui.CHAMPAGNE);
+            dot.setBackground(g);
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui.dp(4), ui.dp(4),
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            p.bottomMargin = ui.dp(9);
+            cell.addView(dot, p);
+            cell.setContentDescription(NAMES[i]);
+            cell.setOnClickListener(v -> {
+                if (tab == n) return;
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                select(n, true);
+            });
+            Ui.detent(cell);
+            dock.addView(cell, new LinearLayout.LayoutParams(ui.dp(64), ui.dp(60)));
+        }
+        root.addView(dock, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+    }
+
+    private void select(int n, boolean animate) {
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+        tab = n;
+        for (int i = 0; i < screens.length; i++) {
+            screens[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
+            FrameLayout cell = (FrameLayout) dock.getChildAt(i);
+            cell.setSelected(i == n);
+            ((ImageView) cell.getChildAt(0)).setColorFilter(i == n ? Ui.ALABASTER : 0xFF6E7075);
+            cell.getChildAt(1).animate().alpha(i == n ? 1 : 0).setDuration(animate ? 260 : 0);
+        }
+        if (animate) reveal(screens[n]);
+    }
+
+    /** Comes into focus like a lens. */
+    private void reveal(View v) {
+        ValueAnimator a = ValueAnimator.ofFloat(0, 1);
+        a.setDuration(320);
+        a.setInterpolator(Ui.SETTLE);
+        a.addUpdateListener(x -> {
+            float t = (float) x.getAnimatedValue();
+            v.setAlpha(t);
+            if (Build.VERSION.SDK_INT >= 31) {
+                float blur = (1 - t) * ui.dp(10);
+                v.setRenderEffect(blur < 0.5f ? null
+                        : RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP));
+            }
+        });
+        a.start();
+    }
+
+    // ---- State ----
 
     @Override
     protected void onResume() {
         super.onResume();
-        ClickService.onConnected = this::refresh;
-        rounds.setText(String.valueOf(prefs.rounds())); // the files window can change these
-        limit.setText(String.valueOf(prefs.limit()));
+        ClickService.onConnected = this::uncover;
+        uncover();
+        files.refresh();
+    }
+
+    /** Keeps the floating panel from covering this screen. */
+    private void uncover() {
+        if (ClickService.instance != null) ClickService.instance.covered(true);
         refresh();
     }
 
     @Override
     protected void onPause() {
         ClickService.onConnected = null;
+        if (ClickService.instance != null) ClickService.instance.covered(false);
         super.onPause();
     }
 
@@ -129,108 +289,51 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
-        boolean on = ClickService.instance != null;
-        status.setText(on ? "الخدمة مفعّلة ✓"
-                : "الخطوة الأولى: فعّل «" + getString(R.string.app_name) + "» من إعدادات إمكانية الوصول.");
+        boolean on = ClickService.instance != null, shown = prefs.panelVisible();
+        int buttons = prefs.steps().size();
+        state.setText(on ? "جاهز" : "غير مفعّل");
+        detail.setText(!on ? "فعّل «كليك سريع» من إعدادات إمكانية الوصول ليعمل فوق التطبيقات."
+                : buttons == 0 ? "اضغط «ابدأ» لتظهر اللوحة العائمة فوق تطبيقاتك."
+                : (prefs.profile().isEmpty() ? "" : prefs.profile() + " · ")
+                        + FilesView.describe(buttons, prefs.rounds()));
         enable.setVisibility(on ? View.GONE : View.VISIBLE);
-        appInfo.setVisibility(on || Build.VERSION.SDK_INT < 33 ? View.GONE : View.VISIBLE);
-        panel.setVisibility(on ? View.VISIBLE : View.GONE);
-        panel.setText(prefs.panelVisible() ? "إخفاء اللوحة العائمة" : "إظهار اللوحة العائمة");
+        locked.setVisibility(on || Build.VERSION.SDK_INT < 33 ? View.GONE : View.VISIBLE);
+        start.setVisibility(on ? View.VISIBLE : View.GONE);
+        hide.setVisibility(on && shown ? View.VISIBLE : View.GONE);
+        dial.interval(prefs.interval());
+        showImages();
+    }
 
+    private void showImages() {
         images.removeAllViews();
-        List<File> files = Templates.files(this);
-        if (files.isEmpty()) images.addView(text("لا توجد صور محفوظة بعد.", 14, MUTED));
-        for (File f : files) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(6), 0, dp(6));
+        List<File> all = Templates.files(this);
+        if (all.isEmpty()) {
+            images.addView(ui.text("لا توجد صور بعد. حوّل اللوحة العائمة إلى وضع «صورة» واضغط «إضافة».",
+                    14, Ui.REGULAR, Ui.PEWTER));
+        }
+        for (int i = 0; i < all.size(); i++) {
+            File f = all.get(i);
+            if (i > 0) images.addView(ui.divider());
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, ui.dp(12), 0, ui.dp(12));
             ImageView v = new ImageView(this);
             v.setImageBitmap(BitmapFactory.decodeFile(f.getPath()));
             v.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            v.setContentDescription("صورة محفوظة");
-            row.addView(v, new LinearLayout.LayoutParams(0, dp(56), 1));
-            Button del = new Button(this);
-            del.setText("حذف");
-            del.setOnClickListener(x -> {
+            v.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
+            v.setBackground(ui.surface(Ui.WELL, 12));
+            v.setContentDescription("صورة " + (i + 1));
+            r.addView(v, new LinearLayout.LayoutParams(ui.dp(112), ui.dp(64)));
+            TextView t = ui.text("صورة " + (i + 1), 15, Ui.REGULAR, Ui.ALABASTER);
+            t.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+            r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView delete = ui.quiet("حذف", null);
+            delete.setOnClickListener(x -> ui.confirmOnButton(delete, "تأكيد؟", () -> {
                 f.delete();
-                refresh();
-            });
-            row.addView(del);
-            images.addView(row);
+                showImages();
+            }));
+            r.addView(delete);
+            images.addView(r);
         }
-    }
-
-    private int dp(float v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private TextView text(String s, int size, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setPadding(0, dp(4), 0, dp(4));
-        return t;
-    }
-
-    private LinearLayout card(String title) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(16), dp(12), dp(16), dp(12));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0xFF1B2333);
-        g.setCornerRadius(dp(14));
-        c.setBackground(g);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = dp(12);
-        page.addView(c, p);
-        if (title != null) c.addView(text(title, 18, TEXT));
-        return c;
-    }
-
-    private EditText number(LinearLayout parent, String label, IntConsumer save) {
-        parent.addView(text(label, 14, MUTED));
-        EditText e = new EditText(this);
-        e.setInputType(InputType.TYPE_CLASS_NUMBER);
-        e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(8)});
-        e.setTextColor(TEXT);
-        e.setSelectAllOnFocus(true);
-        e.setContentDescription(label);
-        e.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int d) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int d) {}
-            @Override public void afterTextChanged(Editable s) {
-                save.accept(DialogActivity.value(e, 0));
-            }
-        });
-        parent.addView(e);
-        return e;
-    }
-
-    private Button button(LinearLayout parent, String label, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setOnClickListener(click);
-        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
-        return b;
-    }
-
-    private void slider(LinearLayout parent, int max, int value, IntConsumer save, IntFunction<String> label) {
-        TextView t = text(label.apply(value), 14, MUTED);
-        parent.addView(t);
-        SeekBar s = new SeekBar(this);
-        s.setMax(max);
-        s.setProgress(value);
-        s.setPadding(dp(16), dp(10), dp(16), dp(10));
-        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar b, int v, boolean user) {
-                t.setText(label.apply(v));
-                if (user) save.accept(v);
-            }
-            @Override public void onStartTrackingTouch(SeekBar b) {}
-            @Override public void onStopTrackingTouch(SeekBar b) {}
-        });
-        parent.addView(s);
     }
 }

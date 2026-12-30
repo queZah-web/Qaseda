@@ -19,3 +19,5 @@ gradle :matcher-test:test       # اختبارات التعرف على الصو�
 
 للتوقيع بمفتاحك أنشئ `keystore.properties` فيه `storeFile` و`storePassword` و`keyAlias` و`keyPassword`.
 بدونه يُستخدم مفتاح التطوير.
+
+الخط: IBM Plex Sans Arabic، برخصة SIL Open Font License (`FONT-LICENSE.txt`).

@@ -1,17 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#10151F</color>
-    <color name="accent">#22C58B</color>
+    <color name="obsidian">#07080A</color>
+    <color name="champagne">#C9B89E</color>
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
-        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/obsidian</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/champagne</item>
+        <item name="android:textColorHighlight">#33C9B89E</item>
     </style>
     <style name="Dialog" parent="android:Theme.Material.Dialog">
         <item name="android:windowNoTitle">true</item>
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:colorBackground">#1B2333</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowElevation">0dp</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:colorAccent">@color/champagne</item>
+        <item name="android:textColorHighlight">#33C9B89E</item>
     </style>
     <style name="Transparent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

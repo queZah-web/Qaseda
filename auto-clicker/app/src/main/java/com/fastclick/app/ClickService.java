@@ -6,12 +6,12 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -56,6 +56,7 @@ public class ClickService extends AccessibilityService {
     private WindowManager wm;
     private Prefs prefs;
     private float density;
+    private Ui ui;
 
     private LinearLayout panel;
     private TextView handle;
@@ -80,6 +81,7 @@ public class ClickService extends AccessibilityService {
         prefs = new Prefs(this);
         wm = getSystemService(WindowManager.class);
         density = getResources().getDisplayMetrics().density;
+        ui = new Ui(this);
         scanThread = new HandlerThread("scanner");
         scanThread.start();
         scanner = new Handler(scanThread.getLooper());
@@ -114,6 +116,7 @@ public class ClickService extends AccessibilityService {
         float now = getResources().getDisplayMetrics().density;
         if (now != density) {
             density = now;
+            ui = new Ui(this);
             wm.removeView(panel);
             buildPanel();
         }
@@ -140,10 +143,6 @@ public class ClickService extends AccessibilityService {
 
     // ---- Floating panel ----
 
-    private int dp(float v) {
-        return Math.round(v * density);
-    }
-
     private LayoutParams overlay(int w, int h, int x, int y) {
         LayoutParams p = new LayoutParams(w, h, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 LayoutParams.FLAG_NOT_FOCUSABLE | LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -164,19 +163,32 @@ public class ClickService extends AccessibilityService {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xEE171E2B);
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), 0x44FFFFFF);
-        panel.setBackground(bg);
-        panel.setPadding(dp(3), 0, dp(3), dp(4));
+        panel.setBackground(ui.surface(Ui.GLASS, 26));
+        panel.setPadding(0, 0, 0, ui.dp(8));
 
-        handle = new TextView(this);
+        handle = new TextView(this) {
+            private final Paint grip = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas c) {
+                super.onDraw(c);
+                if (getText().length() > 0) return;
+                grip.setColor(0xFF55575C);
+                grip.setStrokeWidth(ui.dp(2));
+                grip.setStrokeCap(Paint.Cap.ROUND);
+                float x = getWidth() / 2f, y = getHeight() / 2f;
+                c.drawLine(x - ui.dp(8), y, x + ui.dp(8), y, grip);
+            }
+        };
         handle.setGravity(Gravity.CENTER);
-        handle.setTextColor(0xFFB8C2D3);
-        handle.setTextSize(12);
-        handle.setMinHeight(dp(28));
-        panel.addView(handle, new LinearLayout.LayoutParams(dp(52), -2));
+        handle.setTextColor(Ui.ALABASTER);
+        handle.setTextSize(11);
+        handle.setTypeface(ui.face(Ui.MEDIUM));
+        handle.setFontFeatureSettings("tnum");
+        handle.setIncludeFontPadding(false);
+        handle.setMinHeight(ui.dp(26));
+        handle.setContentDescription("نقل اللوحة");
+        panel.addView(handle, new LinearLayout.LayoutParams(ui.dp(52), -2));
         play = button(R.drawable.ic_play, "تشغيل", null);
         // React on touch-down: very fast clicks can cancel a finger's touch before it lifts.
         play.setOnTouchListener((v, e) -> {
@@ -195,7 +207,7 @@ public class ClickService extends AccessibilityService {
                 withCapture(this::beginCrop);
             } else {
                 Point s = CaptureService.screenSize(this);
-                int shift = targets.size() % 5 * dp(56);
+                int shift = targets.size() % 5 * ui.dp(56);
                 steps.add(new Step(s.x / 2, s.y / 3 + shift));
                 addTarget(steps.size() - 1);
                 prefs.steps(steps);
@@ -213,7 +225,7 @@ public class ClickService extends AccessibilityService {
         settings = button(R.drawable.ic_settings, "إعدادات", v -> startActivity(
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         close = button(R.drawable.ic_close, "إخفاء", v -> showPanel(false));
-        LayoutParams p = overlay(-2, -2, dp(8), dp(140));
+        LayoutParams p = overlay(-2, -2, ui.dp(8), ui.dp(140));
         makeDraggable(handle, panel, p, () -> {}, () -> {});
         // The panel grows back when clicking stops; keep all of its buttons reachable.
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -232,16 +244,18 @@ public class ClickService extends AccessibilityService {
         b.setGravity(Gravity.CENTER);
         ImageView i = new ImageView(this);
         i.setImageResource(icon);
-        b.addView(i, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(10);
-        t.setGravity(Gravity.CENTER);
+        i.setColorFilter(Ui.ALABASTER);
+        b.addView(i, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
+        TextView t = ui.text(label, 9.5f, Ui.MEDIUM, Ui.PEWTER);
+        t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        t.setIncludeFontPadding(false);
         b.addView(t, new LinearLayout.LayoutParams(-1, -2));
         b.setContentDescription(label);
-        b.setOnClickListener(click);
-        panel.addView(b, new LinearLayout.LayoutParams(dp(52), dp(44)));
+        if (click != null) {
+            b.setOnClickListener(click);
+            Ui.detent(b);
+        }
+        panel.addView(b, new LinearLayout.LayoutParams(ui.dp(52), ui.dp(44)));
         return b;
     }
 
@@ -258,13 +272,14 @@ public class ClickService extends AccessibilityService {
         boolean image = prefs.imageMode(), show = prefs.panelVisible() && crop == null && !covered;
         panel.setVisibility(show ? View.VISIBLE : View.GONE);
         look(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل",
-                running ? 0xFFFF6B6B : 0xFF22C58B);
-        look(mode, image ? R.drawable.ic_image : R.drawable.ic_point, image ? "صورة" : "نقاط", 0xFFFFC857);
+                Ui.CHAMPAGNE);
+        look(mode, image ? R.drawable.ic_image : R.drawable.ic_point, image ? "صورة" : "نقاط", Ui.ALABASTER);
         int idle = running ? View.GONE : View.VISIBLE;
         for (View b : new View[] {mode, add, settings, close}) b.setVisibility(idle);
         remove.setVisibility(running || image ? View.GONE : View.VISIBLE);
         files.setVisibility(running || image ? View.GONE : View.VISIBLE);
-        handle.setText(running ? clicks + progress : "• • •");
+        handle.setText(running ? clicks + progress : "");
+        handle.setPadding(0, running ? ui.dp(12) : 0, 0, running ? ui.dp(4) : 0);
         for (TextView t : targets) {
             t.setVisibility(show && !image ? View.VISIBLE : View.GONE);
             t.setAlpha(running ? 0.35f : 1);
@@ -284,8 +299,8 @@ public class ClickService extends AccessibilityService {
         refresh();
     }
 
-    /** Hides the overlays while one of this app's dialogs is open. */
-    void coveredByDialog(boolean on) {
+    /** Hides the overlays while one of this app's own windows is open. */
+    void covered(boolean on) {
         if (on) stop(null);
         covered = on;
         refresh();
@@ -350,16 +365,15 @@ public class ClickService extends AccessibilityService {
         Step s = steps.get(i);
         TextView t = new TextView(this);
         t.setText(String.valueOf(i + 1));
-        t.setTextColor(Color.WHITE);
+        t.setTextColor(Ui.ALABASTER);
         t.setTextSize(16);
+        t.setTypeface(ui.face(Ui.MEDIUM));
+        t.setIncludeFontPadding(false);
         t.setGravity(Gravity.CENTER);
-        t.setShadowLayer(4, 0, 0, Color.BLACK);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(0x6622C58B);
-        g.setStroke(dp(2), 0xFF22C58B);
-        t.setBackground(g);
-        int size = dp(46);
+        t.setContentDescription("الزر " + (i + 1));
+        // Dark glass with a bright rim stays visible on any app, light or dark.
+        t.setBackground(new Surface(0xB307080A, ui.dp(23), ui.dp(1.5f), 0xFFF4F1EC, 0x80F4F1EC));
+        int size = ui.dp(46);
         LayoutParams p = overlay(size, size, s.x - size / 2, s.y - size / 2);
         makeDraggable(t, t, p, () -> {
             s.x = p.x + size / 2;
@@ -475,7 +489,7 @@ public class ClickService extends AccessibilityService {
             stop("اكتملت الدورات: " + q.round());
             return;
         }
-        progress = "\n↻ " + q.round() + (prefs.rounds() > 0 ? "/" + prefs.rounds() : "");
+        progress = "\nدورة " + q.round() + (prefs.rounds() > 0 ? "/" + prefs.rounds() : "");
         handle.setText(clicks + progress);
         long now = SystemClock.uptimeMillis();
         List<Tap> taps = q.next(BATCH_MS, GestureDescription.getMaxStrokeCount());
@@ -563,6 +577,8 @@ public class ClickService extends AccessibilityService {
                 return;
             }
             ImageMatcher.Picture frame = CaptureService.awaitFrame(screen, pause);
+            // The picture is known to match the screen at this moment; searching it takes time.
+            long current = SystemClock.uptimeMillis();
             if (frame != null) {
                 screen = frame;
                 Arrays.fill(checked, false);
@@ -588,7 +604,7 @@ public class ClickService extends AccessibilityService {
                 for (int j = 0; j < pressed.length; j++) {
                     if (pressed[j] != null && Math.abs(p.x - pressed[j].x) < t.w / 2
                             && Math.abs(p.y - pressed[j].y) < t.h / 2) {
-                        left = Math.max(left, pressedAt[j] + prefs.imageWait() - SystemClock.uptimeMillis());
+                        left = Math.max(left, pressedAt[j] + prefs.imageWait() - current);
                     }
                 }
                 if (left > 0) {
