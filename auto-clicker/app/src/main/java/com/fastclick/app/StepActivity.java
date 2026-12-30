@@ -25,7 +25,8 @@ public class StepActivity extends DialogActivity {
         }
         Step s = steps.get(i);
         Point screen = CaptureService.screenSize(this);
-        title((search ? "زر البحث " : PlanView.NAMES[s.type] + " · ") + (i + 1));
+        // The number comes first: after a Latin word it would jump to the wrong side of it.
+        title(search ? "زر البحث " + (i + 1) : "الخطوة " + (i + 1) + " · " + PlanView.NAMES[s.type]);
         if (s.type == Step.IMAGE) {
             page.addView(PlanView.picture(ui, Templates.file(this, Templates.STEPS, s.image)),
                     new LinearLayout.LayoutParams(-1, ui.dp(88)));
