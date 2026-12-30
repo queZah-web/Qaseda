@@ -188,6 +188,7 @@ li { padding: 4px 0; }
 .logItem b { color: var(--danger); margin-inline-start: 8px; }
 .logItem p { overflow-wrap: anywhere; }
 .logItem .reply { color: var(--gold); white-space: pre-wrap; }
+#skipHint { padding-bottom: 12px; }
 .skipList { margin-top: 14px; min-height: 56px; }
 .skipList bdi { color: var(--ink); max-width: none; }
 .skipList svg { color: var(--gold); }

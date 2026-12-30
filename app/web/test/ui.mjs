@@ -599,11 +599,25 @@ assert.deepEqual(errors, []);
   await app.locator("#skipList button", { hasText: "شخص 12" }).click();
   if (shots) await app.screenshot({ path: `${shots}/skip.png` });
   await app.click("#skipSheet .close");
+  // الرد على شخص واحد فقط
+  await app.locator(".segments span", { hasText: "أشخاص أختارهم" }).click(); // تنفتح القائمة وحدها
+  await app.locator("#skipList button").first().waitFor();
+  await app.fill("#skipSearch", "16");
+  assert.equal(await app.locator("#skipList button").count(), 1);
+  await app.locator("#skipList button", { hasText: "شخص 16" }).click();
+  await app.click("#skipSheet .close");
+  assert.equal(await app.textContent("#skipCount"), "شخص 16");
+  if (shots) await app.screenshot({ path: `${shots}/one.png` });
+  await fake.evaluate(() => { say(14, "سؤال"); say(12, "سؤال"); say(16, "شكد؟"); });
+  await poll();
+  assert.deepEqual((await answers()).slice(2).map((x) => x[0]), [16]);
+  await app.locator(".segments span", { hasText: "الكل" }).click();
+  assert.equal(await app.textContent("#skipCount"), "شخص 12"); // المستثنين محفوظين
   mode = "quota";
   await fake.evaluate(() => { people.find((u) => u.id === 16).unread = 0; say(12, "ثاني"); say(14, "ثاني"); });
   await poll();
   await app.locator("#replyInfo", { hasText: "الحد المجاني" }).waitFor();
-  assert.equal((await answers()).length, 2);
+  assert.equal((await answers()).length, 3);
   await app.locator("#replyOn").click();
   assert.equal(shown.at(-1), "bg:");
 

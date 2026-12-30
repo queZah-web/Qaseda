@@ -177,7 +177,14 @@
       <div class="group">
         <label class="cell"><span>الرد التلقائي<small id="replyInfo"></small></span><input id="replyOn" type="checkbox" role="switch"></label>
         <button id="keyOpen" class="cell"><span>مفتاح الذكاء</span><bdi id="keyState"></bdi><svg><use href="#i-go"/></svg></button>
-        <button id="skipOpen" class="cell"><span>أشخاص ما نرد عليهم</span><bdi id="skipCount"></bdi><svg><use href="#i-go"/></svg></button>
+        <div class="cell paceRow">
+          <fieldset class="segments">
+            <legend>يرد على منو؟</legend>
+            <label><input type="radio" name="who" value="all"><span>الكل</span></label>
+            <label><input type="radio" name="who" value="some"><span>أشخاص أختارهم</span></label>
+          </fieldset>
+        </div>
+        <button id="skipOpen" class="cell"><span id="skipLabel"></span><bdi id="skipCount"></bdi><svg><use href="#i-go"/></svg></button>
         <label class="cell"><span>توضيح أنه رد آلي<small>يضيف «🤖 رد آلي» بنهاية كل رد</small></span><input id="replyLabel" type="checkbox" role="switch"></label>
       </div>
       <h3 id="aboutLabel">معلومات عنك</h3>
@@ -242,8 +249,9 @@
 </dialog>
 
 <dialog id="skipSheet" class="sheet" aria-labelledby="skipTitle">
-  <div class="sheetBar"><h2 id="skipTitle">ما نرد عليهم</h2><button class="plain close">تم</button></div>
-  <p>أشّر على الأشخاص اللي ترد عليهم بنفسك، مثل أهلك.</p>
+  <div class="sheetBar"><h2 id="skipTitle"></h2><button class="plain close">تم</button></div>
+  <p id="skipHint"></p>
+  <input id="skipSearch" class="field" type="search" placeholder="بحث" aria-label="بحث بالأشخاص">
   <div id="skipList" class="group skipList"></div>
 </dialog>
 

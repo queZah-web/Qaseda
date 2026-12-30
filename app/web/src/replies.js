@@ -26,9 +26,12 @@ const aiError = (e) => AI_ERRORS[e.ai] + (e.detail ? `\n\u2068${e.detail}\u2069`
 
 const state = {
   on: false, key: "", about: "", label: true, since: 0, until: 0,
-  done: {}, skip: {}, log: [], day: "", counts: {},
+  who: "all", done: {}, skip: {}, only: {}, log: [], day: "", counts: {},
   ...JSON.parse(localStorage.getItem("replies") || "{}"),
 };
+/** قائمة الأشخاص حسب الاختيار: المستثنين من الكل، أو المختارين فقط. */
+const people = () => (state.who === "some" ? state.only : state.skip);
+const allowed = (id) => (state.who === "some" ? Boolean(state.only[id]) : !state.skip[id]);
 const save = () => localStorage.setItem("replies", JSON.stringify(state));
 
 /** app: أدوات من main.js. changed() يحدّث خدمة الخلفية بعد التشغيل أو الإيقاف. */
@@ -39,11 +42,15 @@ export function setupReplies(app) {
   function render() {
     $("replyOn").checked = state.on;
     $("replyInfo").textContent = info
-      || (state.on ? "شغال. خلي التطبيق والـ VPN شغالين حتى يرد." : "يرد على كل من يراسلك بالخاص");
+      || (state.who === "some" && !Object.keys(state.only).length ? "اختار شخص واحد على الأقل حتى يرد عليه."
+        : state.on ? "شغال. خلي التطبيق والـ VPN شغالين حتى يرد."
+          : state.who === "some" ? "يرد على الأشخاص اللي تختارهم فقط" : "يرد على كل من يراسلك بالخاص");
     $("replyInfo").classList.toggle("danger", Boolean(info));
     $("keyState").textContent = state.key ? "مضاف ✓" : "مطلوب";
-    const skipped = Object.keys(state.skip).length;
-    $("skipCount").textContent = skipped || "ماكو";
+    const names = Object.values(people());
+    $("skipCount").textContent = names.length === 1 ? names[0] : names.length || "ماكو";
+    $("skipLabel").textContent = state.who === "some" ? "يرد على" : "ما يرد على";
+    for (const x of document.querySelectorAll("[name=who]")) x.checked = x.value === state.who;
     $("replyLabel").checked = state.label;
     $("replyLogBox").hidden = !state.log.length;
     $("replyLog").replaceChildren(...state.log.map((x) => {
@@ -93,7 +100,7 @@ export function setupReplies(app) {
     const last = history.at(-1);
     if (!last || last.out || last.id <= (state.done[chat.id] || 0)) return;
     const { reply, needsOwner } = await answer({ key: state.key, about: state.about, history });
-    if (!state.on || state.skip[chat.id]) return; // انطفى أثناء التفكير
+    if (!state.on || !allowed(chat.id)) return; // انطفى أثناء التفكير
     state.done[chat.id] = last.id; // قبل الإرسال، حتى لا نرد مرتين أبداً
     save();
     if (reply) await sendOnce(chat, state.label ? `${reply}\n\n${LABEL}` : reply);
@@ -115,7 +122,7 @@ export function setupReplies(app) {
       const from = Math.max(state.since, nowSec() - MAX_AGE);
       for (const chat of chats) {
         if (!state.on) break;
-        if (!chat.unread || chat.out || chat.date < from || state.skip[chat.id]) continue;
+        if (!chat.unread || chat.out || chat.date < from || !allowed(chat.id)) continue;
         if (chat.last <= (state.done[chat.id] || 0) || (state.counts[chat.id] || 0) >= MAX_DAILY) continue;
         if (Math.abs(nowSec() - chat.date) < SETTLE) continue;
         await handle(chat);
@@ -220,38 +227,59 @@ export function setupReplies(app) {
     p.textContent = text;
     $("skipList").replaceChildren(p);
   };
-  $("skipOpen").onclick = async () => {
+  for (const x of document.querySelectorAll("[name=who]")) x.onchange = () => {
+    state.who = x.value;
+    save();
+    render();
+    if (state.who === "some" && !Object.keys(state.only).length) openPeople();
+  };
+  async function openPeople() {
+    const some = state.who === "some";
+    $("skipTitle").textContent = some ? "يرد على" : "ما يرد على";
+    $("skipHint").textContent = some
+      ? "أشّر على الأشخاص اللي تريده يرد عليهم. إذا الشخص ما يظهر، خليه يدزلك رسالة أول."
+      : "أشّر على الأشخاص اللي ترد عليهم بنفسك، مثل أهلك.";
+    $("skipSearch").value = "";
+    const chosen = people();
     note("جاري التحميل…");
-    $("skipSheet").showModal();
+    $("skipSearch").oninput = null;
+    if (!$("skipSheet").open) $("skipSheet").showModal();
     let chats = [];
     try {
       chats = await app.withTimeout(app.tg().chats(), 30);
     } catch (e) {
       return note(app.explain(e));
     }
-    const names = { ...state.skip, ...Object.fromEntries(chats.map((c) => [c.id, c.name])) };
-    const show = () => $("skipList").replaceChildren(...Object.entries(names).map(([id, name]) => {
-      const b = document.createElement("button");
-      const n = document.createElement("bdi");
-      b.className = "cell";
-      n.textContent = name;
-      b.append(n);
-      if (state.skip[id]) b.append(app.icon("check"));
-      b.ariaPressed = String(Boolean(state.skip[id]));
-      b.onclick = () => {
-        if (state.skip[id]) delete state.skip[id];
-        else state.skip[id] = name;
-        save();
-        render();
-        const top = $("skipSheet").scrollTop;
-        show();
-        $("skipSheet").scrollTop = top;
-      };
-      return b;
-    }));
+    // المختارين أولاً، ثم الأحدث محادثة
+    const names = new Map([...Object.entries(chosen), ...chats.map((c) => [c.id, c.name])]);
+    const show = () => {
+      const query = $("skipSearch").value.trim().toLowerCase();
+      const found = [...names].filter(([, name]) => name.toLowerCase().includes(query));
+      if (!found.length) return note(names.size ? "ماكو شخص بهذا الاسم." : "ماكو محادثات خاصة.");
+      $("skipList").replaceChildren(...found.map(([id, name]) => {
+        const b = document.createElement("button");
+        const n = document.createElement("bdi");
+        b.className = "cell";
+        n.textContent = name;
+        b.append(n);
+        if (chosen[id]) b.append(app.icon("check"));
+        b.ariaPressed = String(Boolean(chosen[id]));
+        b.onclick = () => {
+          if (chosen[id]) delete chosen[id];
+          else chosen[id] = name;
+          save();
+          render();
+          const top = $("skipSheet").scrollTop;
+          show();
+          $("skipSheet").scrollTop = top;
+        };
+        return b;
+      }));
+    };
+    $("skipSearch").oninput = show;
     show();
-    if (!Object.keys(names).length) note("ماكو محادثات خاصة.");
-  };
+  }
+  $("skipOpen").onclick = openPeople;
   $("logClear").onclick = () => {
     state.log = [];
     save();
@@ -264,7 +292,7 @@ export function setupReplies(app) {
     isOn: () => state.on,
     /** عند الخروج: بيانات الحساب تنحذف، والمفتاح والمعلومات تبقى. */
     reset() {
-      Object.assign(state, { on: false, done: {}, skip: {}, log: [], counts: {}, until: 0 });
+      Object.assign(state, { on: false, done: {}, skip: {}, only: {}, log: [], counts: {}, until: 0 });
       info = "";
       save();
       render();
