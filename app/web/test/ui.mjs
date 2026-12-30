@@ -126,7 +126,15 @@ const pages = {
   "/": '<a href="/apps">API development tools</a>',
   "/auth": '<input id="my_login_phone">',
   "/apps": `<form id="app_create_form"><input name="app_title"><input name="app_shortname">
-    <input type="radio" name="app_platform" value="android"><button type="submit">Create</button></form>`,
+    <input type="radio" name="app_platform" value="android"><textarea name="app_desc"></textarea>
+    <button type="submit" disabled>Create</button></form>
+    <script>
+      const seen = {}, form = document.forms[0];
+      form.oninput = (e) => {
+        seen[e.target.name] = e.target.value;
+        form.querySelector("button").disabled = !(seen.app_title && seen.app_shortname && seen.app_desc);
+      };
+    </script>`,
 };
 const site = await browser.newPage();
 await site.route("https://my.telegram.org/**", (r) =>
@@ -139,9 +147,20 @@ await Promise.all([site.waitForURL("**/apps"), site.evaluate(script)]);
 assert.equal((await site.evaluate(script)).state, "create");
 assert.match(await site.inputValue('[name="app_shortname"]'), /^[a-z0-9]{5,32}$/);
 assert(await site.isChecked('[value="android"]'));
+assert(await site.isEnabled("button")); // الموقع لاحظ الكتابة
+await site.fill('[name="app_title"]', "");
+await site.evaluate(script);
+assert.equal(await site.inputValue('[name="app_title"]'), ""); // ما نكتب فوق تعديل المستخدم
 pages["/apps"] = `<label>App api_id:</label><div><span><strong>12345</strong></span></div>
   <label>App api_hash:</label><div><span>${"0a".repeat(16)}</span></div>`;
 await site.reload();
 assert.deepEqual(await site.evaluate(script), { state: "done", apiId: 12345, apiHash: "0a".repeat(16) });
+pages["/apps"] = `<label>api_id</label><input value="678"><button>Copy</button>
+  <label>api_hash</label><input value="${"0b".repeat(16)}">`;
+await site.reload();
+assert.deepEqual(await site.evaluate(script), { state: "done", apiId: 678, apiHash: "0b".repeat(16) });
+pages["/apps"] = "Loading";
+await site.reload();
+assert.equal((await site.evaluate(script)).state, "wait");
 await browser.close();
 console.log("UI OK");

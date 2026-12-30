@@ -174,7 +174,8 @@ class KeysView extends LinearLayout {
                     listener.onKeys(r.getLong("apiId"), r.getString("apiHash"));
                     return;
                 }
-                hint.setText(state.equals("create") ? R.string.keys_create : R.string.keys_login);
+                hint.setText(state.equals("create") ? R.string.keys_create
+                        : state.equals("wait") ? R.string.keys_wait : R.string.keys_login);
             } catch (JSONException ignored) {
                 // الصفحة ما زالت تتحمّل
             }

@@ -9,6 +9,7 @@
     <string name="keys_offline">موقع التليجرام ما انفتح.\nشغّل الـ VPN أو ضيف بروكسي، وارجع اضغط إعادة المحاولة.\n</string>
     <string name="keys_offline_mtproto">موقع التليجرام ما انفتح.\nبروكسي MTProto ما يفتح المواقع. شغّل الـ VPN لهذه الخطوة فقط، وبعدها يكفيك البروكسي.\n</string>
     <string name="keys_login">اكتب رقمك مع رمز الدولة، والكود يوصلك داخل التليجرام.</string>
+    <string name="keys_wait">لحظة… إذا ظهر api_id و api_hash وما رجعت وحدك، انسخهم واضغط إلغاء، واكتبهم بنفسك.</string>
     <string name="keys_create">عبّينا النموذج. انزل واضغط Create application.</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>

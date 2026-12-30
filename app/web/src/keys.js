@@ -1,21 +1,43 @@
 // يعمل داخل my.telegram.org بعد دخول المستخدم: يقرأ الرقمين، أو يعبّي نموذج إنشائهما.
 (() => {
-  if (location.pathname === "/apps") {
-    const text = document.body.innerText;
-    const id = /api_id:?\s*(\d+)/.exec(text);
-    const hash = /api_hash:?\s*([0-9a-f]{32})\b/i.exec(text);
-    if (id && hash) return { state: "done", apiId: Number(id[1]), apiHash: hash[1] };
+  // نص الصفحة مع قيم الخانات، بالترتيب
+  const pageText = () => {
+    const out = [];
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) out.push(node.data);
+      else if (/^(INPUT|TEXTAREA)$/.test(node.nodeName)) out.push(node.value);
+      else if (!/^(SCRIPT|STYLE)$/.test(node.nodeName)) node.childNodes.forEach(walk);
+    };
+    walk(document.body);
+    return out.join(" ");
+  };
+  // الموقع يفعّل زر الإنشاء فقط إذا وصلته أحداث الكتابة
+  const type = (el, value) => {
+    if (!el || el.value) return;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur"));
+  };
 
+  if (location.pathname.startsWith("/apps")) {
     const title = document.querySelector('[name="app_title"]');
     const short = document.querySelector('[name="app_shortname"]');
+    const text = pageText();
+    const id = /api_id\b[^\d]{0,100}(\d{1,12})\b/i.exec(text);
+    const hash = /api_hash\b[\s\S]{0,200}?\b([0-9a-f]{32})\b/i.exec(text);
+    if (id && hash) return { state: "done", apiId: Number(id[1]), apiHash: hash[1] };
     if (!title || !short) return { state: "wait" };
-    if (!title.value && !short.value) {
-      title.value = "Qaseda";
-      short.value = "qaseda" + Math.floor(1000 + Math.random() * 9000);
+
+    if (!window.qasedaFilled) { // مرة واحدة، حتى يقدر المستخدم يعدّل
+      window.qasedaFilled = true;
+      type(title, "Qaseda");
+      type(short, "qaseda" + Math.floor(1000 + Math.random() * 9000));
+      type(document.querySelector('[name="app_desc"], textarea'), "Personal message scheduler");
       const android = document.querySelector('[name="app_platform"][value="android"]');
-      if (android) android.checked = true;
-      document.querySelector('#app_create_form [type="submit"], #app_save_btn')
-        ?.scrollIntoView({ block: "center" });
+      if (android && !android.checked) android.click();
+      const form = title.closest("form") || document;
+      form.querySelector('[type="submit"], #app_save_btn')?.scrollIntoView({ block: "center" });
     }
     return { state: "create" }; // المستخدم هو الذي يضغط زر الإنشاء
   }
