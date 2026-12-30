@@ -118,12 +118,14 @@ async function reachable (answer, address, port) {
   return { sdp: [...rest, ...candidates, 'a=end-of-candidates', ''].join('\r\n'), ports: [...ports] }
 }
 
-// Keeps knocking for longer than the library does by itself.
+// Keeps knocking for longer than the library does by itself. Only the opening
+// checks pass a number of tries; the later checks that keep the connection alive
+// pass an object, and must go through untouched.
 function keepChecking (rtc) {
   for (const { connection } of rtc.iceTransports) {
     for (const protocol of connection.protocols) {
       const request = protocol.request.bind(protocol)
-      protocol.request = (message, address, key, tries, ...more) => request(message, address, key, tries && Math.max(tries, CHECK_TRIES), ...more)
+      protocol.request = (message, address, key, tries, ...more) => request(message, address, key, typeof tries === 'number' ? Math.max(tries, CHECK_TRIES) : tries, ...more)
     }
   }
 }
