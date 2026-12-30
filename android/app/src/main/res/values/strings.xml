@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Qaseda</string>
+    <string name="channel">حالة البوت</string>
+    <string name="status_connecting">جاري الاتصال بالسيرفر</string>
+    <string name="status_online">البوت داخل السيرفر</string>
+    <string name="status_waiting">انقطع الاتصال، راح يرجع يحاول</string>
+    <string name="status_signin">سجّل دخول مايكروسوفت حتى يكمل</string>
+    <string name="stop">أوقف البوت</string>
+    <string name="cannot_open">ما گدرنا نفتح هالصفحة على جهازك</string>
+</resources>

@@ -1,54 +1,111 @@
 'use strict'
+const dns = require('dns')
 const os = require('os')
 const { randomUUID } = require('crypto')
+const { setTimeout: sleep } = require('timers/promises')
+const nethernet = require('./nethernet')
+const { plainText } = require('./text')
 
 const TICK_MS = 50
 const PING_TRIES = 3
+const LAN_TIMEOUT_MS = 3000
+const HTTP_GRACE_MS = 2000
 const STEP = 0.1 // blocks moved per tick while nudging
 const STEP_TICKS = 3 // this many ticks forward, then the same back
 
 const bedrock = loadBedrock()
-const { Versions, CURRENT_VERSION } = require('bedrock-protocol/src/options')
+const { Versions } = require('bedrock-protocol/src/options')
+const nethernetVersions = Object.keys(Versions)
+  .filter((version) => Versions[version] >= Versions['1.26.51'])
+  .sort((a, b) => Versions[b] - Versions[a])
+let wrongGuesses = 0
 
 // raknet-native looks up its prebuilt file by OS major version and only ships
 // one per platform, so report the version it was built for while it loads.
+// Where it has none at all, our own RakNet client takes its place.
 function loadBedrock () {
   const builtFor = { linux: '5.0.0', win32: '10.0.0', darwin: '21.0.0' }[process.platform]
   const realRelease = os.release
   if (builtFor) os.release = () => builtFor
   try {
-    return require('bedrock-protocol')
-  } catch (err) {
-    throw new Error(`Bedrock is not supported on this system (${process.platform} ${process.arch}): ${err.message.split('\n')[0]}`)
+    require('raknet-native')
+  } catch {
+    const id = require.resolve('raknet-native')
+    require.cache[id] = { id, filename: id, loaded: true, exports: require('./raknet') }
   } finally {
     os.release = realRelease
   }
+  nethernet.useHttpServers()
+  return require('bedrock-protocol')
 }
 
-async function detectVersion (config, log) {
-  if (config.version) return config.version
+// Finds out how the server is reached and which version it runs. Asks in every
+// way at once; NetherNet over HTTP wins, as it does in the game itself.
+async function findServer (config) {
+  // Asking an unknown name only times out; this says what is really wrong.
+  await dns.promises.lookup(config.host)
+  const viaHttp = nethernet.probe(config.host, config.port)
+    .then((found) => ({ ...found, transport: 'nethernet', networkId: { url: found.url } }))
+  const viaRaknet = pingRaknet(config)
+    .then((ad) => ({ transport: 'raknet', version: ad.version, protocol: ad.protocol }))
+  const viaLan = bedrock.ping({ transport: 'nethernet', host: config.host, timeout: LAN_TIMEOUT_MS })
+    .then((ad) => ({ transport: 'nethernet', networkId: ad.networkId, version: ad.gameVersion, protocol: ad.version === 4 ? undefined : ad.protocol }))
+  viaRaknet.catch(() => {})
+  viaLan.catch(() => {})
+  // A server that already answered elsewhere gets only a moment to answer here.
+  const giveUp = Promise.any([viaRaknet, viaLan]).then(() => sleep(HTTP_GRACE_MS), () => new Promise(() => {}))
+  const http = await Promise.race([viaHttp.catch(() => null), giveUp])
+  if (http) {
+    // Some servers leave their version out of the HTTP reply but not elsewhere.
+    if (http.protocol || http.version) return http
+    const other = await Promise.any([viaLan, viaRaknet]).catch(() => ({}))
+    return { ...http, version: other.version, protocol: other.protocol }
+  }
+  try {
+    return await viaRaknet
+  } catch (err) {
+    return viaLan.catch(() => { throw new Error(`server is not answering (${err.message})`) })
+  }
+}
+
+async function pingRaknet (config) {
   let lastError
   for (let i = 0; i < PING_TRIES; i++) {
     try {
-      const ad = await bedrock.ping({ host: config.host, port: config.port })
-      const short = String(ad.version).split('.').slice(0, 3).join('.')
-      const match = Versions[short]
-        ? short
-        : Object.keys(Versions).find((v) => Versions[v] === Number(ad.protocol))
-      if (match) return match
-      log(`Server version ${ad.version} is not known, trying ${CURRENT_VERSION}`)
-      return CURRENT_VERSION
+      return await bedrock.ping({ transport: 'raknet', host: config.host, port: config.port })
     } catch (err) {
       lastError = err
     }
   }
-  throw new Error(`server is not answering (${lastError.message})`)
+  throw lastError
+}
+
+function pickVersion (config, { version, protocol }, emit) {
+  if (config.version) return config.version
+  const short = String(version).split('.').slice(0, 3).join('.')
+  if (Versions[short]) return short
+  const match = Object.keys(Versions).find((v) => Versions[v] === Number(protocol))
+  if (match) return match
+  // Not told, or newer than we know. NetherNet servers may never say, so go
+  // through the versions that can use it, newest first, one per attempt.
+  const guess = nethernetVersions[wrongGuesses % nethernetVersions.length]
+  emit({ type: 'note', text: `Server version ${version || protocol || ''} is not known, trying ${guess}`.replace('  ', ' ') })
+  return guess
 }
 
 function connect (config, hooks) {
-  const { log, onDown } = hooks
+  const { emit } = hooks
   let client = null
   let closed = false
+  let joined = false
+  const onSpawn = () => {
+    joined = true
+    hooks.onSpawn()
+  }
+  const onDown = (reason) => {
+    if (client && !joined && !closed) wrongGuesses++
+    hooks.onDown(reason)
+  }
 
   const close = () => {
     closed = true
@@ -58,9 +115,11 @@ function connect (config, hooks) {
     client.on('error', () => {})
   }
 
-  detectVersion(config, log).then((version) => {
+  findServer(config).then((server) => {
     if (closed) return
-    log(`Bedrock version ${version}`)
+    const version = pickVersion(config, server, emit)
+    emit({ type: 'version', version })
+    if (server.networkId?.url) server.networkId.identity = () => nethernet.identityOf(client)
     client = bedrock.createClient({
       host: config.host,
       port: config.port,
@@ -68,13 +127,17 @@ function connect (config, hooks) {
       offline: config.auth === 'offline',
       profilesFolder: config.profilesFolder,
       version,
-      skipPing: true, // already pinged above
+      transport: server.transport,
+      nethernet: { networkId: server.networkId },
+      skipPing: true, // already done above
       viewDistance: 4,
       conLog: null,
-      onMsaCode: (data) => log(`Microsoft sign-in: open ${data.verification_uri} and enter code ${data.user_code}`)
+      onMsaCode: (data) => emit({ type: 'signin', url: data.verification_uri, code: data.user_code })
     })
-    patchClient(client, log)
-    play(client, config, hooks, version, close)
+    patchClient(client, emit)
+    // The library stays silent when the connection never opens.
+    client.connection.raknet?.on('disconnect', ({ reason } = {}) => onDown(reason || 'connection closed'))
+    play(client, config, { ...hooks, onSpawn, onDown }, version, close)
   }).catch((err) => {
     onDown(err.message)
     close()
@@ -83,13 +146,24 @@ function connect (config, hooks) {
   return { close }
 }
 
-// Works around two bedrock-protocol problems.
-function patchClient (client, log) {
+// Works around problems in bedrock-protocol.
+function patchClient (client, emit) {
   // Before 1.20.60 every batch must be compressed, but the library sends small
   // ones raw and the server silently ignores them, so joining never finishes.
   if (!client.features.compressorInHeader) {
     client.compressionThreshold = 0
     client.on('network_settings', () => { client.compressionThreshold = 0 })
+  }
+  // Some packets, such as recipes, are beyond what the library can read. They do
+  // not matter to us, so mark their errors apart from real connection errors.
+  const parse = client.deserializer.parsePacketBuffer.bind(client.deserializer)
+  client.deserializer.parsePacketBuffer = (buffer) => {
+    try {
+      return parse(buffer)
+    } catch (err) {
+      err.unreadable = true
+      throw err
+    }
   }
   // A malformed packet throws outside any handler and would end the process.
   const handle = client.handle.bind(client)
@@ -97,12 +171,12 @@ function patchClient (client, log) {
     try {
       handle(buffer)
     } catch (err) {
-      log(`Ignored a bad packet: ${err.message}`)
+      emit({ type: 'note', text: `Ignored a bad packet: ${err.message}` })
     }
   }
 }
 
-function play (client, config, { log, onSpawn, onDown, answerLogin }, version, close) {
+function play (client, config, { emit, onSpawn, onDown, answerLogin }, version, close) {
   const timers = []
   let spawned = false
   let dead = false
@@ -118,7 +192,7 @@ function play (client, config, { log, onSpawn, onDown, answerLogin }, version, c
     try {
       client.queue(name, params)
     } catch (err) {
-      log(`Could not send ${name}: ${err.message}`)
+      emit({ type: 'note', text: `Could not send ${name}: ${err.message}` })
     }
   }
 
@@ -200,7 +274,7 @@ function play (client, config, { log, onSpawn, onDown, answerLogin }, version, c
   const die = () => {
     if (dead || !spawned) return
     dead = true
-    log('Bot died, respawning')
+    emit({ type: 'died' })
     timers.push(setTimeout(() => {
       send('respawn', { position, state: 2, runtime_entity_id: client.entityId })
     }, 1000))
@@ -235,11 +309,10 @@ function play (client, config, { log, onSpawn, onDown, answerLogin }, version, c
   })
 
   client.on('disconnect', (packet) => {
-    log('Kicked:', packet.message || packet.reason || 'no reason given')
+    emit({ type: 'kicked', reason: plainText(packet.message || packet.reason || 'unknown') })
   })
   client.on('error', (err) => {
-    // An unreadable packet after joining is harmless; anything earlier is not.
-    if (spawned) return
+    if (spawned || err.unreadable) return
     onDown(err.message || 'unknown error')
     close()
   })

@@ -1,0 +1,133 @@
+@font-face { font-family: Alexandria; src: url(alexandria-arabic-wght-normal.woff2); font-weight: 100 900; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: Alexandria; src: url(alexandria-latin-wght-normal.woff2); font-weight: 100 900; unicode-range: U+0000-00FF, U+2000-206F; }
+
+:root {
+  --night: #0c1422;
+  --stone: #152136;
+  --stone-lit: #1f2e48;
+  --edge: #2c3d5c;
+  --text: #edf2fa;
+  --dim: #9db0cc;
+  --gold: #f4c24b;
+  --diamond: #6be4dc;
+  --ember: #ff8a70;
+  --signal: var(--edge);
+}
+body[data-status=connecting], body[data-status=waiting], body[data-status=signin] { --signal: var(--gold); }
+body[data-status=online] { --signal: var(--diamond); }
+
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html { background: var(--night); }
+body {
+  font: 400 15px/1.65 Alexandria, sans-serif;
+  color: var(--text);
+  padding-bottom: 104px;
+  -webkit-user-select: none; user-select: none;
+}
+button, input { font: inherit; color: inherit; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Scene ------------------------------------------------------------ */
+.scene { position: relative; height: 268px; overflow: hidden; }
+.scene svg { display: block; width: 100%; height: 100%; }
+.brand { position: absolute; top: 14px; right: 20px; font-weight: 700; font-size: 17px; }
+.beam { opacity: 0; transition: opacity .9s ease-out; }
+.beam rect { fill: var(--signal); transition: fill .5s; }
+.core { fill: var(--signal); transition: fill .5s; }
+.glow { stop-color: var(--signal); }
+.halo { opacity: 0; transition: opacity .9s; }
+body[data-status=online] .beam, body[data-status=online] .halo { opacity: 1; }
+body[data-status=connecting] .beam, body[data-status=signin] .beam, body[data-status=waiting] .beam { opacity: .5; animation: seek 1.6s ease-in-out infinite; }
+body[data-status=connecting] .halo, body[data-status=signin] .halo, body[data-status=waiting] .halo { opacity: .5; }
+@keyframes seek { 50% { opacity: .12; } }
+
+/* Layout ----------------------------------------------------------- */
+main { max-width: 520px; margin: 0 auto; padding: 0 20px; }
+main > * + * { margin-top: 24px; }
+.status { text-align: center; margin-top: 4px; }
+h1 { font-size: 27px; font-weight: 700; line-height: 1.35; }
+h2 { font-size: 16px; font-weight: 600; }
+#subline { color: var(--dim); min-height: 25px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+/* Form ------------------------------------------------------------- */
+form > * + *, details > * + * { margin-top: 20px; }
+label, legend { display: block; font-size: 14px; font-weight: 500; color: var(--dim); padding: 0; margin-bottom: 8px; }
+.pair { display: grid; grid-template-columns: 1fr 104px; grid-column-gap: 12px; }
+.field input {
+  width: 100%; height: 52px; padding: 0 16px;
+  background: var(--stone); border: 1.5px solid var(--edge); border-radius: 12px;
+  font-size: 16px; text-align: left; -webkit-user-select: text; user-select: text;
+}
+.field input::placeholder { color: #7489a8; }
+.field input:focus { outline: 0; border-color: var(--gold); background: var(--stone-lit); }
+.field.bad input { border-color: var(--ember); }
+.hint { font-size: 13px; color: var(--dim); margin-top: 8px; }
+.error { font-size: 13px; color: var(--ember); margin-top: 8px; display: none; }
+.bad .error { display: block; }
+
+/* The grid is a div inside the fieldset: WebView before 86 ignores it there. */
+.switch { display: grid; grid-template-columns: 1fr 1fr; grid-column-gap: 10px; }
+.switch.three { grid-template-columns: 1fr 1fr 1fr; }
+.switch label { position: relative; margin: 0; }
+.switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
+.switch span {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  min-height: 68px; height: 100%; padding: 8px 4px; text-align: center;
+  background: var(--stone); border: 1.5px solid var(--edge); border-radius: 12px;
+  font-size: 12.5px; line-height: 1.5; transition: background .15s, border-color .15s;
+}
+.switch.three span { min-height: 50px; }
+.switch b { font-size: 15px; font-weight: 600; color: var(--text); }
+.switch input:checked + span { background: #33301f; border-color: var(--gold); }
+.switch input:checked + span b { color: var(--gold); }
+.switch input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+details { border-top: 1px solid var(--edge); padding-top: 4px; }
+summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; font-weight: 500; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; width: 8px; height: 8px; margin-left: 6px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
+details[open] summary::after { transform: rotate(225deg); }
+details > summary + * { margin-top: 8px; }
+
+/* While running ---------------------------------------------------- */
+.summary, .notice { display: flex; align-items: center; background: var(--stone); border-radius: 14px; padding: 14px 16px; }
+.summary div { min-width: 0; flex: 1; }
+.summary b, .summary div span { display: block; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary b { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.summary div span { font-size: 13px; color: var(--dim); }
+.tag { flex: none; margin-left: 14px; padding: 4px 10px; border-radius: 8px; background: var(--stone-lit); font-size: 13px; font-weight: 600; color: var(--gold); }
+
+.notice p { flex: 1; font-size: 13px; color: var(--dim); }
+.notice b { display: block; font-size: 15px; font-weight: 600; color: var(--text); }
+.small { flex: none; min-height: 48px; padding: 0 18px; margin-right: 14px; border: 0; border-radius: 12px; background: var(--edge); font-weight: 600; }
+.small:active { background: #3a4e73; }
+.small.wide { width: 100%; margin: 16px 0 0; background: var(--gold); color: #241a02; }
+
+.signin { background: var(--stone); border: 1.5px solid var(--gold); border-radius: 14px; padding: 18px 16px 16px; text-align: center; }
+.signin p { font-size: 14px; color: var(--dim); }
+#code { display: block; margin-top: 12px; font-size: 30px; font-weight: 700; letter-spacing: .12em; -webkit-user-select: text; user-select: text; }
+
+.log ol { list-style: none; padding: 0; margin-top: 8px; }
+.log li { display: grid; grid-template-columns: 10px 1fr auto; grid-column-gap: 12px; align-items: baseline; padding: 11px 0; border-bottom: 1px solid var(--stone-lit); font-size: 14px; }
+.log li:last-child { border: 0; }
+.log li::before { content: ""; width: 8px; height: 8px; background: var(--edge); }
+.log li.good::before { background: var(--diamond); }
+.log li.wait::before { background: var(--gold); }
+.log li.bad::before { background: var(--ember); }
+.log time { font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.log small { display: block; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+
+/* Main button ------------------------------------------------------ */
+footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 28px 20px 16px; background: linear-gradient(rgba(12, 20, 34, 0), var(--night) 28px); pointer-events: none; }
+#toggle {
+  display: block; width: 100%; max-width: 480px; margin: 0 auto; min-height: 58px; pointer-events: auto;
+  border: 0; border-radius: 14px; background: var(--gold); color: #241a02;
+  font-size: 18px; font-weight: 700; box-shadow: 0 5px 0 #a87a14; transition: transform .08s, box-shadow .08s;
+}
+#toggle:active { transform: translateY(4px); box-shadow: 0 1px 0 #a87a14; }
+body:not([data-status=stopped]) #toggle { background: var(--stone-lit); color: var(--ember); box-shadow: 0 5px 0 #101a2b; }
+
+@media (max-height: 640px) { .scene { height: 190px; } .moon { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

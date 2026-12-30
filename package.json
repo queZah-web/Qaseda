@@ -11,7 +11,12 @@
     "node": ">=22"
   },
   "dependencies": {
-    "bedrock-protocol": "3.59.0",
-    "mineflayer": "^4.39.1"
+    "bedrock-protocol": "3.62.0",
+    "mineflayer": "^4.39.1",
+    "nethernet": "1.1.2",
+    "prismarine-xbox-services": "file:vendor/prismarine-xbox-services"
+  },
+  "overrides": {
+    "prismarine-xbox-services": "$prismarine-xbox-services"
   }
 }

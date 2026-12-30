@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(qaseda CXX)
+set(LIBNODE ${CMAKE_SOURCE_DIR}/../../../../engine/node_modules/nodejs-mobile-react-native/android/libnode)
+add_library(node SHARED IMPORTED)
+set_target_properties(node PROPERTIES IMPORTED_LOCATION ${LIBNODE}/bin/${ANDROID_ABI}/libnode.so)
+add_library(qaseda SHARED node.cpp)
+target_include_directories(qaseda PRIVATE ${LIBNODE}/include/node)
+target_link_libraries(qaseda node)

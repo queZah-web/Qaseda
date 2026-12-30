@@ -1,0 +1,10 @@
+<resources>
+    <color name="night">#0C1422</color>
+    <color name="gold">#F4C24B</color>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:colorAccent">@color/gold</item>
+    </style>
+</resources>

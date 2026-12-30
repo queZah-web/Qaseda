@@ -1,0 +1,51 @@
+plugins { id 'com.android.application' version '8.13.2' }
+
+def engineDir = file('../engine')
+def signing = new Properties()
+def signingFile = rootProject.file('keystore.properties')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace 'com.qaseda.bot'
+    compileSdk 35
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        applicationId 'com.qaseda.bot'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_shared' } }
+    }
+    signingConfigs {
+        if (signingFile.exists()) release {
+            storeFile rootProject.file(signing.storeFile)
+            storePassword signing.storePassword
+            keyAlias signing.keyAlias
+            keyPassword signing.keyPassword
+        }
+    }
+    buildTypes {
+        release {
+            ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+            if (signingFile.exists()) signingConfig signingConfigs.release
+        }
+        // Emulators need x86_64; it would only make the release bigger.
+        debug { ndk { abiFilters 'x86_64' } }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    sourceSets { main { jniLibs.srcDirs = ["$engineDir/node_modules/nodejs-mobile-react-native/android/libnode/bin"] } }
+    // Compressed libraries keep the download small.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions { sourceCompatibility 17; targetCompatibility 17 }
+    androidResources { noCompress 'pack' }
+}
+
+tasks.register('bundleEngine', Exec) {
+    workingDir engineDir
+    commandLine 'node', 'build.mjs'
+    inputs.files(fileTree(engineDir) { exclude 'node_modules' }, fileTree('../../src'), file('../../package-lock.json'))
+    outputs.dir 'src/main/assets/engine'
+}
+preBuild.dependsOn bundleEngine

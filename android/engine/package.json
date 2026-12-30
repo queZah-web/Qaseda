@@ -1,0 +1,9 @@
+{
+  "name": "qaseda-engine",
+  "private": true,
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "nodejs-mobile-react-native": "18.20.4"
+  }
+}

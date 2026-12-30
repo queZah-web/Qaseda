@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qaseda</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-status="stopped">
+
+<header class="scene">
+  <svg id="sky" viewBox="0 0 360 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
+  <span class="brand" dir="ltr">Qaseda</span>
+</header>
+
+<main>
+  <section class="status" aria-live="polite">
+    <h1 id="headline">البوت متوقف</h1>
+    <p id="subline"></p>
+  </section>
+
+  <section class="notice" id="battery" hidden>
+    <p><b>خلّي البوت يشتغل بالخلفية</b>بدون هالسماح، الموبايل ممكن يوقفه حتى يوفر البطارية.</p>
+    <button type="button" class="small" id="allow">اسمح</button>
+  </section>
+
+  <section class="signin" id="signin" hidden>
+    <h2>سجّل دخول مايكروسوفت</h2>
+    <p>انسخ الرمز، وبعدها اكتبه بالصفحة اللي تنفتح.</p>
+    <output id="code" dir="ltr"></output>
+    <button type="button" class="small wide" id="open-signin">انسخ الرمز وافتح الصفحة</button>
+  </section>
+
+  <section class="summary" id="summary" hidden>
+    <span class="tag" id="sum-edition"></span>
+    <div><b id="sum-host" dir="ltr"></b><span id="sum-name" dir="auto"></span></div>
+  </section>
+
+  <form id="form" novalidate>
+    <fieldset>
+      <legend>نسخة ماين كرافت</legend>
+      <div class="switch">
+        <label><input type="radio" name="edition" value="java" checked><span><b>Java</b>كمبيوتر</span></label>
+        <label><input type="radio" name="edition" value="bedrock"><span><b>Bedrock</b>موبايل وكونسول</span></label>
+      </div>
+    </fieldset>
+
+    <div class="pair">
+      <div class="field">
+        <label for="host">عنوان السيرفر</label>
+        <input id="host" dir="ltr" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="play.example.com">
+        <p class="error" id="host-error"></p>
+      </div>
+      <div class="field port">
+        <label for="port">البورت</label>
+        <input id="port" dir="ltr" inputmode="numeric" maxlength="5" autocomplete="off">
+        <p class="error" id="port-error"></p>
+      </div>
+    </div>
+
+    <fieldset>
+      <legend>حساب البوت</legend>
+      <div class="switch">
+        <label><input type="radio" name="auth" value="offline" checked><span><b>بدون حساب</b>سيرفر مكرك</span></label>
+        <label><input type="radio" name="auth" value="microsoft"><span><b>مايكروسوفت</b>سيرفر أصلي</span></label>
+      </div>
+    </fieldset>
+
+    <div class="field" id="name-field">
+      <label for="name">اسم البوت</label>
+      <input id="name" dir="ltr" maxlength="16" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <p class="error" id="name-error"></p>
+    </div>
+    <div class="field" id="email-field" hidden>
+      <label for="email">إيميل حساب مايكروسوفت</label>
+      <input id="email" dir="ltr" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@example.com">
+      <p class="hint">استخدم حساب ثاني غير حسابك، حتى ما ينطرد واحد منكم. ما نطلب الباسورد.</p>
+      <p class="error" id="email-error"></p>
+    </div>
+
+    <details>
+      <summary>إعدادات إضافية</summary>
+      <div class="field">
+        <label for="password">باسورد تسجيل الدخول بالسيرفر</label>
+        <input id="password" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <p class="hint">بس إذا السيرفر يطلب ‎/login‎ أو ‎/register‎. البوت يكتبه وحده.</p>
+        <p class="error" id="password-error"></p>
+      </div>
+      <fieldset>
+        <legend>البوت يتحرك كل</legend>
+        <div class="switch three">
+          <label><input type="radio" name="afk" value="15"><span><b>15 ثانية</b></span></label>
+          <label><input type="radio" name="afk" value="30" checked><span><b>30 ثانية</b></span></label>
+          <label><input type="radio" name="afk" value="60"><span><b>دقيقة</b></span></label>
+        </div>
+      </fieldset>
+      <div class="field">
+        <label for="version">إصدار السيرفر</label>
+        <input id="version" dir="ltr" autocomplete="off" placeholder="1.20.4">
+        <p class="hint">اتركه فارغ والبوت يعرفه وحده.</p>
+        <p class="error" id="version-error"></p>
+      </div>
+    </details>
+  </form>
+
+  <section class="log" id="log" hidden>
+    <h2>شنو صار</h2>
+    <ol id="events"></ol>
+  </section>
+</main>
+
+<footer><button type="button" id="toggle">شغّل البوت</button></footer>
+
+<script src="scene.js"></script>
+<script src="messages.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

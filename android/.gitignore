@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+keystore.properties
+*.jks
+app/.cxx/
+app/src/main/assets/engine/
+engine/node_modules/
