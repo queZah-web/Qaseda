@@ -1,7 +1,7 @@
 import * as keysTg from "./tg.js";
 import * as webTg from "./tg-web.js";
-import { newJob, takeBatch, remaining, sameMessage, BATCH, MAX_MINUTES, MAX_SCHEDULED, MAX_TOTAL,
-  REFILL_AT, SAFE_BATCH, SAFE_GAP, safeMinutes } from "./plan.js";
+import { newJob, takeBatch, remaining, sameMessage, paceOf, PACES, MAX_MINUTES, MAX_SCHEDULED, MAX_TOTAL,
+  REFILL_AT, SAFE_GAP, safeMinutes } from "./plan.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -484,6 +484,7 @@ const plan = (() => {
   const { texts = [""], minutes = "5", repeats = "1" } = old; // نسخة 3.1 وأقدم
   return {
     groups: [old.group].filter(Boolean), custom: false, safe: false, forms: {},
+    pace: old.safe ? "medium" : "fast",
     shared: { texts, minutes, repeats, start: "" }, ...old,
   };
 })();
@@ -545,6 +546,16 @@ $("copyAll").onclick = async () => {
   summarize();
   notice("انتسخ الإعداد لكل المجموعات ✓");
 };
+const showPace = () => { $("paceText").textContent = PACES[plan.pace].hint; };
+for (const x of document.querySelectorAll("[name=pace]")) {
+  x.checked = x.value === plan.pace;
+  x.onchange = () => {
+    plan.pace = x.value;
+    showPace();
+    persist();
+  };
+}
+showPace();
 $("safe").checked = plan.safe;
 $("safe").onchange = () => {
   plan.safe = $("safe").checked;
@@ -779,7 +790,7 @@ async function fill(job, label) {
   if (!Array.isArray(job.trying)) job.trying = []; // جدول من نسخة أقدم
   job.filling ??= true;
   show();
-  const top = job.safe ? SAFE_BATCH : BATCH;
+  const { batch: top, rest } = paceOf(job);
   let size = top;
   let tries = 0;
   while (remaining(job) && !stopped()) {
@@ -805,7 +816,7 @@ async function fill(job, label) {
         const errors = results.filter((x) => x.status === "rejected").map((x) => x.reason);
         error = errors.find((e) => e?.seconds) || errors[0];
         if (!error) size = Math.min(top, size + 1); // نرجع للسرعة تدريجياً
-        if (!error && job.safe) await pause(1500);
+        if (!error && rest && free > 0 && remaining(job)) await pause(rest);
         show();
       }
       if (!error) {
@@ -881,7 +892,7 @@ $("composer").onsubmit = (e) => {
   // وقت بين مجموعة والثانية، حتى لا تنرسل كلها بنفس اللحظة
   const gap = plan.safe ? SAFE_GAP : 3;
   jobs.add(plans.map((p, i) => newJob(p.id, p.texts, p.minutes, p.repeats, nowSec() + i * gap,
-    { start: p.start && p.start + i * gap, safe: plan.safe })));
+    { start: p.start && p.start + i * gap, safe: plan.safe, pace: plan.pace })));
   if (!targets.includes(groupId)) groupId = targets[0];
   showTab("list");
   continueJob();
@@ -908,7 +919,7 @@ function changed() {
   summarize();
 }
 $("composer").oninput = (e) => {
-  if (e.target.type === "checkbox") return; // إلها onchange
+  if (["checkbox", "radio"].includes(e.target.type)) return; // إلها onchange
   if (e.target.id === "minutesRange") $("minutes").value = e.target.value;
   changed();
 };

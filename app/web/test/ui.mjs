@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { newJob, takeBatch, remaining, safeMinutes } from "../src/plan.js";
+import { newJob, takeBatch, remaining, safeMinutes, paceOf, PACES } from "../src/plan.js";
 
 for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 0));
 {
@@ -26,6 +26,7 @@ for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 
   assert.deepEqual(takeBatch(job, 100, 0).map((m) => m.when), [5000, 5600, 6200]);
   const late = newJob("g", ["/a"], 10, 1, 0); // التطبيق كان مسدود وفات الوقت
   assert.equal(takeBatch(late, 100, 9000)[0].when, 9600);
+  assert.equal(paceOf({ safe: true }), PACES.medium); // جدول من نسخة 4.0
   assert.deepEqual([safeMinutes(1, 2), safeMinutes(1, 9), safeMinutes(20, 2), safeMinutes(1, 99)], [5, 9, 20, 60]);
 }
 
@@ -479,6 +480,24 @@ assert.deepEqual(errors, []);
   await app.locator(".job button").first().click();
   await go(app, "new");
   await app.uncheck("#safe");
+
+  // سرعة محمية: وحدة وحدة وبينها راحة، والاختيار محفوظ
+  await app.locator(".paceRow span", { hasText: "محمية" }).click();
+  await app.locator("#paceText", { hasText: "5 إلى 6" }).waitFor();
+  if (shots) await app.screenshot({ path: `${shots}/pace.png`, fullPage: true });
+  await app.reload();
+  await app.locator("#reload:enabled").waitFor();
+  assert(await app.isChecked("[value=calm]"));
+  await target(app, "مجموعتي");
+  await app.fill("#repeats", "3");
+  const slow = Date.now();
+  await app.click("#submit");
+  await app.locator("#status", { hasText: "تمت جدولة 3" }).waitFor();
+  assert(Date.now() - slow >= 5000);
+  assert.equal(await total(), 3);
+  await app.locator("#reload:enabled").waitFor();
+  await target(app, "مجموعتي", "مجموعة عضو");
+  await app.locator(".paceRow span", { hasText: "سريعة" }).click();
 
   // جدول محفوظ من نسخة 3.0
   await app.evaluate(() => localStorage.setItem("job", JSON.stringify({ group: "-5", messages: ["/old"], minutes: 5, total: 1, done: 0, last: 0, trying: [], filling: true })));

@@ -181,9 +181,12 @@ dialog::backdrop { background: var(--shade); }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { color: var(--muted); font-size: .9rem; padding: 0 0 8px; }
 .segments { display: flex; flex-wrap: wrap; }
-.segments label { flex: 1; background: var(--raised); padding: 3px; }
+.segments label { position: relative; flex: 1; background: var(--raised); padding: 3px; }
 .segments label:first-of-type { border-start-start-radius: 13px; border-end-start-radius: 13px; }
 .segments label:last-of-type { border-start-end-radius: 13px; border-end-end-radius: 13px; }
+.paceRow { padding: 12px 16px 16px; }
+.paceRow legend { color: var(--ink); font-size: 1rem; padding-bottom: 10px; }
+.paceRow small { display: block; }
 .segments input { position: absolute; opacity: 0; }
 .segments span { display: grid; place-items: center; min-height: 42px; border-radius: 10px; font-weight: 600; }
 .segments :checked + span { background: var(--card); color: var(--gold); }
