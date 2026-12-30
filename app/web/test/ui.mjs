@@ -7,14 +7,17 @@ for (const bad of [0, 61, 1.5]) assert.throws(() => newJob("g", ["/a"], bad, 1, 
 {
   const job = newJob("g", ["/a", "/b"], 60, 4, 0);
   const batch = takeBatch(job, 100, 0);
-  assert.deepEqual(batch.slice(0, 3), [
+  const plain = (list) => list.map(({ when, text }) => ({ when, text }));
+  assert.equal(new Set(batch.map((m) => m.id)).size, 5);
+  assert.deepEqual(plain(batch.slice(0, 3)), [
     { when: 3600, text: "/a" }, { when: 7200, text: "/b" }, { when: 10800, text: "/a" }]);
   assert.equal(batch.length, 5);
   assert.equal(remaining(job), 8);
   job.trying = [batch[0]]; // فشلت وفات وقتها: تأخذ وقتاً جديداً ثم تكمل البقية
   assert.equal(remaining(job), 4);
   const again = takeBatch(job, 2, 20000);
-  assert.deepEqual(again, [{ when: 23600, text: "/a" }, { when: 27200, text: "/b" }]);
+  assert.equal(again[0].id, batch[0].id);
+  assert.deepEqual(plain(again), [{ when: 23600, text: "/a" }, { when: 27200, text: "/b" }]);
   assert.equal(remaining(job), 4);
 }
 
@@ -140,7 +143,7 @@ assert.deepEqual(errors, []);
   const context = await browser.newContext({ viewport: { width: 380, height: 800 } });
   const fake = await context.newPage();
   await fake.setContent(`<script>
-    let items = [], next = 1;
+    let items = [], next = 1; const flooded = new Set();
     const chats = {
       5: { title: "مجموعة عضو", pFlags: {} },
       6: { title: "مجموعتي", pFlags: { creator: true } },
@@ -149,26 +152,37 @@ assert.deepEqual(errors, []);
       9: { title: "قناة", pFlags: {} },
     };
     var rootScope = { myId: 0, managers: {
-      apiManager: { logOut() { rootScope.myId = 0; } },
+      apiManager: { logOut() { rootScope.myId = 0; }, async invokeApi(method, p, o) {
+        if (o.floodMaxTimeout !== 0) throw { type: "BAD" };
+        const peer = p.peer.id;
+        if (method === "messages.getScheduledHistory")
+          return { messages: items.filter((m) => m.peer === peer) };
+        if (method === "messages.deleteScheduledMessages") {
+          items = items.filter((m) => !p.id.includes(m.id));
+          return {};
+        }
+        if (method !== "messages.sendMessage" || !(p.schedule_date > Date.now() / 1000)) throw { type: "BAD" };
+        if (p.message === "/no") throw { type: "CHAT_WRITE_FORBIDDEN" };
+        if (window.delay) await new Promise((r) => setTimeout(r, window.delay));
+        if (window.offline) throw { type: "CONNECTION_FAILED" };
+        if (items.some((m) => m.random === p.random_id)) throw { type: "RANDOM_ID_DUPLICATE" };
+        if (window.floodEvery && items.length % window.floodEvery === window.floodEvery - 1 && !flooded.has(items.length)) {
+          flooded.add(items.length);
+          throw { type: "FLOOD_WAIT_2" };
+        }
+        if (items.length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
+        items.push({ id: next++, random: p.random_id, peer, date: p.schedule_date, message: p.message });
+        // وصلت الرسالة لكن ضاع الجواب
+        if (window.loseReply) { window.loseReply = false; throw { type: "CONNECTION_FAILED" }; }
+        return { updates: [] };
+      } },
       dialogsStorage: { async getDialogs({ filterId }) {
         return { isEnd: true, dialogs: (filterId ? [-6] : [100, -5, -7, -8, -9]).map((peerId) => ({ peerId })) };
       } },
-      appPeersManager: { isAnyGroup: async (id) => id !== -9 },
+      appPeersManager: { isAnyGroup: async (id) => id !== -9, getInputPeerById: async (id) => ({ id }) },
       appChatsManager: { getChat: async (id) => chats[id] },
       appMessagesManager: {
         canSendToPeer: async (id) => id !== -8,
-        async sendText(o) {
-          if (!o.noMarkdown || !o.forceOrdinary || !(o.scheduleDate > Date.now() / 1000)) throw { type: "BAD" };
-          if (o.text === "/no") throw { type: "CHAT_WRITE_FORBIDDEN" };
-          if (window.delay) await new Promise((r) => setTimeout(r, window.delay));
-          if (window.floodOnce && items.length > 40) { window.floodOnce = false; throw { type: "FLOOD_WAIT_2" }; }
-          if (window.offline) throw { type: "CONNECTION_FAILED" };
-          if (items.length >= 100) throw { type: "SCHEDULE_TOO_MUCH" };
-          items.push({ mid: next++, peer: o.peerId, date: o.scheduleDate, message: o.text, pFlags: {} });
-        },
-        getScheduledMessages: async (p) => items.filter((m) => m.peer === p).map((m) => m.mid),
-        getScheduledMessageByPeer: async (p, id) => items.find((m) => m.mid === id),
-        async deleteScheduledMessages(p, ids) { items = items.filter((m) => !ids.includes(m.mid)); },
       },
     } };
   </script>`);
@@ -221,7 +235,7 @@ assert.deepEqual(errors, []);
   // 100 رسالة مع تأخير شبكة ثانية كاملة لكل رسالة
   await app.click("#clear");
   await app.locator("#count", { hasText: "0 من 100" }).waitFor();
-  await fake.evaluate(() => { window.delay = 1000; window.floodOnce = true; });
+  await fake.evaluate(() => { window.delay = 1000; window.floodEvery = 30; window.loseReply = true; });
   await app.fill("#messages textarea", "/fast");
   await app.fill("#minutes", "1");
   await app.fill("#repeats", "100");
@@ -229,9 +243,10 @@ assert.deepEqual(errors, []);
   await app.click("#submit");
   await app.locator("#status", { hasText: "تمت جدولة 100" }).waitFor({ timeout: 60000 });
   console.log(`100 رسالة: ${Math.round((Date.now() - started) / 1000)} ثانية`);
-  const times = await fake.evaluate(() => { window.delay = 0; return items.map((m) => m.date); });
+  const times = await fake.evaluate(() => { window.delay = 0; window.floodEvery = 0; return items.map((m) => m.date); });
   assert.equal(new Set(times).size, 100); // بدون تكرار
   times.sort((a, b) => a - b).slice(1).forEach((t, i) => assert.equal(t - times[i], 60));
+  assert(shown.some((x) => x.startsWith("bg:انجدولت 9")));
   await fake.evaluate(() => { items = []; });
   await app.reload();
   await app.locator("#count", { hasText: "0 من 100" }).waitFor();
@@ -239,7 +254,7 @@ assert.deepEqual(errors, []);
   // أكثر من 100: يعبّي الأماكن، ينتظر، ثم يكمل بالخلفية
   await fake.evaluate(() => {
     for (let i = 0; i < 97; i++)
-      items.push({ mid: next++, peer: -6, date: Date.now() / 1000 + 1e5, message: "old", pFlags: {} });
+      items.push({ id: next++, peer: -6, date: Date.now() / 1000 + 1e5, message: "old" });
   });
   await app.click("#addMessage");
   await app.locator("#messages textarea").nth(1).fill("/y");
@@ -249,13 +264,25 @@ assert.deepEqual(errors, []);
   await app.click("#submit");
   await app.locator("#jobText", { hasText: "باقي 3 من 6" }).waitFor();
   await app.locator("#jobStop:enabled").waitFor();
-  assert(shown.at(-1).startsWith("bg:باقي 3"));
+  await app.locator("#status", { hasText: "امتلأت الـ 100" }).waitFor();
+  assert(shown.at(-1).startsWith("bg:انجدولت 3 من 6"));
   assert(await app.isDisabled("#submit"));
-  // انقطع الاتصال ثم رجع
-  await fake.evaluate(() => { items = items.filter((m) => m.message !== "old"); window.offline = true; });
-  await app.evaluate(() => window.onTick());
-  await app.locator("#status.error", { hasText: "نحاول وحدنا" }).waitFor();
-  await app.locator("#jobStop:enabled").waitFor();
+  const count = () => fake.evaluate(() => items.length);
+  const drop = (n) => fake.evaluate((n) => { // انرسلت n رسالة
+    for (let i = 0; i < n; i++) items.splice(items.findIndex((m) => m.message === "old"), 1);
+  }, n);
+  await app.locator("#reload:enabled").waitFor();
+  await drop(9); // 91: لا يضيف بعد
+  await app.click("#reload");
+  await app.locator("#count", { hasText: "91 من 100" }).waitFor();
+  await app.waitForTimeout(700);
+  assert.equal(await count(), 91);
+  // 90 والاتصال مقطوع، ثم رجع
+  await drop(1);
+  await fake.evaluate(() => { window.offline = true; });
+  await app.locator("#reload:enabled").waitFor();
+  await app.evaluate(() => { window.onTick(); });
+  await app.locator("#status", { hasText: "انقطع الاتصال" }).waitFor();
   await fake.evaluate(() => { window.offline = false; });
   await app.reload(); // انغلق التطبيق وانفتح: يكمل وحده
   await app.locator("#status", { hasText: "تمت جدولة 6" }).waitFor();

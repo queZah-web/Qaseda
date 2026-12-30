@@ -201,6 +201,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void siteReload() {
+            runOnUiThread(() -> {
+                if (telegram != null) telegram.open();
+            });
+        }
+
+        @JavascriptInterface
         public void siteShow() {
             runOnUiThread(() -> {
                 if (telegram != null) telegram.bringToFront();

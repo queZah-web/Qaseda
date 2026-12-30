@@ -1,6 +1,6 @@
 import * as keysTg from "./tg.js";
 import * as webTg from "./tg-web.js";
-import { newJob, takeBatch, remaining, sameMessage, MAX_SCHEDULED, MAX_TOTAL } from "./plan.js";
+import { newJob, takeBatch, remaining, sameMessage, BATCH, MAX_SCHEDULED, MAX_TOTAL, REFILL_AT } from "./plan.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -18,8 +18,7 @@ function withTimeout(promise, seconds) {
   });
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
-// أطول من 60 ثانية، لأن المكتبة قد تنتظر وحدها حتى دقيقة إذا طلب التليجرام
-const CALL = 75;
+const CALL = 30;
 const OFFLINE = ["TIMEOUT", "CONNECTION_FAILED"];
 const time = (s) =>
   new Date(s * 1000).toLocaleString("ar-IQ-u-nu-latn", {
@@ -40,6 +39,7 @@ const background = (text) => window.QasedaNative?.background?.(text);
 let groups = [];
 let queue = [];
 let loaded = false; // هل قائمة المجموعة الحالية محمّلة؟
+let shownGroup;
 let busy = false;
 
 function status(text, error = false) {
@@ -51,6 +51,7 @@ function status(text, error = false) {
 function view(id) {
   for (const v of ["setup", "ask", "home", "offline"]) $(v).hidden = v !== id;
   $("logout").hidden = id !== "home";
+  $("reload").hidden = !["home", "offline"].includes(id);
 }
 
 const ERRORS = {
@@ -136,6 +137,17 @@ async function begin() {
     return status("ما لقينا مجموعة تكدر تكتب بيها.", true);
   }
   $("composer").hidden = false;
+  showGroups();
+  status("");
+  const job = jobs.get();
+  if (job && !groups.some((g) => g.id === job.group)) jobs.clear();
+  else if (job) $("group").value = job.group;
+  await refresh();
+  continueJob();
+}
+
+function showGroups() {
+  const selected = $("group").value;
   $("group").replaceChildren(
     ...[["مجموعات تديرها", true], ["مجموعات أنت عضو بيها", false]].flatMap(([label, admin]) => {
       const some = groups.filter((g) => g.admin === admin);
@@ -146,12 +158,7 @@ async function begin() {
       return [box];
     })
   );
-  status("");
-  const job = jobs.get();
-  if (job && !groups.some((g) => g.id === job.group)) jobs.clear();
-  else if (job) $("group").value = job.group;
-  await refresh();
-  continueJob();
+  if (groups.some((g) => g.id === selected)) $("group").value = selected;
 }
 
 const current = () => groups.find((g) => g.id === $("group").value);
@@ -162,9 +169,12 @@ const pending = async (group) =>
 
 async function refresh() {
   const group = current();
-  loaded = false;
-  queue = [];
-  render();
+  if (group.id !== shownGroup) { // لا نفرّغ القائمة عند تحديث نفس المجموعة
+    shownGroup = group.id;
+    loaded = false;
+    queue = [];
+    render();
+  }
   try {
     const items = await pending(group);
     if (group !== current()) return;
@@ -249,11 +259,10 @@ function summarize() {
   const job = jobs.get();
   $("job").hidden = !job;
   if (job) $("jobText").textContent =
-    `باقي ${remaining(job)} من ${job.total} رسالة. يضيفها التطبيق بالخلفية، فلا تسده من قائمة التطبيقات.`;
-  $("jobStop").disabled = busy;
+    `باقي ${remaining(job)} من ${job.total} رسالة. يضيفها التطبيق وحده، فلا تسده من قائمة التطبيقات.`;
   $("summary").textContent = text;
   $("submit").disabled = !ok || !loaded || busy || Boolean(job);
-  $("clear").disabled = $("group").disabled = $("logout").disabled = $("proxyOpen").disabled = busy;
+  $("clear").disabled = $("group").disabled = $("logout").disabled = $("proxyOpen").disabled = $("reload").disabled = busy;
 }
 
 async function work(fn) {
@@ -279,60 +288,103 @@ const removeItems = (ids) =>
     status("تم الحذف.");
   });
 
-// أخطاء مؤقتة: نحاول مرة ثانية بعد دقيقتين بدلاً من إلغاء الجدول
-const canRetry = (e) =>
-  Boolean(e?.seconds) || [...OFFLINE, "SCHEDULE_TOO_MUCH"].includes(e?.errorMessage || e?.message);
+const codeOf = (e) => e?.errorMessage || e?.message;
+const MAX_TRIES = 8;
 
+let stopped = false; // ضغط المستخدم "إيقاف" أثناء العمل
 let retryAt = 0;
 
-/** يضيف من الجدول بقدر الأماكن الفارغة. يُستدعى كل دقيقتين حتى يكتمل. */
+/** ينتظر ويعرض العد التنازلي. */
+async function countdown(seconds, text) {
+  const end = Date.now() + seconds * 1000;
+  for (let left; (left = Math.ceil((end - Date.now()) / 1000)) > 0 && !stopped; await pause(500))
+    status(`${text} نكمل وحدنا بعد ${left} ثانية.`);
+}
+
+/** يجدول رسالة، ويعتبر المكررة ناجحة لأنها وصلت من محاولة سابقة. */
+const send = (group, item) =>
+  withTimeout(tg.schedule(group, item), CALL).catch((e) => {
+    if (codeOf(e) !== "RANDOM_ID_DUPLICATE") throw e;
+  });
+
+/**
+ * يعبّي حتى 100 رسالة بدون توقف، ثم ينتظر حتى ينزل العدد إلى 90 ويعبّي من جديد.
+ * يُستدعى كل دقيقتين حتى يكتمل الجدول.
+ */
 function continueJob() {
   const job = jobs.get();
   if (!job || busy || nowSec() < retryAt) return;
   const group = groups.find((g) => g.id === job.group);
   if (!group) return;
+  stopped = false;
+  const save = () => { if (!stopped) jobs.set(job); };
+  const added = () => job.total - remaining(job);
   return work(async () => {
-    background(`باقي ${remaining(job)} رسالة`);
     if (!Array.isArray(job.trying)) job.trying = []; // جدول من نسخة أقدم
-    while (remaining(job)) {
+    job.filling ??= true;
+    background(`انجدولت ${added()} من ${job.total} رسالة`);
+    let size = BATCH;
+    let tries = 0;
+    while (remaining(job) && !stopped) {
       let error;
       try {
         const have = await pending(group);
-        // انقطع الاتصال بعد الإرسال وقبل الجواب؟ لا نكررها
         job.trying = job.trying.filter((t) => !have.some((m) => sameMessage(m, t)));
+        if (!job.filling && have.length > REFILL_AT) break;
+        job.filling = true;
         let free = MAX_SCHEDULED - have.length;
-        while (free > 0 && remaining(job) && !error) {
-          const batch = takeBatch(job, free, nowSec());
-          jobs.set(job);
-          status(`جاري الجدولة ${job.total - remaining(job) + 1} من ${job.total}. تكدر تقفل الشاشة.`);
-          const results = await Promise.allSettled(
-            batch.map((item) => withTimeout(tg.schedule(group, item), CALL)));
-          job.trying = job.trying.filter((m) => results[batch.indexOf(m)]?.status !== "fulfilled");
-          jobs.set(job);
-          error = results.find((r) => r.status === "rejected")?.reason;
-          free -= batch.length;
-          await pause(300);
+        while (free > 0 && remaining(job) && !error && !stopped) {
+          status(`جاري الجدولة: ${added()} من ${job.total}. تكدر تقفل الشاشة.`);
+          const batch = takeBatch(job, free, nowSec(), size);
+          save();
+          const results = await Promise.allSettled(batch.map((item) => send(group, item)));
+          const failed = batch.filter((_, i) => results[i].status === "rejected");
+          job.trying = job.trying.filter((m) => !batch.includes(m) || failed.includes(m));
+          save();
+          free -= batch.length - failed.length;
+          if (failed.length < batch.length) tries = 0;
+          const errors = results.filter((x) => x.status === "rejected").map((x) => x.reason);
+          error = errors.find((e) => e?.seconds) || errors[0];
+          if (!error) size = Math.min(BATCH, size + 1); // نرجع للسرعة تدريجياً
+          if (!stopped) background(`انجدولت ${added()} من ${job.total} رسالة`);
+        }
+        if (!error) {
+          job.filling = false; // امتلأت الـ 100 أو اكتمل الجدول
+          save();
+          break;
         }
       } catch (e) {
         error = e;
       }
-      if (!error) break;
-      if (!canRetry(error)) {
+      if (stopped) return;
+      if (codeOf(error) === "SCHEDULE_TOO_MUCH") {
+        job.filling = false;
+        save();
+        break;
+      }
+      if (error.seconds) {
+        size = Math.max(1, Math.floor(size / 2)); // نخفف السرعة
+        if (error.seconds > 300) {
+          retryAt = nowSec() + error.seconds;
+          status(`${explain(error)} نكمل وحدنا بعدها.`, true);
+          return;
+        }
+        await countdown(error.seconds + 1, "التليجرام طلب الانتظار.");
+      } else if (OFFLINE.includes(codeOf(error))) {
+        if (++tries > MAX_TRIES) {
+          status("انقطع الاتصال. تأكد من الـ VPN أو البروكسي، ونحاول وحدنا بعد دقيقتين.", true);
+          return;
+        }
+        await countdown(Math.min(5 * tries, 30), "انقطع الاتصال.");
+      } else {
         jobs.clear();
         throw error;
       }
-      if (error.seconds <= 60) { // انتظار قصير طلبه التليجرام
-        status(`التليجرام طلب الانتظار ${error.seconds} ثانية، ونكمل وحدنا.`);
-        await pause((error.seconds + 1) * 1000);
-        continue;
-      }
-      retryAt = nowSec() + (error.seconds || 0);
-      status(`${explain(error)} نحاول وحدنا بعد شوية.`, true);
-      return;
     }
+    if (stopped) return;
     if (remaining(job)) {
-      background(`باقي ${remaining(job)} رسالة، آخر وحدة مجدولة ${time(job.last)}`);
-      status("الجدولة مستمرة بالخلفية. تكدر تقفل الشاشة.");
+      background(`انجدولت ${added()} من ${job.total}، آخر وحدة ${time(job.last)}`);
+      status(`امتلأت الـ 100 ✓ باقي ${remaining(job)}، ونضيفها وحدنا لما ينزل العدد إلى ${REFILL_AT}.`);
     } else {
       jobs.clear();
       status(`تمت جدولة ${job.total} رسالة. تكدر تسد التطبيق.`);
@@ -341,6 +393,29 @@ function continueJob() {
 }
 window.onTick = continueJob;
 setInterval(continueJob, 120_000);
+
+$("reload").onclick = async () => {
+  if ($("home").hidden) return location.reload();
+  if (busy) return;
+  status("جاري التحديث…");
+  let failure;
+  await work(async () => {
+    try {
+      groups = await withTimeout(tg.groups(), CALL);
+      showGroups();
+    } catch (e) {
+      failure = e;
+    }
+  });
+  if (OFFLINE.includes(codeOf(failure))) {
+    tg.reset?.();
+    return location.reload();
+  }
+  if (failure) return status(explain(failure), true);
+  if ($("status").textContent === "جاري التحديث…") status("تم التحديث ✓");
+  retryAt = 0;
+  continueJob();
+};
 
 $("composer").onsubmit = (e) => {
   e.preventDefault();
@@ -355,6 +430,7 @@ $("composer").onsubmit = (e) => {
 $("addMessage").onclick = () => addMessage().focus();
 addMessage();
 $("jobStop").onclick = () => {
+  stopped = true;
   jobs.clear();
   status("توقفت الإضافة. الرسائل المجدولة تبقى، وتكدر تحذفها من القائمة.");
   render();

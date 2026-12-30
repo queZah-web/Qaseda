@@ -12,6 +12,7 @@ export async function connect({ apiId, apiHash, session }) {
   client = new TelegramClient(new StringSession(session || ""), apiId, apiHash, {
     connectionRetries: 5,
     useWSS: true,
+    floodSleepThreshold: 0, // نحن نعرض الانتظار للمستخدم
     deviceModel: "Qaseda",
     ...(window.QasedaNative?.usesMtProxy()
       ? { connection: NativeConnection, networkSocket: NativeSocket }
@@ -58,9 +59,11 @@ export async function scheduled(group) {
     .sort((a, b) => a.when - b.when);
 }
 
-export const schedule = (group, { when, text }) =>
-  // parseMode: false حتى تبقى الأوامر كما هي (مثل /my_command_)
-  client.sendMessage(group.peer, { message: text, schedule: when, parseMode: false });
+// نص خام بدون تنسيق، حتى تبقى الرسالة كما هي (مثل /my_command_)
+export const schedule = (group, { when, text, id }) =>
+  client.invoke(new Api.messages.SendMessage({
+    peer: group.peer, message: text, scheduleDate: when, randomId: bigInt(id),
+  }));
 
 export const remove = (group, ids) =>
   client.invoke(new Api.messages.DeleteScheduledMessages({ peer: group.peer, id: ids }));

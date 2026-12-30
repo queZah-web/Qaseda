@@ -101,23 +101,23 @@ export const groups = () =>
     return list.filter(Boolean);
   });
 
-export const scheduled = (group) =>
-  call(async (m, peer) => {
-    const ids = (await m.appMessagesManager.getScheduledMessages(peer)) || [];
-    const list = await Promise.all(ids.map((id) => m.appMessagesManager.getScheduledMessageByPeer(peer, id)));
-    return list
-      .filter((x) => x && !x.pFlags?.is_outgoing)
-      .map((x) => ({ id: x.mid, when: x.date, text: x.message || "[وسائط]" }))
-      .sort((a, b) => a.when - b.when);
-  }, group.peer);
+// نستدعي التليجرام مباشرة عبر الموقع بدل sendText، لأنها تنتظر بصمت إذا طلب التليجرام الانتظار.
+// floodMaxTimeout: 0 يرجع لنا مدة الانتظار فوراً.
+const api = (group, method, params) =>
+  call(async (m, peerId, method, params) => {
+    const peer = await m.appPeersManager.getInputPeerById(peerId);
+    const r = await m.apiManager.invokeApi(method, { peer, ...params }, { floodMaxTimeout: 0 });
+    return (r?.messages || []).map((x) => ({ id: x.id, when: x.date, text: x.message || "[وسائط]" }));
+  }, group.peer, method, params);
 
-export const schedule = (group, { when, text }) =>
-  // noMarkdown حتى تبقى الأوامر كما هي، و forceOrdinary حتى لا تُعامل كأمر مؤقت لبوت
-  call(async (m, peerId, text, scheduleDate) => {
-    await m.appMessagesManager.sendText({ peerId, text, scheduleDate, noMarkdown: true, forceOrdinary: true });
-  }, group.peer, text, when);
+export const scheduled = async (group) =>
+  (await api(group, "messages.getScheduledHistory", { hash: "0" })).sort((a, b) => a.when - b.when);
+
+export const schedule = (group, { when, text, id }) =>
+  api(group, "messages.sendMessage", { message: text, random_id: id, schedule_date: when });
 
 export const remove = (group, ids) =>
-  call(async (m, peer, ids) => {
-    await m.appMessagesManager.deleteScheduledMessages(peer, ids);
-  }, group.peer, ids);
+  api(group, "messages.deleteScheduledMessages", { id: ids });
+
+/** يعيد تحميل الموقع إذا علق اتصاله. */
+export const reset = () => window.QasedaNative.siteReload?.();
