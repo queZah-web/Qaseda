@@ -84,7 +84,8 @@ final class FilesView extends LinearLayout {
             }));
             actions.addView(use);
             actions.addView(delete);
-            LinearLayout row = ui.row(list, p.name, describe(p.buttons(), p.rounds()), actions, -2);
+            LinearLayout row = ui.row(list, p.name, describe(p.buttons(), p.rounds())
+                    + (p.numbers() > 0 ? " · الأرقام " + p.numbers() : ""), actions, -2);
             if (p.name.equals(prefs.profile())) {
                 ((TextView) ((LinearLayout) row.getChildAt(0)).getChildAt(0)).setTextColor(Ui.CHAMPAGNE);
             }
@@ -107,7 +108,7 @@ final class FilesView extends LinearLayout {
         String n = name.getText().toString().trim();
         if (n.isEmpty()) {
             toast("اكتب اسم الملف أولاً");
-        } else if (prefs.steps().isEmpty()) {
+        } else if (prefs.steps().isEmpty() && (prefs.mode() != Prefs.NUMBERS || prefs.rules().isEmpty())) {
             toast("لا توجد أزرار لحفظها. أضف زراً من اللوحة العائمة أولاً");
         } else if (Profiles.named(getContext(), n) == null) {
             write(n);

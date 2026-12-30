@@ -29,6 +29,10 @@ final class Profiles {
             return steps(data.optJSONArray("steps")).size();
         }
 
+        int numbers() {
+            return data.optBoolean("numbers") ? Rule.list(data.optJSONArray("rules")).size() : 0;
+        }
+
         int rounds() {
             return data.optInt("rounds");
         }
@@ -66,7 +70,12 @@ final class Profiles {
                     .put("interval", prefs.interval())
                     .put("limit", prefs.limit())
                     .put("rounds", prefs.rounds())
-                    .put("steps", json(prefs.steps())).toString();
+                    .put("steps", json(prefs.steps()))
+                    .put("numbers", prefs.mode() == Prefs.NUMBERS)
+                    .put("anyNumber", prefs.anyNumber())
+                    .put("readTime", prefs.readTime())
+                    .put("rules", Rule.json(prefs.rules()))
+                    .put("search", json(prefs.search())).toString();
             // Write aside first, so a failure never damages the saved file.
             File tmp = new File(dir(c), "new.tmp");
             Files.write(tmp.toPath(), text.getBytes(StandardCharsets.UTF_8));
@@ -84,7 +93,14 @@ final class Profiles {
         prefs.limit(Math.max(0, p.data.optInt("limit")));
         prefs.rounds(Math.max(0, p.data.optInt("rounds")));
         prefs.steps(steps(p.data.optJSONArray("steps")));
-        prefs.imageMode(false);
+        boolean numbers = p.data.optBoolean("numbers");
+        prefs.mode(numbers ? Prefs.NUMBERS : Prefs.POINTS);
+        if (numbers) {
+            prefs.anyNumber(p.data.optBoolean("anyNumber"));
+            prefs.readTime(clamp(p.data.optInt("readTime", 3000), 0, Step.MAX_INTERVAL));
+            prefs.rules(Rule.list(p.data.optJSONArray("rules")));
+            prefs.search(steps(p.data.optJSONArray("search")));
+        }
         prefs.profile(p.name);
     }
 

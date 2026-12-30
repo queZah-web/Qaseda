@@ -10,6 +10,7 @@ import org.json.JSONException;
 /** User settings. */
 final class Prefs {
     static final int MIN_INTERVAL = 10, MAX_INTERVAL = 5000;
+    static final int POINTS = 0, IMAGE = 1, NUMBERS = 2;
     private final SharedPreferences p;
 
     Prefs(Context c) {
@@ -32,8 +33,36 @@ final class Prefs {
     int limit() { return p.getInt("limit", 0); }
     void limit(int v) { p.edit().putInt("limit", v).apply(); }
 
-    boolean imageMode() { return p.getBoolean("imageMode", false); }
-    void imageMode(boolean v) { p.edit().putBoolean("imageMode", v).apply(); }
+    /** What starts the clicks: nothing, an image, or numbers that are high enough. */
+    int mode() { return p.getInt("mode", p.getBoolean("imageMode", false) ? IMAGE : POINTS); }
+    void mode(int v) { p.edit().putInt("mode", v).apply(); }
+
+    /** Whether one number that is high enough will do, instead of all of them. */
+    boolean anyNumber() { return p.getBoolean("anyNumber", false); }
+    void anyNumber(boolean v) { p.edit().putBoolean("anyNumber", v).apply(); }
+
+    /** Milliseconds to keep trying to read the numbers before searching on. */
+    int readTime() { return p.getInt("readTime", 3000); }
+    void readTime(int v) { p.edit().putInt("readTime", v).apply(); }
+
+    List<Rule> rules() {
+        try {
+            return Rule.list(new JSONArray(p.getString("rules", "[]")));
+        } catch (JSONException e) {
+            return new ArrayList<>();
+        }
+    }
+    void rules(List<Rule> v) { p.edit().putString("rules", Rule.json(v).toString()).apply(); }
+
+    /** Buttons pressed to look further while the numbers are too low. */
+    List<Step> search() {
+        try {
+            return Profiles.steps(new JSONArray(p.getString("search", "[]")));
+        } catch (JSONException e) {
+            return new ArrayList<>();
+        }
+    }
+    void search(List<Step> v) { p.edit().putString("search", Profiles.json(v).toString()).apply(); }
 
     boolean panelVisible() { return p.getBoolean("panel", true); }
     void panelVisible(boolean v) { p.edit().putBoolean("panel", v).apply(); }

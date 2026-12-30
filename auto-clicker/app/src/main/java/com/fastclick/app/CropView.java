@@ -17,8 +17,8 @@ import android.widget.TextView;
 @SuppressLint("ViewConstructor")
 final class CropView extends FrameLayout {
     interface Listener {
-        /** Receives the chosen part, or null when cancelled. */
-        void done(Bitmap part);
+        /** Receives the chosen part of the screenshot, or null when cancelled. */
+        void done(Rect box);
     }
 
     private final Bitmap shot;
@@ -31,7 +31,7 @@ final class CropView extends FrameLayout {
     private int x0, y0;
     private Rect box;
 
-    CropView(Context c, Bitmap shot, Listener listener) {
+    CropView(Context c, Bitmap shot, String what, Listener listener) {
         super(c);
         this.shot = shot;
         setWillNotDraw(false);
@@ -46,13 +46,12 @@ final class CropView extends FrameLayout {
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         bar.setBackground(ui.surface(0xF5111317, 28));
         bar.setPaddingRelative(ui.dp(20), ui.dp(8), ui.dp(8), ui.dp(8));
-        hint = ui.text("اسحب إصبعك حول الصورة", 14, Ui.REGULAR, Ui.ALABASTER);
+        hint = ui.text("اسحب إصبعك حول " + what, 14, Ui.REGULAR, Ui.ALABASTER);
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -2, 1);
         wide.setMarginEnd(ui.dp(8));
         bar.addView(hint, wide);
         bar.addView(ui.quiet("إلغاء", v -> listener.done(null)));
-        save = ui.primary("حفظ", v -> listener.done(
-                Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height())));
+        save = ui.primary("حفظ", v -> listener.done(new Rect(box)));
         save.setMinHeight(ui.dp(48));
         save.setMinWidth(ui.dp(80));
         enable(false);
@@ -121,7 +120,7 @@ final class CropView extends FrameLayout {
                 Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height())))) {
             hint.setText("هذه المنطقة لون واحد، اختر جزءاً فيه تفاصيل");
         } else {
-            hint.setText("احفظ الصورة أو ارسم المربع من جديد");
+            hint.setText("احفظ أو ارسم المربع من جديد");
             ok = true;
         }
         enable(ok);

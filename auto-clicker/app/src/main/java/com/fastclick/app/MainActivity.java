@@ -30,7 +30,7 @@ import java.util.function.IntFunction;
 public class MainActivity extends Activity {
     private static final int[] ICONS =
             {R.drawable.ic_dial, R.drawable.ic_files, R.drawable.ic_image, R.drawable.ic_guide};
-    private static final String[] NAMES = {"الرئيسية", "الضغطات", "الصور", "الدليل"};
+    private static final String[] NAMES = {"الرئيسية", "الضغطات", "التعرّف", "الدليل"};
 
     private Ui ui;
     private Prefs prefs;
@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
     private TextView state, detail, enable, locked, start, hide;
     private DialView dial;
     private FilesView files;
-    private LinearLayout images;
+    private LinearLayout images, numbers;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -140,6 +140,19 @@ public class MainActivity extends Activity {
 
     private void pictures() {
         LinearLayout p = screen(2, NAMES[2]);
+        p.addView(ui.label("الأرقام"), Ui.wide(ui.dp(32)));
+        TextView which = ui.secondary(prefs.anyNumber() ? "أي رقم" : "كل الأرقام", null);
+        which.setOnClickListener(v -> {
+            prefs.anyNumber(!prefs.anyNumber());
+            which.setText(prefs.anyNumber() ? "أي رقم" : "كل الأرقام");
+        });
+        ui.row(p, "متى يبدأ العمل", "عندما يصل للحد الأدنى", which, ui.dp(128));
+        p.addView(ui.divider());
+        ui.number(p, "مهلة القراءة", "مللي ثانية قبل اعتبار الأرقام غير موجودة", "" + prefs.readTime(),
+                v -> prefs.readTime(Math.min(v, Step.MAX_INTERVAL)));
+        numbers = ui.column();
+        p.addView(numbers, Ui.wide(ui.dp(12)));
+        p.addView(ui.label("الصور"), Ui.wide(ui.dp(32)));
         slider(p, "دقة التطابق", "الأعلى أدق، والأقل يتسامح مع الاختلاف", 38, prefs.similarity() - 60,
                 v -> prefs.similarity(v + 60), v -> (v + 60) + "%");
         slider(p, "إعادة الضغط", "الانتظار قبل الضغط على نفس المكان", 99, prefs.imageWait() / 50 - 1,
@@ -156,6 +169,7 @@ public class MainActivity extends Activity {
                 {"تعديل زر", "اضغط على الدائرة لتغيير سرعتها وعدد ضغطاتها والانتظار بعدها ومكانها."},
                 {"ملفات", "احفظ ترتيب الأزرار باسم، وافتحه متى شئت من «ملفات»."},
                 {"صور", "حوّل الوضع إلى «صورة»، واضغط «إضافة»، وارسم مربعاً حول الصورة. بعد «تشغيل» يضغط عليها كلما ظهرت."},
+                {"أرقام", "حوّل الوضع إلى «أرقام». اضغط «حدد رقم» وارسم مربعاً حول الرقم، واكتب الحد الأدنى. ثم أضف «زر بحث» وضعه على زر التالي. وأضف «زر عمل» لما يُضغط بعد العثور عليها."},
                 {"إيقاف فوري", "زر «إيقاف» في اللوحة، أو زر خفض الصوت."}};
         for (int i = 0; i < parts.length; i++) {
             LinearLayout r = new LinearLayout(this);
@@ -301,7 +315,24 @@ public class MainActivity extends Activity {
         start.setVisibility(on ? View.VISIBLE : View.GONE);
         hide.setVisibility(on && shown ? View.VISIBLE : View.GONE);
         dial.interval(prefs.interval());
+        showNumbers();
         showImages();
+    }
+
+    private void showNumbers() {
+        numbers.removeAllViews();
+        List<Rule> all = prefs.rules();
+        if (all.isEmpty()) {
+            numbers.addView(ui.text("لا توجد أرقام بعد. حوّل اللوحة العائمة إلى وضع «أرقام» واضغط «حدد رقم».",
+                    14, Ui.REGULAR, Ui.PEWTER));
+        }
+        for (int i = 0; i < all.size(); i++) {
+            int n = i;
+            if (i > 0) numbers.addView(ui.divider());
+            ui.row(numbers, "الرقم " + (i + 1), Numbers.show(all.get(i).min) + " فأكثر",
+                    ui.secondary("تعديل", v -> startActivity(new Intent(this, NumberActivity.class)
+                            .putExtra(NumberActivity.INDEX, n))), -2);
+        }
     }
 
     private void showImages() {

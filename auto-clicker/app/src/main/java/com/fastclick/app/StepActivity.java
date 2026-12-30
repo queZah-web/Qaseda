@@ -9,13 +9,15 @@ import java.util.List;
 
 /** Edits one button: position, clicks, speed, and the wait before the next button. */
 public class StepActivity extends DialogActivity {
-    static final String INDEX = "index";
+    static final String INDEX = "index", SEARCH = "search";
+    private boolean search;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Prefs prefs = new Prefs(this);
-        List<Step> steps = prefs.steps();
+        search = getIntent().getBooleanExtra(SEARCH, false);
+        List<Step> steps = search ? prefs.search() : prefs.steps();
         int i = getIntent().getIntExtra(INDEX, -1);
         if (i < 0 || i >= steps.size()) {
             finish();
@@ -23,17 +25,18 @@ public class StepActivity extends DialogActivity {
         }
         Step s = steps.get(i);
         Point screen = CaptureService.screenSize(this);
-        title("الزر " + (i + 1));
+        title((search ? "زر البحث " : "الزر ") + (i + 1));
 
         LinearLayout f = ui.column();
         page.addView(f, Ui.wide(ui.dp(12)));
-        EditText count = ui.number(f, "عدد الضغطات", "في كل دورة", "" + s.count, null);
+        EditText count = ui.number(f, "عدد الضغطات", search ? "في كل بحث" : "في كل دورة", "" + s.count, null);
         f.addView(ui.divider());
         EditText interval = ui.number(f, "السرعة", "مللي ثانية بين الضغطات. الأقل أسرع، وفارغ = السرعة العامة",
                 s.interval == 0 ? "" : "" + s.interval, null);
         interval.setHint("" + prefs.interval());
         f.addView(ui.divider());
-        EditText wait = ui.number(f, "الانتظار بعده", "مللي ثانية قبل الزر التالي. 1000 = ثانية", "" + s.wait, null);
+        EditText wait = ui.number(f, "الانتظار بعده", search ? "حتى تظهر الأرقام الجديدة. 1000 = ثانية"
+                : "مللي ثانية قبل الزر التالي. 1000 = ثانية", "" + s.wait, null);
         f.addView(ui.divider());
         EditText x = ui.number(f, "المكان الأفقي", "من يسار الشاشة", "" + s.x, null);
         f.addView(ui.divider());
@@ -60,7 +63,7 @@ public class StepActivity extends DialogActivity {
     }
 
     private void store(Prefs prefs, List<Step> steps) {
-        prefs.steps(steps);
+        if (search) prefs.search(steps); else prefs.steps(steps);
         if (ClickService.instance != null) ClickService.instance.reload();
         finish();
     }
