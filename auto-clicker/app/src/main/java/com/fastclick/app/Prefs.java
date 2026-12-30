@@ -2,9 +2,10 @@ package com.fastclick.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Point;
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 /** User settings. */
 final class Prefs {
@@ -37,19 +38,34 @@ final class Prefs {
     boolean panelVisible() { return p.getBoolean("panel", true); }
     void panelVisible(boolean v) { p.edit().putBoolean("panel", v).apply(); }
 
-    List<Point> points() {
-        List<Point> out = new ArrayList<>();
+    /** How many times the whole sequence is repeated; 0 means until stopped. */
+    int rounds() { return p.getInt("rounds", 0); }
+    void rounds(int v) { p.edit().putInt("rounds", v).apply(); }
+
+    /** Name of the file that was saved or opened last. */
+    String profile() { return p.getString("profile", ""); }
+    void profile(String v) { p.edit().putString("profile", v).apply(); }
+
+    List<Step> steps() {
+        String s = p.getString("steps", null);
+        if (s == null) return oldPoints();
+        try {
+            return Profiles.steps(new JSONArray(s));
+        } catch (JSONException e) {
+            return new ArrayList<>();
+        }
+    }
+
+    void steps(List<Step> v) { p.edit().putString("steps", Profiles.json(v).toString()).apply(); }
+
+    /** Points saved by versions before 1.2. */
+    private List<Step> oldPoints() {
+        List<Step> out = new ArrayList<>();
         for (String s : p.getString("points", "").split(";")) {
             if (s.isEmpty()) continue;
             String[] xy = s.split(",");
-            out.add(new Point(Integer.parseInt(xy[0]), Integer.parseInt(xy[1])));
+            out.add(new Step(Integer.parseInt(xy[0]), Integer.parseInt(xy[1])));
         }
         return out;
-    }
-
-    void points(List<Point> list) {
-        StringBuilder b = new StringBuilder();
-        for (Point q : list) b.append(q.x).append(',').append(q.y).append(';');
-        p.edit().putString("points", b.toString()).apply();
     }
 }

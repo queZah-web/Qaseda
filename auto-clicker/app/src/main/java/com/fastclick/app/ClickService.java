@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.WindowManager.LayoutParams;
 import android.view.accessibility.AccessibilityEvent;
@@ -28,6 +29,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.fastclick.app.Sequence.Tap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,6 +37,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 
 /** The floating panel, the click targets, and the engine that performs the clicks. */
 public class ClickService extends AccessibilityService {
@@ -42,9 +45,11 @@ public class ClickService extends AccessibilityService {
     /** Lets an open settings screen know that the service has just been enabled. */
     static Runnable onConnected;
 
-    private static final int BATCH_MS = 100, IDLE_MS = 100, WATCHDOG_MS = 3000;
+    private static final int BATCH_MS = 100, IDLE_MS = 100, WATCHDOG_MS = 3000, CANCELLED = -1;
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** The buttons to click, and their circles on the screen, in the same order. */
+    private final List<Step> steps = new ArrayList<>();
     private final List<TextView> targets = new ArrayList<>();
     private Handler scanner;
     private HandlerThread scanThread;
@@ -54,13 +59,15 @@ public class ClickService extends AccessibilityService {
 
     private LinearLayout panel;
     private TextView handle;
-    private LinearLayout play, mode, add, remove, settings, close;
+    private LinearLayout play, mode, add, remove, files, settings, close;
     private CropView crop;
+    private boolean covered;
 
     /** Changes on every start and stop, so callbacks from an older run are ignored. */
     private volatile int run;
     private volatile boolean running;
-    private int clicks, nextPoint;
+    private int clicks;
+    private String progress = "";
     /** Time spent recognising images in this run, shown to the user when it stops. */
     private volatile long scanNanos;
     private volatile int scans;
@@ -77,8 +84,7 @@ public class ClickService extends AccessibilityService {
         scanThread.start();
         scanner = new Handler(scanThread.getLooper());
         buildPanel();
-        for (Point p : prefs.points()) addTarget(p.x, p.y);
-        refresh();
+        reload();
         if (onConnected != null) onConnected.run();
     }
 
@@ -87,8 +93,7 @@ public class ClickService extends AccessibilityService {
         stop(null);
         instance = null;
         closeCrop();
-        for (View t : targets) wm.removeView(t);
-        targets.clear();
+        clearTargets();
         if (panel != null) wm.removeView(panel);
         panel = null;
         if (scanThread != null) scanThread.quitSafely();
@@ -113,7 +118,12 @@ public class ClickService extends AccessibilityService {
             buildPanel();
         }
         Point s = CaptureService.screenSize(this);
-        for (View t : targets) moveInside(t, s);
+        for (int i = 0; i < targets.size(); i++) {
+            LayoutParams p = (LayoutParams) targets.get(i).getLayoutParams();
+            p.x = steps.get(i).x - p.width / 2;
+            p.y = steps.get(i).y - p.height / 2;
+            moveInside(targets.get(i), s);
+        }
         moveInside(panel, s);
         refresh();
     }
@@ -165,7 +175,8 @@ public class ClickService extends AccessibilityService {
         handle.setGravity(Gravity.CENTER);
         handle.setTextColor(0xFFB8C2D3);
         handle.setTextSize(12);
-        panel.addView(handle, new LinearLayout.LayoutParams(dp(52), dp(28)));
+        handle.setMinHeight(dp(28));
+        panel.addView(handle, new LinearLayout.LayoutParams(dp(52), -2));
         play = button(R.drawable.ic_play, "تشغيل", null);
         // React on touch-down: very fast clicks can cancel a finger's touch before it lifts.
         play.setOnTouchListener((v, e) -> {
@@ -185,20 +196,25 @@ public class ClickService extends AccessibilityService {
             } else {
                 Point s = CaptureService.screenSize(this);
                 int shift = targets.size() % 5 * dp(56);
-                addTarget(s.x / 2, s.y / 3 + shift);
-                savePoints();
+                steps.add(new Step(s.x / 2, s.y / 3 + shift));
+                addTarget(steps.size() - 1);
+                prefs.steps(steps);
+                if (steps.size() == 1) toast("اسحب الدائرة لنقلها، واضغط عليها لتعديل إعداداتها");
             }
         });
         remove = button(R.drawable.ic_remove, "حذف", v -> {
             if (targets.isEmpty()) return;
             wm.removeView(targets.remove(targets.size() - 1));
-            savePoints();
+            steps.remove(steps.size() - 1);
+            prefs.steps(steps);
         });
+        files = button(R.drawable.ic_files, "ملفات", v -> startActivity(
+                new Intent(this, FilesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         settings = button(R.drawable.ic_settings, "إعدادات", v -> startActivity(
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         close = button(R.drawable.ic_close, "إخفاء", v -> showPanel(false));
         LayoutParams p = overlay(-2, -2, dp(8), dp(140));
-        makeDraggable(handle, panel, p, () -> {});
+        makeDraggable(handle, panel, p, () -> {}, () -> {});
         // The panel grows back when clicking stops; keep all of its buttons reachable.
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
@@ -225,7 +241,7 @@ public class ClickService extends AccessibilityService {
         b.addView(t, new LinearLayout.LayoutParams(-1, -2));
         b.setContentDescription(label);
         b.setOnClickListener(click);
-        panel.addView(b, new LinearLayout.LayoutParams(dp(52), dp(48)));
+        panel.addView(b, new LinearLayout.LayoutParams(dp(52), dp(44)));
         return b;
     }
 
@@ -239,7 +255,7 @@ public class ClickService extends AccessibilityService {
     /** Brings every overlay in line with the current state. */
     private void refresh() {
         if (panel == null) return;
-        boolean image = prefs.imageMode(), show = prefs.panelVisible() && crop == null;
+        boolean image = prefs.imageMode(), show = prefs.panelVisible() && crop == null && !covered;
         panel.setVisibility(show ? View.VISIBLE : View.GONE);
         look(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل",
                 running ? 0xFFFF6B6B : 0xFF22C58B);
@@ -247,7 +263,8 @@ public class ClickService extends AccessibilityService {
         int idle = running ? View.GONE : View.VISIBLE;
         for (View b : new View[] {mode, add, settings, close}) b.setVisibility(idle);
         remove.setVisibility(running || image ? View.GONE : View.VISIBLE);
-        handle.setText(running ? String.valueOf(clicks) : "• • •");
+        files.setVisibility(running || image ? View.GONE : View.VISIBLE);
+        handle.setText(running ? clicks + progress : "• • •");
         for (TextView t : targets) {
             t.setVisibility(show && !image ? View.VISIBLE : View.GONE);
             t.setAlpha(running ? 0.35f : 1);
@@ -267,19 +284,49 @@ public class ClickService extends AccessibilityService {
         refresh();
     }
 
+    /** Hides the overlays while one of this app's dialogs is open. */
+    void coveredByDialog(boolean on) {
+        if (on) stop(null);
+        covered = on;
+        refresh();
+    }
+
+    /** Shows the buttons as they are stored now. */
+    void reload() {
+        if (panel == null) return;
+        stop(null);
+        clearTargets();
+        steps.addAll(prefs.steps());
+        for (int i = 0; i < steps.size(); i++) addTarget(i);
+        refresh();
+    }
+
+    private void clearTargets() {
+        for (View t : targets) wm.removeView(t);
+        targets.clear();
+        steps.clear();
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private void makeDraggable(View grip, View window, LayoutParams p, Runnable moved) {
-        float[] from = new float[2];
+    private void makeDraggable(View grip, View window, LayoutParams p, Runnable moved, Runnable tapped) {
+        float[] from = new float[2], down = new float[2];
+        boolean[] dragging = new boolean[1];
+        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         grip.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 from[0] = p.x - e.getRawX();
                 from[1] = p.y - e.getRawY();
+                down[0] = e.getRawX();
+                down[1] = e.getRawY();
+                dragging[0] = false;
             } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                if (Math.hypot(e.getRawX() - down[0], e.getRawY() - down[1]) > slop) dragging[0] = true;
+                if (!dragging[0]) return true;
                 p.x = Math.round(from[0] + e.getRawX());
                 p.y = Math.round(from[1] + e.getRawY());
                 moveInside(window, CaptureService.screenSize(this));
             } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                moved.run();
+                (dragging[0] ? moved : tapped).run();
             }
             return true;
         });
@@ -299,9 +346,10 @@ public class ClickService extends AccessibilityService {
         wm.updateViewLayout(window, p);
     }
 
-    private void addTarget(int cx, int cy) {
+    private void addTarget(int i) {
+        Step s = steps.get(i);
         TextView t = new TextView(this);
-        t.setText(String.valueOf(targets.size() + 1));
+        t.setText(String.valueOf(i + 1));
         t.setTextColor(Color.WHITE);
         t.setTextSize(16);
         t.setGravity(Gravity.CENTER);
@@ -312,19 +360,15 @@ public class ClickService extends AccessibilityService {
         g.setStroke(dp(2), 0xFF22C58B);
         t.setBackground(g);
         int size = dp(46);
-        LayoutParams p = overlay(size, size, cx - size / 2, cy - size / 2);
-        makeDraggable(t, t, p, this::savePoints);
+        LayoutParams p = overlay(size, size, s.x - size / 2, s.y - size / 2);
+        makeDraggable(t, t, p, () -> {
+            s.x = p.x + size / 2;
+            s.y = p.y + size / 2;
+            prefs.steps(steps);
+        }, () -> startActivity(new Intent(this, StepActivity.class)
+                .putExtra(StepActivity.INDEX, i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         targets.add(t);
         wm.addView(t, p);
-    }
-
-    private void savePoints() {
-        List<Point> out = new ArrayList<>();
-        for (View t : targets) {
-            LayoutParams p = (LayoutParams) t.getLayoutParams();
-            out.add(new Point(p.x + p.width / 2, p.y + p.height / 2));
-        }
-        prefs.points(out);
     }
 
     private void toast(String s) {
@@ -391,24 +435,24 @@ public class ClickService extends AccessibilityService {
             });
             return;
         }
-        List<Point> points = new ArrayList<>();
-        for (View t : targets) {
-            int[] at = new int[2];
-            t.getLocationOnScreen(at);
-            points.add(new Point(at[0] + t.getWidth() / 2, at[1] + t.getHeight() / 2));
-        }
-        if (points.isEmpty()) {
+        if (steps.isEmpty()) {
             toast("أضف نقطة أولاً بزر الإضافة");
             return;
         }
+        if (steps.stream().allMatch(s -> onPanel(new Point(s.x, s.y)))) {
+            toast("أبعد اللوحة عن النقاط");
+            return;
+        }
         int id = begin();
+        Sequence q = new Sequence(new ArrayList<>(steps), prefs.rounds(), prefs.interval());
         // Give the targets a moment to become transparent to touches.
-        main.postDelayed(() -> clickPoints(id, points), 150);
+        main.postDelayed(() -> clickNext(id, q), 150);
     }
 
     private int begin() {
         running = true;
-        clicks = nextPoint = scans = 0;
+        clicks = scans = 0;
+        progress = "";
         scanNanos = 0;
         refresh();
         return ++run;
@@ -425,22 +469,33 @@ public class ClickService extends AccessibilityService {
         else if (speed != null) toast(speed);
     }
 
-    private void clickPoints(int id, List<Point> points) {
+    private void clickNext(int id, Sequence q) {
         if (id != run) return;
-        int interval = prefs.interval();
-        int n = Math.max(1, Math.min(GestureDescription.getMaxStrokeCount(), BATCH_MS / interval));
-        List<Point> batch = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            Point p = points.get(nextPoint++ % points.size());
-            if (!onPanel(p)) batch.add(p);
-        }
-        if (batch.isEmpty()) {
-            if (points.stream().allMatch(this::onPanel)) stop("أبعد اللوحة عن النقاط");
-            else main.post(() -> clickPoints(id, points));
+        if (q.finished()) {
+            stop("اكتملت الدورات: " + q.round());
             return;
         }
-        long due = SystemClock.uptimeMillis() + (long) batch.size() * interval;
-        tap(id, batch, interval, () -> main.postAtTime(() -> clickPoints(id, points), due));
+        progress = "\n↻ " + q.round() + (prefs.rounds() > 0 ? "/" + prefs.rounds() : "");
+        handle.setText(clicks + progress);
+        long now = SystemClock.uptimeMillis();
+        List<Tap> taps = q.next(BATCH_MS, GestureDescription.getMaxStrokeCount());
+        taps.removeIf(t -> onPanel(new Point(t.x, t.y)));
+        // Don't make the user sit through the last button's wait when nothing follows it.
+        long due = q.finished() ? now : now + q.duration();
+        clickBatch(id, taps, () -> main.postAtTime(() -> clickNext(id, q), due));
+    }
+
+    private void clickBatch(int id, List<Tap> taps, Runnable next) {
+        if (id != run) return;
+        if (taps.isEmpty()) {
+            next.run();
+            return;
+        }
+        tap(id, taps, result -> {
+            // A finger on the screen cancels clicks. Repeat a single one so the sequence stays exact.
+            if (result == CANCELLED && taps.size() == 1) main.postDelayed(() -> clickBatch(id, taps, next), 50);
+            else next.run();
+        });
     }
 
     /** Clicks on the panel itself would press its own buttons. */
@@ -450,26 +505,26 @@ public class ClickService extends AccessibilityService {
         return new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight()).contains(p.x, p.y);
     }
 
-    /** Performs the taps in order, spaced by interval, then runs next. Main thread only. */
-    private void tap(int id, List<Point> points, int interval, Runnable next) {
+    /** Performs the taps, then passes on how many were done, or CANCELLED. Main thread only. */
+    private void tap(int id, List<Tap> taps, IntConsumer next) {
         int limit = prefs.limit();
-        List<Point> todo = limit > 0 && points.size() > limit - clicks ? points.subList(0, limit - clicks) : points;
+        List<Tap> todo = limit > 0 && taps.size() > limit - clicks ? taps.subList(0, limit - clicks) : taps;
         GestureDescription.Builder g = new GestureDescription.Builder();
-        int press = Math.max(1, Math.min(40, interval / 2));
-        for (int i = 0; i < todo.size(); i++) {
+        int first = todo.get(0).at;
+        for (Tap t : todo) {
             Path path = new Path();
-            path.moveTo(Math.max(0, todo.get(i).x), Math.max(0, todo.get(i).y));
-            g.addStroke(new GestureDescription.StrokeDescription(path, (long) i * interval, press));
+            path.moveTo(Math.max(0, t.x), Math.max(0, t.y));
+            g.addStroke(new GestureDescription.StrokeDescription(path, t.at - first, t.press));
         }
         boolean[] finished = new boolean[1];
-        java.util.function.IntConsumer end = done -> {
+        IntConsumer end = result -> {
             if (finished[0]) return;
             finished[0] = true;
             if (id != run) return;
-            clicks += done;
-            handle.setText(String.valueOf(clicks));
+            clicks += Math.max(0, result);
+            handle.setText(clicks + progress);
             if (limit > 0 && clicks >= limit) stop("اكتمل العدد: " + clicks);
-            else next.run();
+            else next.accept(result);
         };
         boolean sent = dispatchGesture(g.build(), new GestureResultCallback() {
             @Override
@@ -479,7 +534,7 @@ public class ClickService extends AccessibilityService {
 
             @Override
             public void onCancelled(GestureDescription d) {
-                end.accept(0); // the user touched the screen; carry on afterwards
+                end.accept(CANCELLED);
             }
         }, main);
         // Some phones occasionally never report back; don't get stuck.
@@ -559,9 +614,8 @@ public class ClickService extends AccessibilityService {
                 done.countDown();
                 return;
             }
-            int before = clicks;
-            tap(id, Collections.singletonList(p), 50, () -> {
-                ok[0] = clicks > before;
+            tap(id, Collections.singletonList(new Tap(p.x, p.y, 0, 25)), result -> {
+                ok[0] = result > 0;
                 done.countDown();
             });
         });

@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -29,11 +30,12 @@ import java.util.function.IntFunction;
 
 /** Setup and settings screen. */
 public class MainActivity extends Activity {
-    private static final int TEXT = 0xFFF2F5FA, MUTED = 0xFFA9B4C6;
+    static final int TEXT = 0xFFF2F5FA, MUTED = 0xFFA9B4C6;
     private Prefs prefs;
     private LinearLayout page, images;
     private TextView status;
     private Button enable, appInfo, panel;
+    private EditText rounds, limit;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -69,33 +71,19 @@ public class MainActivity extends Activity {
             refresh();
         });
 
-        c = card("سرعة النقر");
+        c = card("السرعة العامة");
+        c.addView(text("تُستعمل لكل زر لم تحدد له سرعة خاصة.", 14, MUTED));
         // Logarithmic scale: fine control where it matters, at high speeds.
         double span = Math.log((double) Prefs.MAX_INTERVAL / Prefs.MIN_INTERVAL);
         slider(c, 1000, (int) Math.round(1000 - 1000 * Math.log((double) prefs.interval() / Prefs.MIN_INTERVAL) / span),
                 v -> prefs.interval(speed(v, span)),
                 v -> String.format(Locale.US, "نقرة كل %d مللي ثانية (حوالي %.1f في الثانية)",
                         speed(v, span), 1000.0 / speed(v, span)));
-        c.addView(text("عدد النقرات قبل التوقف (0 = بلا توقف)", 14, MUTED));
-        EditText limit = new EditText(this);
-        limit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        limit.setTextColor(TEXT);
-        limit.setSelectAllOnFocus(true);
-        limit.setText(String.valueOf(prefs.limit()));
-        limit.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int d) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int d) {}
-            @Override
-            public void afterTextChanged(Editable e) {
-                try {
-                    prefs.limit(Integer.parseInt(e.toString()));
-                } catch (NumberFormatException x) {
-                    prefs.limit(0);
-                }
-            }
-        });
-        c.addView(limit);
 
+        c = card("الدورات والملفات");
+        rounds = number(c, "كم مرة تُعاد الضغطات (0 = بلا توقف)", prefs::rounds);
+        limit = number(c, "الحد الأقصى لعدد النقرات كلها (0 = بلا حد)", prefs::limit);
+        button(c, "ملفات الضغطات", v -> startActivity(new Intent(this, FilesActivity.class)));
         c = card("التعرف على الصور");
         slider(c, 38, prefs.similarity() - 60, v -> prefs.similarity(v + 60),
                 v -> "نسبة التطابق المطلوبة: " + (v + 60) + "%");
@@ -107,6 +95,8 @@ public class MainActivity extends Activity {
 
         c = card("طريقة الاستخدام");
         c.addView(text("النقاط: اضغط «إضافة» في اللوحة العائمة، اسحب الدائرة إلى المكان المطلوب، ثم «تشغيل».\n\n"
+                + "تعديل الزر: اضغط على الدائرة لتغيير مكانها وسرعتها وعدد ضغطاتها والانتظار بعدها.\n\n"
+                + "الملفات: اضغط «ملفات» لحفظ الضغطات باسم، أو لاستعمال ملف محفوظ، أو لتحديد عدد الدورات.\n\n"
                 + "الصور: اضغط «نقاط» لتتحول إلى «صورة»، ثم افتح الشاشة التي تظهر فيها الصورة واضغط «إضافة» "
                 + "وارسم مربعاً حولها. اضغط «تشغيل»، وسيضغط التطبيق عليها كلما ظهرت.\n\n"
                 + "للإيقاف: زر «إيقاف» أو زر خفض الصوت.", 14, MUTED));
@@ -121,6 +111,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         ClickService.onConnected = this::refresh;
+        rounds.setText(String.valueOf(prefs.rounds())); // the files window can change these
+        limit.setText(String.valueOf(prefs.limit()));
         refresh();
     }
 
@@ -194,6 +186,25 @@ public class MainActivity extends Activity {
         page.addView(c, p);
         if (title != null) c.addView(text(title, 18, TEXT));
         return c;
+    }
+
+    private EditText number(LinearLayout parent, String label, IntConsumer save) {
+        parent.addView(text(label, 14, MUTED));
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(8)});
+        e.setTextColor(TEXT);
+        e.setSelectAllOnFocus(true);
+        e.setContentDescription(label);
+        e.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int d) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int d) {}
+            @Override public void afterTextChanged(Editable s) {
+                save.accept(DialogActivity.value(e, 0));
+            }
+        });
+        parent.addView(e);
+        return e;
     }
 
     private Button button(LinearLayout parent, String label, View.OnClickListener click) {
