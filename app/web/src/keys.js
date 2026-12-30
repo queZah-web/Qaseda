@@ -33,6 +33,8 @@
       window.qasedaFilled = true;
       type(title, "Qaseda");
       type(short, "qaseda" + Math.floor(1000 + Math.random() * 9000));
+      // الموقع يكتب أنه اختياري، لكنه يطلبه أحياناً
+      type(document.querySelector('[name="app_url"], input[type="url"]'), "https://example.com");
       type(document.querySelector('[name="app_desc"], textarea'), "Personal message scheduler");
       const android = document.querySelector('[name="app_platform"][value="android"]');
       if (android && !android.checked) android.click();

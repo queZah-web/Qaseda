@@ -126,13 +126,13 @@ const pages = {
   "/": '<a href="/apps">API development tools</a>',
   "/auth": '<input id="my_login_phone">',
   "/apps": `<form id="app_create_form"><input name="app_title"><input name="app_shortname">
-    <input type="radio" name="app_platform" value="android"><textarea name="app_desc"></textarea>
+    <input type="radio" name="app_platform" value="android"><input name="app_url"><textarea name="app_desc"></textarea>
     <button type="submit" disabled>Create</button></form>
     <script>
       const seen = {}, form = document.forms[0];
       form.oninput = (e) => {
         seen[e.target.name] = e.target.value;
-        form.querySelector("button").disabled = !(seen.app_title && seen.app_shortname && seen.app_desc);
+        form.querySelector("button").disabled = !(seen.app_title && seen.app_shortname && seen.app_url && seen.app_desc);
       };
     </script>`,
 };
