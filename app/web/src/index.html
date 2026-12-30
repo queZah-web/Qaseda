@@ -43,16 +43,13 @@
 
   <section id="setup" class="card" hidden>
     <h2>تسجيل الدخول</h2>
-    <p>أول مرة فقط، يوصلك كودين داخل التليجرام:</p>
-    <ol>
-      <li>كود لموقع التليجرام الرسمي، حتى يجيب التطبيق مفاتيحك ويمليها وحده.</li>
-      <li>كود لدخول التطبيق.</li>
-    </ol>
-    <button id="fetchKeys" class="primary">ابدأ</button>
+    <p>ادخل بحسابك من صفحة التليجرام الرسمية، برقمك والكود، وترجع هنا وحدك.</p>
+    <button id="webLogin" class="primary">دخول بحسابي</button>
     <details>
-      <summary>عندي المفاتيح وأكتبها بنفسي</summary>
+      <summary>الدخول بالمفاتيح (يشتغل ويا بروكسي MTProto)</summary>
+      <button id="fetchKeys" type="button" class="primary">جيب المفاتيح</button>
       <form id="manual">
-        <p>من <a href="https://my.telegram.org">my.telegram.org</a> ثم API development tools.</p>
+        <p>أو اكتبها بنفسك من <a href="https://my.telegram.org">my.telegram.org</a> ثم API development tools.</p>
         <label for="apiId">api_id</label>
         <input id="apiId" inputmode="numeric" pattern="[0-9]+" dir="ltr" autocomplete="off" required>
         <label for="apiHash">api_hash</label>

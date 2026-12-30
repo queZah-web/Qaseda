@@ -5,10 +5,11 @@
     <string name="share_proxy">إضافة بروكسي</string>
     <string name="retry">إعادة المحاولة</string>
     <string name="vpn_settings">إعدادات الـ VPN</string>
-    <string name="keys_opening">جاري فتح موقع التليجرام…</string>
-    <string name="keys_offline">موقع التليجرام ما انفتح.\nشغّل الـ VPN أو ضيف بروكسي، وارجع اضغط إعادة المحاولة.\n</string>
-    <string name="keys_offline_mtproto">موقع التليجرام ما انفتح.\nبروكسي MTProto ما يفتح المواقع. شغّل الـ VPN لهذه الخطوة فقط، وبعدها يكفيك البروكسي.\n</string>
+    <string name="site_opening">جاري فتح موقع التليجرام…</string>
+    <string name="site_offline">موقع التليجرام ما انفتح.\nشغّل الـ VPN أو ضيف بروكسي، وارجع اضغط إعادة المحاولة.\n</string>
+    <string name="site_offline_mtproto">موقع التليجرام ما انفتح.\nبروكسي MTProto ما يفتح المواقع. شغّل الـ VPN أو استخدم بروكسي SOCKS5، واضغط إعادة المحاولة.\n</string>
     <string name="keys_login">اكتب رقمك مع رمز الدولة، والكود يوصلك داخل التليجرام.</string>
+    <string name="web_login">ادخل برقمك مثل العادة. اضغط Log in by phone number، والكود يوصلك داخل التليجرام.</string>
     <string name="keys_wait">لحظة… إذا ظهر api_id و api_hash وما رجعت وحدك، انسخهم واضغط إلغاء، واكتبهم بنفسك.</string>
     <string name="keys_create">عبّينا النموذج. انزل واضغط Create application.</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">

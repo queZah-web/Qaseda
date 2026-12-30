@@ -24,6 +24,7 @@ await page.route(`${ORIGIN}/**`, (r) =>
 await page.goto(`${ORIGIN}/index.html`);
 await shot("setup");
 await page.evaluate((h) => { window.QasedaNative = { fetchKeys: () => window.onKeys(7, h) }; }, "b".repeat(32));
+await page.click("summary");
 await page.click("#fetchKeys");
 await page.locator("#ask").waitFor();
 assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.account)), { apiId: 7, apiHash: "b".repeat(32) });
@@ -120,6 +121,83 @@ await page.click("#proxyOpen");
 assert(await page.isHidden("#proxyOff"));
 
 assert.deepEqual(errors, []);
+
+// الدخول العادي: Telegram Web وهمي في صفحة ثانية، والواجهة تتحكم به كما في الأندرويد
+{
+  const context = await browser.newContext({ viewport: { width: 380, height: 800 } });
+  const fake = await context.newPage();
+  await fake.setContent(`<script>
+    let items = [], next = 1;
+    const chats = {
+      5: { title: "مجموعة عضو", pFlags: {} },
+      6: { title: "مجموعتي", pFlags: { creator: true } },
+      7: { title: "قديمة", pFlags: {}, migrated_to: {} },
+      8: { title: "مقفولة", pFlags: {} },
+      9: { title: "قناة", pFlags: {} },
+    };
+    var rootScope = { myId: 0, managers: {
+      apiManager: { logOut() { rootScope.myId = 0; } },
+      dialogsStorage: { async getDialogs({ filterId }) {
+        return { isEnd: true, dialogs: (filterId ? [-6] : [100, -5, -7, -8, -9]).map((peerId) => ({ peerId })) };
+      } },
+      appPeersManager: { isAnyGroup: async (id) => id !== -9 },
+      appChatsManager: { getChat: async (id) => chats[id] },
+      appMessagesManager: {
+        canSendToPeer: async (id) => id !== -8,
+        async sendText(o) {
+          if (!o.noMarkdown || !o.forceOrdinary || !(o.scheduleDate > Date.now() / 1000)) throw { type: "BAD" };
+          if (o.text === "/full") throw { type: "SCHEDULE_TOO_MUCH" };
+          items.push({ mid: next++, peer: o.peerId, date: o.scheduleDate, message: o.text, pFlags: {} });
+        },
+        getScheduledMessages: async (p) => items.filter((m) => m.peer === p).map((m) => m.mid),
+        getScheduledMessageByPeer: async (p, id) => items.find((m) => m.mid === id),
+        async deleteScheduledMessages(p, ids) { items = items.filter((m) => !ids.includes(m.mid)); },
+      },
+    } };
+  </script>`);
+  // about:blank بدون تخزين
+  await fake.evaluate(() => Object.defineProperty(window, "localStorage", { value: { getItem: () => null } }));
+  const app = await context.newPage();
+  app.setDefaultTimeout(8000);
+  app.on("pageerror", (e) => errors.push(e.message));
+  app.on("dialog", (d) => d.accept());
+  await app.route(`${ORIGIN}/**`, (r) =>
+    r.fulfill({ path: `dist-mock${new URL(r.request().url()).pathname}` }));
+  const shown = [];
+  await app.exposeFunction("_site", (what) => { shown.push(what); });
+  await app.exposeFunction("_eval", (code) => fake.evaluate((c) => (0, eval)(c) ?? null, code));
+  await app.addInitScript(() => {
+    window.QasedaNative = {
+      proxyLabel: () => "", takeShared: () => "", siteOpen: () => _site("open"),
+      siteShow: () => _site("show"), siteHide: () => _site("hide"),
+      siteEval: (id, code) => _eval(code).then((r) => window.onSite(id, r)),
+    };
+  });
+  await app.goto(`${ORIGIN}/index.html`);
+  await app.click("#webLogin");
+  await app.waitForFunction(() => window.onSiteCancel);
+  while (!shown.includes("show")) await app.waitForTimeout(50);
+  await app.evaluate(() => window.onSiteCancel()); // المستخدم ألغى
+  await app.locator("#setup").waitFor();
+  await app.click("#webLogin");
+  await fake.evaluate(() => { rootScope.myId = 42; }); // المستخدم دخل
+  await app.locator("#count", { hasText: "0 من 100" }).waitFor();
+  assert.equal(shown.at(-1), "hide");
+  assert.deepEqual(await app.locator("#group option").allTextContents(), ["مجموعتي", "مجموعة عضو"]);
+  await app.fill("#messages", "/a_b_\n/c'\"</script>");
+  await app.fill("#minutes", "1");
+  await app.click("#submit");
+  await app.locator("#status", { hasText: "تمت جدولة 2" }).waitFor();
+  assert.deepEqual(await app.locator("#list bdi").allTextContents(), ["/a_b_", "/c'\"</script>"]);
+  await app.fill("#messages", "/full");
+  await app.click("#submit");
+  await app.locator("#status.error", { hasText: "100 رسالة" }).waitFor();
+  await app.locator("#list button").first().click();
+  await app.locator("#count", { hasText: "1 من 100" }).waitFor();
+  await app.reload(); // الدخول محفوظ
+  await app.locator("#count", { hasText: "1 من 100" }).waitFor();
+  assert.deepEqual(errors, []);
+}
 
 // قراءة المفاتيح من نسخة تقريبية لصفحات my.telegram.org
 const pages = {

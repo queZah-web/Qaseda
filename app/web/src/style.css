@@ -22,7 +22,8 @@ main { display: grid; gap: 20px; }
 #home { display: grid; gap: 28px; }
 form, .card { background: var(--card); border-radius: 14px; padding: 18px; display: grid; gap: 8px; }
 form p, .card p { margin: 0; color: var(--muted); }
-.card form { padding: 0; }
+.card form { padding: 16px 0 0; }
+details .primary { width: 100%; }
 .card ol { margin: 0; padding-inline-start: 22px; }
 summary { color: var(--muted); padding: 12px 0; cursor: pointer; }
 label { font-weight: 600; margin-top: 8px; }

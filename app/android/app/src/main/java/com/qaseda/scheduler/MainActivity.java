@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private FrameLayout root;
     private KeysView keys;
+    private SiteView telegram; // Telegram Web، يبقى خلف واجهتنا بعد الدخول
     private ProxyManager proxy;
     private final MtSockets sockets = new MtSockets(this::sendSocketEvent);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -86,6 +87,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         if (!readShared(intent)) return;
         closeKeys();
+        if (telegramShown()) cancelTelegram();
         web.evaluateJavascript("window.onShared && onShared()", null);
     }
 
@@ -105,6 +107,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closeKeys();
+        if (telegram != null) telegram.close();
         sockets.closeAll();
         worker.execute(proxy::close);
         worker.shutdown();
@@ -116,6 +119,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (keys != null) closeKeys();
+        else if (telegramShown()) cancelTelegram();
         else super.onBackPressed();
     }
 
@@ -134,7 +138,65 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean telegramShown() {
+        return telegram != null && root.indexOfChild(telegram) > root.indexOfChild(web);
+    }
+
+    private void hideTelegram() {
+        // خلف الواجهة لا مخفي، حتى يستمر الموقع بالعمل
+        if (telegramShown()) web.bringToFront();
+    }
+
+    private void cancelTelegram() {
+        hideTelegram();
+        web.evaluateJavascript("onSiteCancel()", null);
+    }
+
     private class Bridge {
+        /** يحمّل Telegram Web خلف الواجهة، أو يعيد تحميله إذا فشل. */
+        @JavascriptInterface
+        public void siteOpen() {
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (telegram == null) {
+                    telegram = new SiteView(MainActivity.this, "https://web.telegram.org/k/",
+                            R.string.web_login, proxy.mtProto() != null
+                                    ? R.string.site_offline_mtproto : R.string.site_offline,
+                            MainActivity.this::cancelTelegram);
+                    root.addView(telegram, 0);
+                } else if (telegram.failed()) {
+                    telegram.open();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void siteShow() {
+            runOnUiThread(() -> {
+                if (telegram != null) telegram.bringToFront();
+            });
+        }
+
+        @JavascriptInterface
+        public void siteHide() {
+            runOnUiThread(MainActivity.this::hideTelegram);
+        }
+
+        /** ينفّذ كوداً من تطبيقنا داخل Telegram Web ويرجع النتيجة إلى onSite. */
+        @JavascriptInterface
+        public void siteEval(int id, String code) {
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (telegram == null || !telegram.ready()) {
+                    web.evaluateJavascript("onSite(" + id + ",null)", null);
+                    return;
+                }
+                telegram.site.evaluateJavascript(code, result -> {
+                    if (!isDestroyed()) web.evaluateJavascript("onSite(" + id + "," + result + ")", null);
+                });
+            });
+        }
+
         @JavascriptInterface
         public boolean usesMtProxy() {
             return proxy.mtProto() != null;
@@ -189,18 +251,11 @@ public class MainActivity extends Activity {
         public void fetchKeys() {
             runOnUiThread(() -> {
                 if (keys != null || isDestroyed()) return;
-                keys = new KeysView(MainActivity.this, proxy.mtProto() != null, new KeysView.Listener() {
-                    @Override
-                    public void onKeys(long apiId, String apiHash) {
-                        closeKeys();
-                        web.evaluateJavascript(
-                                "onKeys(" + apiId + "," + JSONObject.quote(apiHash) + ")", null);
-                    }
-
-                    @Override
-                    public void onCancel() {
-                        closeKeys();
-                    }
+                keys = new KeysView(MainActivity.this, proxy.mtProto() != null,
+                        MainActivity.this::closeKeys, (apiId, apiHash) -> {
+                    closeKeys();
+                    web.evaluateJavascript(
+                            "onKeys(" + apiId + "," + JSONObject.quote(apiHash) + ")", null);
                 });
                 root.addView(keys);
             });

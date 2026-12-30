@@ -1,4 +1,5 @@
-import * as tg from "./tg.js";
+import * as keysTg from "./tg.js";
+import * as webTg from "./tg-web.js";
 import { buildPlan, parseLines, MAX_SCHEDULED } from "./plan.js";
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +26,7 @@ const time = (s) =>
     month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit",
   });
 
+let tg = webTg; // أو keysTg إذا دخل المستخدم بالمفاتيح
 let groups = [];
 let queue = [];
 let loaded = false; // هل قائمة المجموعة الحالية محمّلة؟
@@ -46,6 +48,8 @@ const ERRORS = {
   PHONE_CODE_INVALID: "الكود غير صحيح.",
   PHONE_CODE_EXPIRED: "انتهت صلاحية الكود. أغلق التطبيق وافتحه من جديد.",
   PASSWORD_HASH_INVALID: "كلمة السر غير صحيحة.",
+  CANCELLED: "تم إلغاء الدخول.",
+  PEER_FLOOD: "التليجرام قيّد حسابك مؤقتاً بسبب كثرة الإرسال.",
   API_ID_INVALID: "api_id أو api_hash غير صحيح.",
   SCHEDULE_TOO_MUCH: "وصلت حد التليجرام: 100 رسالة مجدولة.",
   CHAT_WRITE_FORBIDDEN: "ما عندك صلاحية الكتابة بهذه المجموعة.",
@@ -86,6 +90,7 @@ async function begin() {
     status("");
     return view("setup");
   }
+  tg = account.web ? webTg : keysTg;
   view(null);
   status("جاري الاتصال…");
   try {
@@ -268,6 +273,11 @@ $("manual").onsubmit = (e) => {
 };
 // غلاف أندرويد يفتح موقع التليجرام، ثم يستدعي onKeys بالنتيجة
 window.onKeys = useKeys;
+$("webLogin").onclick = () => {
+  if (!window.QasedaNative) return status("هذه الميزة تشتغل داخل تطبيق الأندرويد فقط.", true);
+  store.set({ web: true });
+  begin();
+};
 $("fetchKeys").onclick = () => {
   if (window.QasedaNative) window.QasedaNative.fetchKeys();
   else status("هذه الميزة تشتغل داخل تطبيق الأندرويد فقط.", true);
