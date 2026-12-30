@@ -1,0 +1,9 @@
+{
+  "host": "localhost",
+  "port": 25565,
+  "username": "QasedaBot",
+  "auth": "offline",
+  "version": false,
+  "loginPassword": "",
+  "antiAfkSeconds": 30
+}
