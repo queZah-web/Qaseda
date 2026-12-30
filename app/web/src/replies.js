@@ -145,6 +145,7 @@ export function setupReplies(app) {
   $("about").oninput = () => {
     state.about = $("about").value;
     save();
+    if (info && !state.on && state.about.trim()) problem(""); // انحل التنبيه
   };
   $("replyOn").onchange = () => {
     const want = $("replyOn").checked;
@@ -237,18 +238,27 @@ export function setupReplies(app) {
     const some = state.who === "some";
     $("skipTitle").textContent = some ? "يرد على" : "ما يرد على";
     $("skipHint").textContent = some
-      ? "أشّر على الأشخاص اللي تريده يرد عليهم. إذا الشخص ما يظهر، خليه يدزلك رسالة أول."
-      : "أشّر على الأشخاص اللي ترد عليهم بنفسك، مثل أهلك.";
+      ? "اضغط على اسم الشخص حتى تطلع يمه ✓، وبعدها «تم». إذا ما يظهر، خليه يدزلك رسالة أول."
+      : "اضغط على اسم الشخص اللي ترد عليه بنفسك، مثل أهلك، حتى تطلع يمه ✓.";
     $("skipSearch").value = "";
     const chosen = people();
     note("جاري التحميل…");
     $("skipSearch").oninput = null;
     if (!$("skipSheet").open) $("skipSheet").showModal();
     let chats = [];
-    try {
-      chats = await app.withTimeout(app.tg().chats(), 30);
-    } catch (e) {
-      return note(app.explain(e));
+    for (let i = 0; ; i++) {
+      try {
+        chats = await app.withTimeout(app.tg().chats(), 20);
+        break;
+      } catch (e) {
+        if (i < 1) continue;
+        note(`ما كدرنا نجيب الأشخاص.\n${app.explain(e)}`);
+        const again = document.createElement("button");
+        again.className = "cell again";
+        again.textContent = "إعادة المحاولة";
+        again.onclick = openPeople;
+        return $("skipList").append(again);
+      }
     }
     // المختارين أولاً، ثم الأحدث محادثة
     const names = new Map([...Object.entries(chosen), ...chats.map((c) => [c.id, c.name])]);
@@ -262,6 +272,8 @@ export function setupReplies(app) {
         b.className = "cell";
         n.textContent = name;
         b.append(n);
+        const mark = document.createElement("i"); // دائرة فارغة توضح أن السطر ينضغط
+        if (!chosen[id]) b.append(mark);
         if (chosen[id]) b.append(app.icon("check"));
         b.ariaPressed = String(Boolean(chosen[id]));
         b.onclick = () => {

@@ -227,18 +227,12 @@ assert.deepEqual(errors, []);
     var rootScope = { myId: 0, managers: {
       apiManager: { logOut() { rootScope.myId = 0; }, async invokeApi(method, p, o) {
         if (o.floodMaxTimeout !== 0) throw { type: "BAD" };
-        if (method === "messages.getDialogs") return {
-          users: people.map((u) => ({ first_name: u.name, access_hash: "9", ...u })),
-          dialogs: [{ peer: { _: "peerChannel", channel_id: 6 } }, ...people.map((u) => ({
-            peer: { _: "peerUser", user_id: u.id }, unread_count: u.unread, top_message: talk[u.id].at(-1).id }))],
-          messages: people.map((u) => talk[u.id].at(-1)),
-        };
-        if (method === "messages.getHistory") return { users: [], messages: [...talk[p.peer.user_id]].reverse() };
-        if (method === "messages.sendMessage" && p.peer._ === "inputPeerUser") {
+        if (method === "messages.getHistory") return { users: [], messages: [...talk[p.peer.id]].reverse() };
+        if (method === "messages.sendMessage" && p.peer.id > 0) {
           if (p.schedule_date) throw { type: "BAD" };
-          replies.push([p.peer.user_id, p.message]);
-          say(p.peer.user_id, p.message, 0, true);
-          people.find((u) => u.id === p.peer.user_id).unread = 0;
+          replies.push([p.peer.id, p.message]);
+          say(p.peer.id, p.message, 0, true);
+          people.find((u) => u.id === p.peer.id).unread = 0;
           return {};
         }
         const peer = p.peer.id;
@@ -266,11 +260,15 @@ assert.deepEqual(errors, []);
         return { updates: [] };
       } },
       dialogsStorage: { async getDialogs({ filterId }) {
-        return { isEnd: true, dialogs: (filterId ? [-6] : [100, -5, -7, -8, -9]).map((peerId) => ({ peerId })) };
+        if (window.stuck) throw { type: "CONNECTION_FAILED" };
+        return { isEnd: true, dialogs: [...(filterId ? [-6] : [100, -5, -7, -8, -9]).map((peerId) => ({ peerId })),
+          ...(filterId ? [] : people.map((u) => ({ peerId: u.id, unread_count: u.unread, top_message: talk[u.id].at(-1).id })))] };
       } },
       appPeersManager: { isAnyGroup: async (id) => id !== -9, getInputPeerById: async (id) => ({ id }) },
+      appUsersManager: { getUser: async (id) => { const u = people.find((u) => u.id === id); return u && { first_name: u.name, pFlags: u.pFlags }; } },
       appChatsManager: { getChat: async (id) => chats[id] },
       appMessagesManager: {
+        getMessageByPeer: async (id, mid) => talk[id]?.find((m) => m.id === mid),
         canSendToPeer: async (id) => id !== -8,
       },
     } };
@@ -571,8 +569,12 @@ assert.deepEqual(errors, []);
   await app.click("#tryButton");
   await app.locator("#tryResult", { hasText: "السعر 10" }).waitFor();
   assert(asked.at(-1).systemInstruction.parts[0].text.includes("السعر 10 آلاف"));
+  await fake.evaluate(() => { window.stuck = true; });
   await app.click("#skipOpen");
-  await app.locator("#skipList button").first().waitFor();
+  await app.locator("#skipList .again").waitFor();
+  await fake.evaluate(() => { window.stuck = false; });
+  await app.click("#skipList .again");
+  await app.locator("#skipList [aria-pressed]").first().waitFor();
   assert.deepEqual(await app.locator("#skipList bdi").allTextContents(), ["شخص 11"]);
   await app.click("#skipSheet .close");
   await app.locator("#replyOn").click();
