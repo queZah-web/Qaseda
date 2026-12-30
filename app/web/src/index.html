@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src wss://*.web.telegram.org; style-src 'self'">
+<title>قصيدة</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>جدولة الرسائل</h1>
+  <button id="logout" class="link" hidden>خروج</button>
+</header>
+<main>
+  <p id="status" role="status">جاري الاتصال…</p>
+
+  <form id="setup" hidden>
+    <h2>ربط التطبيق</h2>
+    <p>مرة وحدة فقط: افتح <a href="https://my.telegram.org">my.telegram.org</a> ثم API development tools، وانسخ الرقمين هنا.</p>
+    <label for="apiId">api_id</label>
+    <input id="apiId" inputmode="numeric" pattern="[0-9]+" dir="ltr" autocomplete="off" required>
+    <label for="apiHash">api_hash</label>
+    <input id="apiHash" pattern="\s*[0-9a-fA-F]{32}\s*" dir="ltr" autocomplete="off" autocapitalize="off" required>
+    <button class="primary">متابعة</button>
+  </form>
+
+  <form id="ask" hidden>
+    <h2 id="askTitle"></h2>
+    <label id="askLabel" for="askInput"></label>
+    <input id="askInput" dir="ltr" autocomplete="off" required>
+    <button class="primary">متابعة</button>
+  </form>
+
+  <div id="home" hidden>
+    <form id="composer">
+      <label for="group">المجموعة</label>
+      <select id="group"></select>
+
+      <label for="messages">الأوامر <small>كل أمر بسطر</small></label>
+      <textarea id="messages" rows="5" dir="auto" autocapitalize="off" placeholder="اكتب الأمر الأول"></textarea>
+
+      <label for="minutes">الفاصل بين الرسائل</label>
+      <div class="interval">
+        <input id="minutesRange" type="range" min="1" max="60" value="10" aria-label="الفاصل بالدقائق">
+        <input id="minutes" type="number" inputmode="numeric" min="1" max="60" value="10" required>
+        <span>دقيقة</span>
+      </div>
+
+      <label for="repeats">عدد تكرار القائمة</label>
+      <input id="repeats" type="number" inputmode="numeric" min="1" max="100" value="1" required>
+
+      <p id="summary"></p>
+      <button id="submit" class="primary">جدولة</button>
+    </form>
+
+    <section>
+      <div class="row">
+        <h2>المجدولة <small id="count"></small></h2>
+        <button id="clear" class="link danger" hidden>حذف الكل</button>
+      </div>
+      <ul id="list"></ul>
+    </section>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f3f5f4; --card: #fff; --ink: #17211d; --muted: #5a6861;
+  --line: #ccd5d0; --accent: #0b6b4f; --on-accent: #fff; --danger: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101513; --card: #1a211e; --ink: #e7edea; --muted: #9daba4;
+    --line: #38443e; --accent: #62cda6; --on-accent: #06291d; --danger: #ff9a91;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, sans-serif; }
+header, main { max-width: 560px; margin: 0 auto; padding: 16px; }
+header, .row { display: flex; align-items: center; justify-content: space-between; }
+header { padding-bottom: 0; }
+h1 { font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 0; }
+small { color: var(--muted); font-weight: 400; font-size: .875rem; }
+main { display: grid; gap: 20px; }
+#home { display: grid; gap: 28px; }
+form { background: var(--card); border-radius: 14px; padding: 18px; display: grid; gap: 8px; }
+form p { margin: 0; color: var(--muted); }
+label { font-weight: 600; margin-top: 8px; }
+input, select, textarea, button { font: inherit; color: inherit; min-height: 48px; }
+input:not([type=range]), select, textarea {
+  width: 100%; padding: 10px 12px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px;
+}
+textarea { resize: vertical; }
+input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.interval { display: flex; align-items: center; gap: 10px; }
+.interval #minutes { width: 76px; text-align: center; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { cursor: pointer; border: 0; background: none; border-radius: 10px; }
+.primary { background: var(--accent); color: var(--on-accent); font-weight: 700; margin-top: 8px; }
+button:disabled { opacity: .5; }
+.link { color: var(--muted); padding: 0 8px; }
+.danger { color: var(--danger); }
+a { color: var(--accent); }
+#status { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--card); }
+#status.error { color: var(--danger); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
+li time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+li bdi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.empty { color: var(--muted); padding: 10px 0; }

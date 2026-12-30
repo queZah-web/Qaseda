@@ -1,0 +1,15 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "com.qaseda.scheduler"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.qaseda.scheduler"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+    // الواجهة تُبنى أولاً: cd ../web && npm run build
+    sourceSets.main.assets.srcDirs = ["../../web/dist"]
+}
