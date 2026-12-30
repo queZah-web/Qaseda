@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
         slider(c, 38, prefs.similarity() - 60, v -> prefs.similarity(v + 60),
                 v -> "نسبة التطابق المطلوبة: " + (v + 60) + "%");
         slider(c, 99, prefs.imageWait() / 50 - 1, v -> prefs.imageWait((v + 1) * 50),
-                v -> "الانتظار بعد الضغط: " + (v + 1) * 50 + " مللي ثانية");
+                v -> "الانتظار قبل إعادة الضغط على نفس المكان: " + (v + 1) * 50 + " مللي ثانية");
         images = new LinearLayout(this);
         images.setOrientation(LinearLayout.VERTICAL);
         c.addView(images);

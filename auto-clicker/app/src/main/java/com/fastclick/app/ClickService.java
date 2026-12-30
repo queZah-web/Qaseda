@@ -29,7 +29,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** The floating panel, the click targets, and the engine that performs the clicks. */
 public class ClickService extends AccessibilityService {
@@ -37,7 +42,7 @@ public class ClickService extends AccessibilityService {
     /** Lets an open settings screen know that the service has just been enabled. */
     static Runnable onConnected;
 
-    private static final int BATCH_MS = 100, SCAN_PAUSE_MS = 25, WATCHDOG_MS = 3000;
+    private static final int BATCH_MS = 100, IDLE_MS = 100, WATCHDOG_MS = 3000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<TextView> targets = new ArrayList<>();
@@ -56,6 +61,9 @@ public class ClickService extends AccessibilityService {
     private volatile int run;
     private volatile boolean running;
     private int clicks, nextPoint;
+    /** Time spent recognising images in this run, shown to the user when it stops. */
+    private volatile long scanNanos;
+    private volatile int scans;
 
     // ---- Lifecycle ----
 
@@ -379,10 +387,7 @@ public class ClickService extends AccessibilityService {
             withCapture(() -> {
                 if (panel == null || running) return;
                 int id = begin();
-                scanner.post(() -> {
-                    List<ImageMatcher.Picture> images = Templates.load(this);
-                    scan(id, images, null);
-                });
+                scanner.post(() -> watch(id));
             });
             return;
         }
@@ -403,7 +408,8 @@ public class ClickService extends AccessibilityService {
 
     private int begin() {
         running = true;
-        clicks = nextPoint = 0;
+        clicks = nextPoint = scans = 0;
+        scanNanos = 0;
         refresh();
         return ++run;
     }
@@ -413,7 +419,10 @@ public class ClickService extends AccessibilityService {
         if (!running) return;
         running = false;
         refresh();
-        if (message != null) toast(message);
+        String speed = scans == 0 ? null : String.format(Locale.US,
+                "سرعة التعرف على هاتفك: %.0f مللي ثانية", scanNanos / 1e6 / scans);
+        if (message != null) toast(speed == null ? message : message + "\n" + speed);
+        else if (speed != null) toast(speed);
     }
 
     private void clickPoints(int id, List<Point> points) {
@@ -477,38 +486,90 @@ public class ClickService extends AccessibilityService {
         main.postDelayed(() -> end.accept(0), sent ? WATCHDOG_MS : 100);
     }
 
-    /** Looks for the images once, then schedules itself again. Scanner thread only. */
-    private void scan(int id, List<ImageMatcher.Picture> images, Point known) {
-        if (id != run) return;
-        if (!CaptureService.active()) {
-            main.post(() -> {
-                if (id == run) stop("توقف عرض الشاشة");
-            });
-            return;
-        }
-        Bitmap frame = CaptureService.takeFrame();
-        Point found = known; // an unchanged screen still shows whatever was found before
-        if (frame != null) {
-            found = null;
-            ImageMatcher.Picture screen = Templates.picture(frame);
-            frame.recycle();
-            for (ImageMatcher.Picture t : images) {
-                ImageMatcher.Match m = ImageMatcher.find(screen, t, prefs.similarity() / 100.0);
+    /**
+     * Watches the screen until this run ends. Scanner thread only; wakes the moment the screen changes.
+     * An image that stays in place is pressed again only after the chosen wait, but one that appears
+     * somewhere else is pressed immediately.
+     */
+    private void watch(int id) {
+        List<ImageMatcher.Picture> images = Templates.load(this);
+        ImageMatcher.Match[] seen = new ImageMatcher.Match[images.size()];
+        ImageMatcher.Match[] last = new ImageMatcher.Match[images.size()];
+        Point[] pressed = new Point[images.size()];
+        long[] pressedAt = new long[images.size()];
+        boolean[] checked = new boolean[images.size()]; // whether seen[i] is about the current screen
+        ImageMatcher.Picture screen = null;
+        long pause = IDLE_MS;
+        while (id == run) {
+            if (!CaptureService.active()) {
+                main.post(() -> {
+                    if (id == run) stop("توقف عرض الشاشة");
+                });
+                return;
+            }
+            ImageMatcher.Picture frame = CaptureService.awaitFrame(screen, pause);
+            if (frame != null) {
+                screen = frame;
+                Arrays.fill(checked, false);
+            }
+            if (screen == null) continue;
+            pause = IDLE_MS;
+            for (int i = 0; i < images.size() && id == run; i++) {
+                ImageMatcher.Picture t = images.get(i);
+                // On an unchanged screen, whatever was found before is still there.
+                if (!checked[i]) {
+                    long started = SystemClock.elapsedRealtimeNanos();
+                    checked[i] = true;
+                    seen[i] = ImageMatcher.find(screen, t, prefs.similarity() / 100.0, last[i]);
+                    if (seen[i] != null) last[i] = seen[i];
+                    scanNanos += SystemClock.elapsedRealtimeNanos() - started;
+                    scans++;
+                }
+                ImageMatcher.Match m = seen[i];
                 if (m == null) continue;
-                found = new Point(m.x + t.w / 2, m.y + t.h / 2);
-                break;
+                Point p = new Point(m.x + t.w / 2, m.y + t.h / 2);
+                // Compare with every image's press: two saved images may show the same button.
+                long left = 0;
+                for (int j = 0; j < pressed.length; j++) {
+                    if (pressed[j] != null && Math.abs(p.x - pressed[j].x) < t.w / 2
+                            && Math.abs(p.y - pressed[j].y) < t.h / 2) {
+                        left = Math.max(left, pressedAt[j] + prefs.imageWait() - SystemClock.uptimeMillis());
+                    }
+                }
+                if (left > 0) {
+                    pause = Math.min(pause, left);
+                    continue;
+                }
+                if (press(id, p)) {
+                    pressed[i] = p;
+                    pressedAt[i] = SystemClock.uptimeMillis();
+                    pause = 1;
+                    break; // the press may have changed the screen, so look again
+                }
             }
         }
-        Point hit = found;
-        if (hit == null) {
-            scanner.postDelayed(() -> scan(id, images, null), SCAN_PAUSE_MS);
-            return;
-        }
+    }
+
+    /** Presses one point and waits for the press to finish. False when it could not be pressed. */
+    private boolean press(int id, Point p) {
+        CountDownLatch done = new CountDownLatch(1);
+        boolean[] ok = new boolean[1];
         main.post(() -> {
-            if (id != run) return;
-            Runnable again = () -> scanner.postDelayed(() -> scan(id, images, hit), prefs.imageWait());
-            if (onPanel(hit)) again.run();
-            else tap(id, java.util.Collections.singletonList(hit), 50, again);
+            if (id != run || onPanel(p)) {
+                done.countDown();
+                return;
+            }
+            int before = clicks;
+            tap(id, Collections.singletonList(p), 50, () -> {
+                ok[0] = clicks > before;
+                done.countDown();
+            });
         });
+        try {
+            while (id == run && !done.await(50, TimeUnit.MILLISECONDS)) {}
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ok[0];
     }
 }

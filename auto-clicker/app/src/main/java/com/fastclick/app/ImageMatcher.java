@@ -9,14 +9,17 @@ import java.util.stream.IntStream;
  */
 final class ImageMatcher {
     static final int MIN_SIDE = 16;
+    private static final int MAX_SHRINK = 8;
     private static final int CANDIDATES = 12;
     /** Mean per-channel difference above which a same-shaped but differently coloured area is rejected. */
     private static final int MAX_COLOR_DIFF = 40;
 
+    /** Pixels in any channel order, as long as the screen and the images use the same one. */
     static final class Picture {
         final int[] argb;
         final int w, h;
-        private final int[][] gray = new int[5][];
+        private final int[][] gray = new int[MAX_SHRINK + 1][];
+        private final boolean[] ready = new boolean[MAX_SHRINK + 1];
 
         Picture(int[] argb, int w, int h) {
             this.argb = argb;
@@ -24,22 +27,34 @@ final class ImageMatcher {
             this.h = h;
         }
 
-        /** Grayscale copy, box-averaged by factor f (1..4). */
-        synchronized int[] gray(int f) {
-            if (gray[f] != null) return gray[f];
+        /** Call after overwriting the pixels, so that the buffers can be reused for a new frame. */
+        void changed() {
+            Arrays.fill(ready, false);
+        }
+
+        /** Grayscale copy, box-averaged by factor f. */
+        int[] gray(int f) {
+            if (ready[f]) return gray[f];
             int gw = w / f, gh = h / f, area = f * f;
-            int[] out = new int[gw * gh];
+            if (gray[f] == null) gray[f] = new int[gw * gh];
+            int[] out = gray[f];
             IntStream.range(0, gh).parallel().forEach(y -> {
                 for (int x = 0; x < gw; x++) {
-                    int sum = 0;
+                    // Two channels are summed in one int; 64 pixels cannot overflow into each other.
+                    int rb = 0, g = 0;
                     for (int dy = 0; dy < f; dy++) {
                         int row = (y * f + dy) * w + x * f;
-                        for (int dx = 0; dx < f; dx++) sum += luma(argb[row + dx]);
+                        for (int dx = 0; dx < f; dx++) {
+                            int c = argb[row + dx];
+                            rb += c & 0xFF00FF;
+                            g += (c >> 8) & 255;
+                        }
                     }
-                    out[y * gw + x] = sum / area;
+                    out[y * gw + x] = ((rb >>> 16) * 77 + g * 150 + (rb & 0xFFFF) * 29) / area >> 8;
                 }
             });
-            return gray[f] = out;
+            ready[f] = true;
+            return out;
         }
     }
 
@@ -72,30 +87,45 @@ final class ImageMatcher {
 
     /** Best position whose similarity is at least threshold (0..1), or null. */
     static Match find(Picture screen, Picture t, double threshold) {
-        if (t.w > screen.w || t.h > screen.h || Math.min(t.w, t.h) < MIN_SIDE) return null;
-        int f = Math.max(1, Math.min(4, Math.min(t.w, t.h) / 8));
+        return find(screen, t, threshold, null);
+    }
+
+    /** Like above, but first tries the place where the image was seen last, which is almost free. */
+    static Match find(Picture screen, Picture t, double threshold, Match last) {
+        int side = Math.min(t.w, t.h);
+        if (t.w > screen.w || t.h > screen.h || side < MIN_SIDE) return null;
+        Sampler fine = new Sampler(t.gray(1), t.w, t.h, screen.w, 1500);
+        if (last != null) {
+            Match m = refine(screen, t, fine, last.x, last.y, 1);
+            if (m != null && m.score >= Math.max(threshold, 0.95)) return m;
+        }
+
+        int f = side >= 96 ? Math.min(MAX_SHRINK, side / 16) : Math.max(1, Math.min(4, side / 8));
         int[] s = screen.gray(f);
         int sw = screen.w / f, sh = screen.h / f;
         Sampler coarse = new Sampler(t.gray(f), t.w / f, t.h / f, sw, 200);
+        Sampler quick = new Sampler(t.gray(f), t.w / f, t.h / f, sw, 36);
         int cols = sw - t.w / f + 1, rows = sh - t.h / f + 1;
+        // The shrunken copy can be misaligned by a few pixels, so allow a looser score here.
+        double loose = threshold - 0.4;
 
         // Similarity at every position, rows computed in parallel.
         float[] map = new float[cols * rows];
         IntStream.range(0, rows).parallel().forEach(y -> {
-            for (int x = 0; x < cols; x++) map[y * cols + x] = (float) coarse.score(s, y * sw + x);
+            for (int x = 0; x < cols; x++) {
+                int at = y * sw + x;
+                map[y * cols + x] = quick.score(s, at) < loose - 0.3 ? -2 : (float) coarse.score(s, at);
+            }
         });
 
-        Sampler fine = new Sampler(t.gray(1), t.w, t.h, screen.w, 3000);
-        int[] full = screen.gray(1);
-        int suppress = Math.max(1, Math.min(t.w, t.h) / f / 4);
+        int suppress = Math.max(1, side / f / 4);
         Match best = null;
         for (int i = 0; i < CANDIDATES; i++) {
             int at = 0;
             for (int k = 1; k < map.length; k++) if (map[k] > map[at]) at = k;
-            // The shrunken copy can be misaligned by a few pixels, so allow a looser score here.
-            if (map[at] < threshold - 0.4) break;
+            if (map[at] < loose) break;
             int cx = at % cols, cy = at / cols;
-            Match m = refine(screen, t, fine, full, cx * f, cy * f, f);
+            Match m = refine(screen, t, fine, cx * f, cy * f, f);
             if (m != null && m.score >= threshold && (best == null || m.score > best.score)) best = m;
             if (best != null && best.score > 0.97) break;
             for (int y = Math.max(0, cy - suppress); y <= Math.min(rows - 1, cy + suppress); y++) {
@@ -107,20 +137,18 @@ final class ImageMatcher {
         return best;
     }
 
-    private static Match refine(Picture s, Picture t, Sampler fine, int[] full, int x0, int y0, int r) {
-        double top = -2;
-        int bx = 0, by = 0;
-        for (int y = Math.max(0, y0 - r); y <= Math.min(s.h - t.h, y0 + r); y++) {
-            for (int x = Math.max(0, x0 - r); x <= Math.min(s.w - t.w, x0 + r); x++) {
-                double v = fine.score(full, y * s.w + x);
-                if (v > top) {
-                    top = v;
-                    bx = x;
-                    by = y;
-                }
-            }
-        }
-        return top > -2 && colorDiff(s, t, bx, by) <= MAX_COLOR_DIFF ? new Match(bx, by, top) : null;
+    private static Match refine(Picture s, Picture t, Sampler fine, int x0, int y0, int r) {
+        int left = Math.max(0, x0 - r), top = Math.max(0, y0 - r);
+        int right = Math.min(s.w - t.w, x0 + r), bottom = Math.min(s.h - t.h, y0 + r);
+        if (left > right || top > bottom) return null;
+        int n = right - left + 1;
+        double[] v = new double[n * (bottom - top + 1)];
+        IntStream.range(0, v.length).parallel().forEach(
+                i -> v[i] = fine.scoreColor(s.argb, (top + i / n) * s.w + left + i % n));
+        int at = 0;
+        for (int i = 1; i < v.length; i++) if (v[i] > v[at]) at = i;
+        int x = left + at % n, y = top + at / n;
+        return colorDiff(s, t, x, y) <= MAX_COLOR_DIFF ? new Match(x, y, v[at]) : null;
     }
 
     private static double colorDiff(Picture s, Picture t, int x0, int y0) {
@@ -167,13 +195,29 @@ final class ImageMatcher {
 
         double score(int[] img, int base) {
             long s = 0, q = 0, c = 0;
-            int n = offset.length;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < offset.length; i++) {
                 int v = img[base + offset[i]];
                 s += v;
                 q += v * v;
                 c += v * value[i];
             }
+            return ncc(s, q, c);
+        }
+
+        /** Same, reading a colour picture; saves converting the whole screen to gray. */
+        double scoreColor(int[] img, int base) {
+            long s = 0, q = 0, c = 0;
+            for (int i = 0; i < offset.length; i++) {
+                int v = luma(img[base + offset[i]]);
+                s += v;
+                q += v * v;
+                c += v * value[i];
+            }
+            return ncc(s, q, c);
+        }
+
+        private double ncc(long s, long q, long c) {
+            int n = offset.length;
             double d = Math.sqrt(Math.max(0, (double) n * q - (double) s * s)) * dev;
             return d < 1 ? -1 : ((double) n * c - s * sum) / d;
         }

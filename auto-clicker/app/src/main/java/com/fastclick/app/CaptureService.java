@@ -24,6 +24,8 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.view.Display;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 
 /** Keeps the newest screen frame available while image recognition is in use. */
 public class CaptureService extends Service {
@@ -57,6 +59,43 @@ public class CaptureService extends Service {
             s.newest.close();
             s.newest = null;
             return stride == w ? b : Bitmap.createBitmap(b, 0, 0, w, h);
+        }
+    }
+
+    /**
+     * Waits up to timeout ms for the screen to change, then copies it into reuse (or a new picture
+     * when the size differs). Returns null when nothing changed. Pixels are in ABGR order.
+     */
+    static ImageMatcher.Picture awaitFrame(ImageMatcher.Picture reuse, long timeout) {
+        CaptureService s = instance;
+        if (s == null) return null;
+        synchronized (s.lock) {
+            if (s.newest == null && timeout > 0) {
+                try {
+                    s.lock.wait(timeout);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (s.newest == null) return null;
+            Image.Plane plane = s.newest.getPlanes()[0];
+            int w = s.newest.getWidth(), h = s.newest.getHeight();
+            int stride = plane.getRowStride() / plane.getPixelStride();
+            ImageMatcher.Picture p = reuse != null && reuse.w == w && reuse.h == h
+                    ? reuse : new ImageMatcher.Picture(new int[w * h], w, h);
+            IntBuffer px = plane.getBuffer().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            if (stride == w) {
+                px.get(p.argb, 0, w * h);
+            } else {
+                for (int y = 0; y < h; y++) {
+                    px.position(y * stride);
+                    px.get(p.argb, y * w, w);
+                }
+            }
+            p.changed();
+            s.newest.close();
+            s.newest = null;
+            return p;
         }
     }
 
@@ -119,6 +158,7 @@ public class CaptureService extends Service {
                 if (i == null) return;
                 if (newest != null) newest.close();
                 newest = i;
+                lock.notifyAll();
             }
         }, frames);
         return r;

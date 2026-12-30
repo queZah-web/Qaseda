@@ -57,7 +57,7 @@ public class ImageMatcherTest {
 
     @Test public void findsExactPositionForAllSizesAndAlignments() {
         Random r = new Random(5);
-        int[][] sizes = {{20, 16}, {32, 32}, {47, 33}, {90, 90}, {260, 96}, {500, 210}};
+        int[][] sizes = {{20, 16}, {32, 32}, {47, 33}, {90, 90}, {260, 96}, {100, 140}, {129, 131}, {500, 210}};
         for (int[] z : sizes) for (int i = 0; i < 12; i++) {
             BufferedImage s = screen(i);
             int x = r.nextInt(W - z[0]), y = r.nextInt(H - z[1]);
@@ -102,12 +102,40 @@ public class ImageMatcherTest {
         assertFalse(ImageMatcher.isPlain(template(60, 40, Color.RED)));
     }
 
+    @Test public void followsAnImageThatMovesAndDisappears() {
+        Color red = new Color(200, 40, 40);
+        Picture t = template(120, 90, red);
+        BufferedImage a = screen(4), b = screen(4);
+        button(a, 101, 305, 120, 90, red, "GO");
+        button(b, 733, 1807, 120, 90, red, "GO");
+        Match m = ImageMatcher.find(pic(a), t, 0.85, null);
+        assertEquals(101, m.x);
+        assertEquals(101, ImageMatcher.find(pic(a), t, 0.85, m).x);
+        assertEquals(733, ImageMatcher.find(pic(b), t, 0.85, m).x);
+        assertNull(ImageMatcher.find(pic(screen(4)), t, 0.85, m));
+    }
+
+    @Test public void reusedBuffersShowTheNewFrame() {
+        Color red = new Color(200, 40, 40);
+        Picture t = template(120, 90, red), p = pic(screen(6));
+        assertNull(ImageMatcher.find(p, t, 0.85));
+        BufferedImage b = screen(6);
+        button(b, 400, 900, 120, 90, red, "GO");
+        System.arraycopy(pic(b).argb, 0, p.argb, 0, p.argb.length);
+        p.changed();
+        assertEquals(400, ImageMatcher.find(p, t, 0.85).x);
+    }
+
     @Test public void reportsSpeed() {
-        Picture t = template(120, 120, new Color(200, 40, 40));
-        BufferedImage s = screen(3);
-        for (int i = 0; i < 10; i++) ImageMatcher.find(pic(s), t, 0.85);
-        long a = System.nanoTime();
-        for (int i = 0; i < 10; i++) ImageMatcher.find(pic(s), t, 0.85);
-        System.out.println("scan ms: " + (System.nanoTime() - a) / 1e7);
+        for (int[] z : new int[][] {{40, 40}, {120, 120}, {300, 140}}) {
+            Picture t = template(z[0], z[1], new Color(200, 40, 40)), s = pic(screen(3));
+            long a = 0;
+            for (int i = 0; i < 60; i++) {
+                if (i == 30) a = System.nanoTime();
+                s.changed();
+                ImageMatcher.find(s, t, 0.85);
+            }
+            System.out.printf("scan %dx%d: %.1f ms%n", z[0], z[1], (System.nanoTime() - a) / 30e6);
+        }
     }
 }

@@ -27,11 +27,18 @@ final class Templates {
         }
     }
 
+    /** All images, in the same ABGR order as captured frames. */
     static List<ImageMatcher.Picture> load(Context c) {
         List<ImageMatcher.Picture> out = new ArrayList<>();
         for (File f : files(c)) {
             Bitmap b = BitmapFactory.decodeFile(f.getPath());
-            if (b != null) out.add(picture(b));
+            if (b == null) continue;
+            ImageMatcher.Picture p = picture(b);
+            for (int i = 0; i < p.argb.length; i++) {
+                int v = p.argb[i];
+                p.argb[i] = (v & 0xFF00FF00) | ((v & 255) << 16) | ((v >> 16) & 255);
+            }
+            out.add(p);
         }
         return out;
     }
