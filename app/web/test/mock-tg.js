@@ -1,6 +1,9 @@
 let items = [];
 let next = 1;
-export const connect = async ({ session }) => Boolean(session);
+export const connect = async ({ session }) => {
+  if (localStorage.getItem("offline")) throw new Error("CONNECTION_FAILED");
+  return Boolean(session);
+};
 export async function login(ask) {
   await ask.phone();
   while ((await ask.code()) !== "12345") ask.error({ errorMessage: "PHONE_CODE_INVALID" });

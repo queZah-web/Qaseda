@@ -9,6 +9,17 @@ const store = {
 };
 const nowSec = () => Math.floor(Date.now() / 1000);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** حتى لا يعلق التطبيق إذا انقطع الـ VPN. */
+function withTimeout(promise, seconds) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("TIMEOUT")), seconds * 1000);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+// أطول من 60 ثانية، لأن المكتبة قد تنتظر وحدها حتى دقيقة إذا طلب التليجرام
+const CALL = 75;
+const OFFLINE = ["TIMEOUT", "CONNECTION_FAILED"];
 const time = (s) =>
   new Date(s * 1000).toLocaleString("ar-IQ-u-nu-latn", {
     month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -26,7 +37,7 @@ function status(text, error = false) {
 }
 
 function view(id) {
-  for (const v of ["setup", "ask", "home"]) $(v).hidden = v !== id;
+  for (const v of ["setup", "ask", "home", "offline"]) $(v).hidden = v !== id;
   $("logout").hidden = id !== "home";
 }
 
@@ -39,7 +50,8 @@ const ERRORS = {
   SCHEDULE_TOO_MUCH: "وصلت حد التليجرام: 100 رسالة مجدولة.",
   CHAT_WRITE_FORBIDDEN: "ما عندك صلاحية الكتابة بهذه المجموعة.",
   USER_BANNED_IN_CHANNEL: "التليجرام مقيّد حسابك من الكتابة بالمجموعات حالياً.",
-  CONNECTION_FAILED: "ما كدرنا نتصل بالتليجرام. تأكد من الإنترنت.",
+  CONNECTION_FAILED: "انقطع الاتصال بالتليجرام. تأكد من الـ VPN.",
+  TIMEOUT: "انقطع الاتصال بالتليجرام. تأكد من الـ VPN، وشوف القائمة قبل ما تعيد.",
 };
 function explain(e) {
   if (e?.seconds) return `التليجرام طلب الانتظار ${e.seconds} ثانية قبل المحاولة مرة ثانية.`;
@@ -77,7 +89,7 @@ async function begin() {
   view(null);
   status("جاري الاتصال…");
   try {
-    if (!(await tg.connect(account))) {
+    if (!(await withTimeout(tg.connect(account), 30))) {
       const session = await tg.login({
         phone: () => ask("تسجيل الدخول", "رقم الهاتف مع رمز الدولة", { type: "tel", inputMode: "tel" }),
         code: () => ask("كود التحقق", "الكود اللي وصلك بالتليجرام", { inputMode: "numeric" }),
@@ -90,8 +102,12 @@ async function begin() {
       });
       store.set({ ...account, session });
     }
-    groups = await tg.groups();
+    groups = await withTimeout(tg.groups(), CALL);
   } catch (e) {
+    if (OFFLINE.includes(e?.message)) {
+      status("");
+      return view("offline"); // المفاتيح والدخول يبقون محفوظين
+    }
     if (!store.get()?.session) {
       store.clear();
       view("setup");
@@ -127,7 +143,7 @@ async function refresh() {
   queue = [];
   render();
   try {
-    const items = await tg.scheduled(group);
+    const items = await withTimeout(tg.scheduled(group), CALL);
     if (group !== current()) return;
     queue = items;
     loaded = true;
@@ -202,7 +218,7 @@ async function work(fn) {
 
 const removeItems = (ids) =>
   work(async () => {
-    await tg.remove(current(), ids);
+    await withTimeout(tg.remove(current(), ids), CALL);
     status("تم الحذف.");
   });
 
@@ -215,7 +231,7 @@ $("composer").onsubmit = (e) => {
       status(`جاري الجدولة ${i + 1} من ${plan.length}. خلي التطبيق مفتوح.`);
       // وقت قريب جداً يعني إرسال فوري، فنوقف بدلاً من ذلك
       if (item.when < nowSec() + 15) throw new Error("تأخر الاتصال وفات وقت الرسالة. جدول الباقي من جديد.");
-      await tg.schedule(current(), item);
+      await withTimeout(tg.schedule(current(), item), CALL);
       await pause(500);
     }
     $("messages").value = "";
@@ -234,7 +250,7 @@ $("clear").onclick = () => {
 $("logout").onclick = async () => {
   if (!confirm("تسجيل الخروج من التطبيق؟")) return;
   try {
-    await tg.logout();
+    await withTimeout(tg.logout(), CALL);
   } catch (e) {
     return status(explain(e), true);
   }
@@ -255,5 +271,8 @@ $("fetchKeys").onclick = () => {
   if (window.QasedaNative) window.QasedaNative.fetchKeys();
   else status("هذه الميزة تشتغل داخل تطبيق الأندرويد فقط.", true);
 };
+$("retry").onclick = () => location.reload();
+$("openVpn").hidden = !window.QasedaNative;
+$("openVpn").onclick = () => window.QasedaNative.openVpnSettings();
 
 begin();

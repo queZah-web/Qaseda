@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -80,7 +81,20 @@ public class MainActivity extends Activity {
         keys = null;
     }
 
+    void openVpnSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_VPN_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
     private class Bridge {
+        @JavascriptInterface
+        public void openVpnSettings() {
+            runOnUiThread(MainActivity.this::openVpnSettings);
+        }
+
         @JavascriptInterface
         public void fetchKeys() {
             runOnUiThread(() -> {

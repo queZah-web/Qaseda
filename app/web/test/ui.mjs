@@ -75,6 +75,14 @@ await page.selectOption("#group", "1");
 await page.locator("#count", { hasText: "0 من 100" }).waitFor();
 await page.reload();
 await page.locator("#home").waitFor(); // الجلسة محفوظة
+// بدون VPN: رسالة واضحة، والدخول ما ينحذف
+await page.evaluate(() => localStorage.setItem("offline", "1"));
+await page.reload();
+await page.locator("#offline").waitFor();
+await shot("offline");
+await page.evaluate(() => localStorage.removeItem("offline"));
+await page.click("#retry");
+await page.locator("#home").waitFor();
 assert.deepEqual(errors, []);
 
 // قراءة المفاتيح من نسخة تقريبية لصفحات my.telegram.org
