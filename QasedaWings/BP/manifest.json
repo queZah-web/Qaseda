@@ -1,0 +1,39 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Qaseda Wings",
+    "description": "Ten animated back pieces, worn in the chestplate slot",
+    "uuid": "d5a7f3e9-1c68-4f3b-a2d4-6b90c8e71603",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      50
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "4e92b8d0-7f15-4a6e-9c31-f8a5d2c06604",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "2f0d6c1a-93b7-4c55-8e0e-71c4a9d3b601",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}

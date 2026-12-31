@@ -1,0 +1,56 @@
+{
+  "resource_pack_name": "qaseda_wings",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "qaseda_falcon_wings": {
+      "textures": [
+        "textures/qaseda/items/falcon_wings"
+      ]
+    },
+    "qaseda_babylon_halo": {
+      "textures": [
+        "textures/qaseda/items/babylon_halo"
+      ]
+    },
+    "qaseda_butterfly_wings": {
+      "textures": [
+        "textures/qaseda/items/butterfly_wings"
+      ]
+    },
+    "qaseda_shadow_wings": {
+      "textures": [
+        "textures/qaseda/items/shadow_wings"
+      ]
+    },
+    "qaseda_ice_crystals": {
+      "textures": [
+        "textures/qaseda/items/ice_crystals"
+      ]
+    },
+    "qaseda_dragon_wings": {
+      "textures": [
+        "textures/qaseda/items/dragon_wings"
+      ]
+    },
+    "qaseda_jetpack": {
+      "textures": [
+        "textures/qaseda/items/jetpack"
+      ]
+    },
+    "qaseda_neon_blades": {
+      "textures": [
+        "textures/qaseda/items/neon_blades"
+      ]
+    },
+    "qaseda_fairy_wings": {
+      "textures": [
+        "textures/qaseda/items/fairy_wings"
+      ]
+    },
+    "qaseda_kraken_arms": {
+      "textures": [
+        "textures/qaseda/items/kraken_arms"
+      ]
+    }
+  }
+}

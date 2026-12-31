@@ -1,0 +1,35 @@
+{
+  "format_version": "1.20.10",
+  "minecraft:recipe_shaped": {
+    "description": {
+      "identifier": "qaseda:fairy_wings"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "pattern": [
+      "F F",
+      "XLX",
+      "F F"
+    ],
+    "key": {
+      "F": {
+        "item": "minecraft:feather"
+      },
+      "X": {
+        "item": "minecraft:emerald"
+      },
+      "L": {
+        "item": "minecraft:leather"
+      }
+    },
+    "unlock": [
+      {
+        "item": "minecraft:emerald"
+      }
+    ],
+    "result": {
+      "item": "qaseda:fairy_wings"
+    }
+  }
+}

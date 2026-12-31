@@ -1,0 +1,35 @@
+{
+  "format_version": "1.20.10",
+  "minecraft:recipe_shaped": {
+    "description": {
+      "identifier": "qaseda:babylon_halo"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "pattern": [
+      "F F",
+      "XLX",
+      "F F"
+    ],
+    "key": {
+      "F": {
+        "item": "minecraft:feather"
+      },
+      "X": {
+        "item": "minecraft:lapis_lazuli"
+      },
+      "L": {
+        "item": "minecraft:leather"
+      }
+    },
+    "unlock": [
+      {
+        "item": "minecraft:lapis_lazuli"
+      }
+    ],
+    "result": {
+      "item": "qaseda:babylon_halo"
+    }
+  }
+}
