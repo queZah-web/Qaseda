@@ -4,16 +4,21 @@
     "description": {
       "identifier": "qaseda:falcon_wings",
       "materials": {
-        "default": "entity_emissive_alpha"
+        "default": "entity_emissive_alpha",
+        "icon": "entity_alphatest"
       },
       "textures": {
-        "default": "textures/qaseda/models/falcon_wings"
+        "default": "textures/qaseda/models/falcon_wings",
+        "icon": "textures/qaseda/items/falcon_wings"
       },
       "geometry": {
-        "default": "geometry.qaseda.falcon_wings"
+        "default": "geometry.qaseda.falcon_wings",
+        "icon": "geometry.qaseda.held_icon"
       },
       "animations": {
-        "move": "animation.qaseda.falcon_wings"
+        "move": "animation.qaseda.falcon_wings",
+        "hold_first": "animation.qaseda.hold_first_person",
+        "hold_third": "animation.qaseda.hold_third_person"
       },
       "scripts": {
         "pre_animation": [
@@ -21,12 +26,21 @@
           "v.fold = (v.fold ?? 0.0) + ((q.is_sneaking ? 1.0 : 0.0) - (v.fold ?? 0.0)) * 0.1;"
         ],
         "animate": [
-          "move"
+          "move",
+          {
+            "hold_first": "c.is_first_person"
+          },
+          {
+            "hold_third": "!c.is_first_person"
+          }
         ]
       },
       "render_controllers": [
         {
-          "controller.render.qaseda_wings": "!c.is_first_person"
+          "controller.render.qaseda_wings": "c.item_slot == 'off_hand' && !c.is_first_person"
+        },
+        {
+          "controller.render.qaseda_icon": "c.item_slot == 'main_hand'"
         }
       ]
     }

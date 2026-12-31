@@ -1,0 +1,139 @@
+{
+  "format_version": "1.12.0",
+  "minecraft:geometry": [
+    {
+      "description": {
+        "identifier": "geometry.qaseda.flag_elytra",
+        "texture_width": 256,
+        "texture_height": 256,
+        "visible_bounds_width": 4,
+        "visible_bounds_height": 4,
+        "visible_bounds_offset": [
+          0,
+          1,
+          0
+        ]
+      },
+      "bones": [
+        {
+          "name": "body",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "left_wing",
+          "parent": "body",
+          "pivot": [
+            0,
+            24,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -10,
+                0,
+                0
+              ],
+              "size": [
+                10,
+                20,
+                2
+              ],
+              "uv": {
+                "south": {
+                  "uv": [
+                    0,
+                    0
+                  ],
+                  "uv_size": [
+                    80,
+                    160
+                  ]
+                },
+                "north": {
+                  "uv": [
+                    160,
+                    0
+                  ],
+                  "uv_size": [
+                    40,
+                    80
+                  ]
+                },
+                "east": {
+                  "uv": [
+                    240,
+                    0
+                  ],
+                  "uv_size": [
+                    8,
+                    144
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "right_wing",
+          "parent": "body",
+          "pivot": [
+            0,
+            24,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "size": [
+                10,
+                20,
+                2
+              ],
+              "uv": {
+                "south": {
+                  "uv": [
+                    80,
+                    0
+                  ],
+                  "uv_size": [
+                    80,
+                    160
+                  ]
+                },
+                "north": {
+                  "uv": [
+                    200,
+                    0
+                  ],
+                  "uv_size": [
+                    40,
+                    80
+                  ]
+                },
+                "west": {
+                  "uv": [
+                    240,
+                    0
+                  ],
+                  "uv_size": [
+                    8,
+                    144
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

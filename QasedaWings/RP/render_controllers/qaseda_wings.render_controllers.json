@@ -11,6 +11,17 @@
       "textures": [
         "Texture.default"
       ]
+    },
+    "controller.render.qaseda_icon": {
+      "geometry": "Geometry.icon",
+      "materials": [
+        {
+          "*": "Material.icon"
+        }
+      ],
+      "textures": [
+        "Texture.icon"
+      ]
     }
   }
 }

@@ -1,0 +1,43 @@
+{
+  "format_version": "1.8.0",
+  "render_controllers": {
+    "controller.render.qaseda_elytra": {
+      "arrays": {
+        "textures": {
+          "Array.looks": [
+            "Texture.default",
+            "Texture.germany",
+            "Texture.turkey",
+            "Texture.iraq",
+            "Texture.egypt",
+            "Texture.japan",
+            "Texture.spain",
+            "Texture.china"
+          ]
+        },
+        "geometries": {
+          "Array.shapes": [
+            "Geometry.default",
+            "Geometry.flag",
+            "Geometry.flag",
+            "Geometry.flag",
+            "Geometry.flag",
+            "Geometry.flag",
+            "Geometry.flag",
+            "Geometry.flag"
+          ]
+        }
+      },
+      "geometry": "Array.shapes[q.property('qaseda:elytra_flag')]",
+      "materials": [
+        {
+          "*": "variable.is_enchanted ? Material.enchanted : Material.default"
+        }
+      ],
+      "textures": [
+        "Array.looks[q.property('qaseda:elytra_flag')]",
+        "Texture.enchanted"
+      ]
+    }
+  }
+}

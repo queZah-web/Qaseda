@@ -3,21 +3,24 @@
 
 Usage: python3 tools/build_wings.py   (needs Pillow and numpy)
 
-Each piece is a chest-slot item (behavior pack) with an attachable (resource
-pack) whose model hangs off the player's "body" bone, like the vanilla elytra.
+Each piece is an off-hand item (behavior pack) with an attachable (resource
+pack) whose model hangs off the player's "body" bone, so it shows on the back.
+Pieces are woven at the Wing Loom block, which also paints flags on vanilla
+elytra; see tools/loom/main.js and tools/loom_art.py.
 Bedrock axes: +x is the player's left, +z is behind the player. Pieces are
 authored for the left side and mirrored.
 """
-import json, math, os, random, shutil, zipfile
+import json, math, os, random, shutil, sys, zipfile
 from multiprocessing import Pool
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import build_skins as skins
+import loom_art as loom
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "QasedaWings"
-VERSION, ENGINE = [1, 0, 0], [1, 21, 50]
+VERSION, ENGINE = [1, 1, 0], [1, 26, 70]   # engine follows tools/loom/vanilla_player.json
 rng = random.Random(7)
 T = "q.life_time"
 
@@ -70,7 +73,8 @@ def neg(e): return -e if isinstance(e, (int, float)) else f"-({e})"
 # ---------- model ----------
 class Model:
     def __init__(self):
-        self.bones = {"body": dict(parent=None, pivot=(0, 24, 0), rot=(0, 0, 0), anim={}, cubes=[])}
+        still = lambda parent, y: dict(parent=parent, pivot=(0, y, 0), rot=(0, 0, 0), anim={}, cubes=[])
+        self.bones = {"root": still(None, 0), "waist": still("root", 12), "body": dict(parent="waist", pivot=(0, 24, 0), rot=(0, 0, 0), anim={}, cubes=[])}
         self.arts = []
 
     def bone(self, name, pivot, rot=(0, 0, 0), parent="body", **anim):
@@ -453,7 +457,7 @@ def draw(faces, W, H, scale, yaw, pitch=12, cy=18):
     col = np.zeros((H, W, 4), np.uint8); zb = np.full((H, W), -1e9)
     a, b = math.radians(yaw), math.radians(pitch)
     # camera in front of the player (looking towards +z) at yaw 0
-    V = np.array([[1, 0, 0], [0, math.cos(b), math.sin(b)], [0, math.sin(b), -math.cos(b)]]) @ np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+    V = np.array([[-1, 0, 0], [0, math.cos(b), math.sin(b)], [0, math.sin(b), -math.cos(b)]]) @ np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
     for M, pts, art, f in faces:
         P = []
         for p in pts:
@@ -505,6 +509,82 @@ def preview():
 
 
 # ---------- packs ----------
+BACK_TAG = "qaseda:back_piece"
+
+
+def cost(item, n): return {"id": f"minecraft:{item}", "n": n, "label": item.replace("_", " ").title()}
+
+
+def save_image(im, path):
+    p = OUT / path; p.parent.mkdir(parents=True, exist_ok=True); im.save(p)
+
+
+def write_loom(put, pieces):
+    """The Wing Loom block, its script, and the elytra that shows the chosen flag. Returns lang lines."""
+    # block
+    faces = {"*": "side", "north": "front", "up": "top", "down": "bottom"}
+    put("BP/blocks/wing_loom.json", {"format_version": "1.21.90", "minecraft:block": {
+        "description": {"identifier": "qaseda:wing_loom", "menu_category": {"category": "items"},
+                        "traits": {"minecraft:placement_direction": {"enabled_states": ["minecraft:cardinal_direction"], "y_rotation_offset": 180}}},
+        "components": {"qaseda:loom": {}, "minecraft:geometry": "minecraft:geometry.full_block", "minecraft:destructible_by_mining": {"seconds_to_destroy": 2.5},
+                       "minecraft:map_color": "#b08a54", "minecraft:material_instances": {k: {"texture": f"qaseda_loom_{v}", "render_method": "opaque"} for k, v in faces.items()}},
+        "permutations": [{"condition": f"q.block_state('minecraft:cardinal_direction') == '{d}'", "components": {"minecraft:transformation": {"rotation": [0, a, 0]}}}
+                         for d, a in (("north", 0), ("west", 90), ("south", 180), ("east", -90))]}})
+    for k, im in loom.loom_textures().items(): save_image(im, f"RP/textures/qaseda/blocks/loom_{k}.png")
+    put("RP/textures/terrain_texture.json", {"resource_pack_name": "qaseda_wings", "texture_name": "atlas.terrain", "padding": 8, "num_mip_levels": 4,
+        "texture_data": {f"qaseda_loom_{k}": {"textures": [f"textures/qaseda/blocks/loom_{k}"]} for k in ("front", "side", "top", "bottom")}})
+    put("RP/blocks.json", {"format_version": "1.21.40", "qaseda:wing_loom": {"sound": "wood"}})
+    put("BP/recipes/wing_loom.json", {"format_version": "1.20.10", "minecraft:recipe_shaped": {"description": {"identifier": "qaseda:wing_loom"}, "tags": ["crafting_table"],
+        "pattern": ["FSF", "GLG", "FSF"], "key": {"F": {"item": "minecraft:feather"}, "S": {"item": "minecraft:string"}, "G": {"item": "minecraft:gold_ingot"}, "L": {"item": "minecraft:loom"}},
+        "unlock": [{"item": "minecraft:loom"}], "result": {"item": "qaseda:wing_loom"}}})
+    # script
+    flags = [{"id": f, "name": en, "icon": f"textures/qaseda/items/elytra_{f}", "cost": [cost(f"{c}_dye", 1) for c in dyes]} for f, en, _, dyes in loom.FLAGS]
+    put("BP/scripts/main.js", (ROOT / "tools/loom/main.js").read_text(encoding="utf-8"))
+    put("BP/scripts/config.js", "// Generated by tools/build_wings.py\n" + "".join(f"export const {k} = {json.dumps(v, indent=2)};\n" for k, v in (("PIECES", pieces), ("FLAGS", flags))))
+    # player property telling clients which flag to draw; everything else is the vanilla player
+    player = json.loads((ROOT / "tools/loom/vanilla_player.json").read_text(encoding="utf-8"))
+    player["minecraft:entity"]["description"]["properties"] = {"qaseda:elytra_flag": {"type": "int", "range": [0, len(flags)], "default": 0, "client_sync": True}}
+    put("BP/entities/player.json", player)
+    # vanilla elytra attachable plus flag looks; a back piece in the off hand hides the elytra
+    names = [f[0] for f in loom.FLAGS]
+    put("RP/models/entity/flag_elytra.geo.json", loom.elytra_geometry())
+    for f in names:
+        save_image(loom.elytra_texture(f), f"RP/textures/qaseda/models/elytra_{f}.png"); save_image(loom.flag_icon(f), f"RP/textures/qaseda/items/elytra_{f}.png")
+    put("RP/attachables/elytra.json", {"format_version": "1.10.0", "minecraft:attachable": {"description": {"identifier": "minecraft:elytra",
+        "materials": {"default": "elytra", "enchanted": "elytra_glint"},
+        "textures": {"default": "textures/models/armor/elytra", "enchanted": "textures/misc/enchanted_actor_glint", **{f: f"textures/qaseda/models/elytra_{f}" for f in names}},
+        "geometry": {"default": "geometry.elytra", "flag": "geometry.qaseda.flag_elytra"},
+        "animations": {"default_controller": "controller.animation.elytra.default", **{k: f"animation.elytra.{k}" for k in ("default", "gliding", "sneaking", "sleeping", "swimming")}},
+        "scripts": {"parent_setup": "variable.chest_layer_visible = 0.0;", "animate": ["default_controller"]},
+        "render_controllers": [{"controller.render.qaseda_elytra": f"!q.equipped_item_any_tag('slot.weapon.offhand', '{BACK_TAG}')"}]}}})
+    put("RP/render_controllers/qaseda_elytra.render_controllers.json", {"format_version": "1.8.0", "render_controllers": {"controller.render.qaseda_elytra": {
+        "arrays": {"textures": {"Array.looks": ["Texture.default"] + [f"Texture.{f}" for f in names]}, "geometries": {"Array.shapes": ["Geometry.default"] + ["Geometry.flag"] * len(names)}},
+        "geometry": "Array.shapes[q.property('qaseda:elytra_flag')]", "materials": [{"*": "variable.is_enchanted ? Material.enchanted : Material.default"}],
+        "textures": ["Array.looks[q.property('qaseda:elytra_flag')]", "Texture.enchanted"]}}})
+    return ["tile.qaseda:wing_loom.name=Wing Loom"]
+
+
+def loom_preview():
+    """Still picture: the block and the seven flag elytra (pose approximates the vanilla resting pose)."""
+    cw, ch = 300, 330; sheet = Image.new("RGB", (cw * 4, ch * 2), "#1d2233"); d = ImageDraw.Draw(sheet)
+    font, small = ImageFont.truetype("DejaVuSans-Bold.ttf", 20), ImageFont.truetype("DejaVuSans.ttf", 14)
+    geo = loom.elytra_geometry()["minecraft:geometry"][0]["bones"][1:]; skin = skins.babylon_king(); tex = {k: np.array(v.convert("RGBA")) for k, v in loom.loom_textures().items()}
+    def elytra(f):
+        sheet_ = np.array(loom.elytra_texture(f))
+        for b, sx in zip(geo, (1, -1)):
+            M = about(b["pivot"], rot(15, 0, -13 * sx), (-4.5 * sx, 4, -1)); c = b["cubes"][0]
+            for face, uv in c["uv"].items():
+                (u, v), (w, h) = uv["uv"], uv["uv_size"]
+                yield M, face_corners(c["origin"], c["size"], face), sheet_[v:v + h, u:u + w], face
+    for i, (f, en, ar) in enumerate([(None, "Wing Loom", "نول الأجنحة")] + [x[:3] for x in loom.FLAGS]):
+        x, y = i % 4 * cw, i // 4 * ch; d.rectangle((x + 4, y + 4, x + cw - 5, y + ch - 5), fill="#2a3147")
+        if f: im = draw([*player_faces(skin), *elytra(f)], 580, 540, 15, 196, cy=17)
+        else: im = draw([(np.eye(4), face_corners((-8, 0, -8), (16, 16, 16), k), tex[v], k) for k, v in dict(north="front", east="side", west="side", south="side", up="top").items()], 580, 540, 20, 32, 28, 8)
+        im = im.resize((290, 270), Image.BOX); sheet.paste(im, (x + 5, y + 5), im)
+        d.text((x + cw / 2, y + 290), ar, "#ffffff", font, "mm"); d.text((x + cw / 2, y + 312), en, "#aab3cc", small, "mm")
+    sheet.save(ROOT / "loom_preview.png")
+
+
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     def put(path, o):
@@ -514,22 +594,28 @@ def main():
     def manifest(k, typ, desc, dep):
         return {"format_version": 2, "header": {"name": "Qaseda Wings", "description": desc, "uuid": ids[k], "version": VERSION, "min_engine_version": ENGINE},
                 "modules": [{"type": typ, "uuid": ids[k + "m"], "version": VERSION}], "dependencies": [{"uuid": ids[dep], "version": VERSION}]}
+    bp = manifest("bp", "data", "Animated back pieces and the Wing Loom", "rp")
+    bp["modules"].append({"type": "script", "language": "javascript", "entry": "scripts/main.js", "uuid": "a3c60b7e-2d94-4e18-b5f7-91e0d4c82605", "version": VERSION})
+    bp["dependencies"] += [{"module_name": "@minecraft/server", "version": "2.0.0"}, {"module_name": "@minecraft/server-ui", "version": "2.0.0"}]
     put("RP/manifest.json", manifest("rp", "resources", "Models and animations for the Qaseda back pieces", "bp"))
-    put("BP/manifest.json", manifest("bp", "data", "Ten animated back pieces, worn in the chestplate slot", "rp"))
+    put("BP/manifest.json", bp)
     put("RP/render_controllers/qaseda_wings.render_controllers.json", {"format_version": "1.8.0", "render_controllers": {"controller.render.qaseda_wings": {
-        "geometry": "Geometry.default", "materials": [{"*": "Material.default"}], "textures": ["Texture.default"]}}})
-    models, atlas, lang, anims = [], {}, [], {}
+        "geometry": "Geometry.default", "materials": [{"*": "Material.default"}], "textures": ["Texture.default"]},
+        "controller.render.qaseda_icon": {"geometry": "Geometry.icon", "materials": [{"*": "Material.icon"}], "textures": ["Texture.icon"]}}})
+    models, atlas, lang, anims, config = [], {}, [], {}, []
     for pid, en, _, _, fn, ing in PIECES:
         m = Model(); fn(m); m.pack(); models.append(m); full = f"qaseda:{pid}"
         put(f"RP/models/entity/{pid}.geo.json", m.geometry(f"geometry.qaseda.{pid}"))
         anims[f"animation.qaseda.{pid}"] = m.animation()
         put(f"RP/attachables/{pid}.json", {"format_version": "1.10.0", "minecraft:attachable": {"description": {
-            "identifier": full, "materials": {"default": "entity_emissive_alpha"}, "textures": {"default": f"textures/qaseda/models/{pid}"},
-            "geometry": {"default": f"geometry.qaseda.{pid}"}, "animations": {"move": f"animation.qaseda.{pid}"},
+            "identifier": full, "materials": {"default": "entity_emissive_alpha", "icon": "entity_alphatest"}, "textures": {"default": f"textures/qaseda/models/{pid}", "icon": f"textures/qaseda/items/{pid}"},
+            "geometry": {"default": f"geometry.qaseda.{pid}", "icon": "geometry.qaseda.held_icon"}, "animations": {
+                "move": f"animation.qaseda.{pid}", "hold_first": "animation.qaseda.hold_first_person", "hold_third": "animation.qaseda.hold_third_person"},
             "scripts": {"pre_animation": [
                 "v.air = (v.air ?? 0.0) + ((q.is_on_ground ? 0.0 : 1.0) - (v.air ?? 0.0)) * 0.08;",
-                "v.fold = (v.fold ?? 0.0) + ((q.is_sneaking ? 1.0 : 0.0) - (v.fold ?? 0.0)) * 0.1;"], "animate": ["move"]},
-            "render_controllers": [{"controller.render.qaseda_wings": "!c.is_first_person"}]}}})
+                "v.fold = (v.fold ?? 0.0) + ((q.is_sneaking ? 1.0 : 0.0) - (v.fold ?? 0.0)) * 0.1;"], "animate": ["move", {"hold_first": "c.is_first_person"}, {"hold_third": "!c.is_first_person"}]},
+            "render_controllers": [{"controller.render.qaseda_wings": "c.item_slot == 'off_hand' && !c.is_first_person"},
+                                   {"controller.render.qaseda_icon": "c.item_slot == 'main_hand'"}]}}})
         tex = OUT / f"RP/textures/qaseda/models/{pid}.tga"; tex.parent.mkdir(parents=True, exist_ok=True); m.atlas.save(tex)
         big = draw(model_faces(m, 0, 0, 0), 700, 700, 10, 180, 0); big = big.crop(big.getbbox()); s = max(big.size)
         sq = Image.new("RGBA", (s, s)); sq.paste(big, ((s - big.width) // 2, (s - big.height) // 2))
@@ -539,10 +625,16 @@ def main():
         put(f"BP/items/{pid}.json", {"format_version": "1.21.50", "minecraft:item": {
             "description": {"identifier": full, "menu_category": {"category": "equipment"}},
             "components": {"minecraft:icon": f"qaseda_{pid}", "minecraft:display_name": {"value": f"item.{full}"}, "minecraft:max_stack_size": 1,
-                           "minecraft:wearable": {"slot": "slot.armor.chest", "protection": 6}}}})
-        put(f"BP/recipes/{pid}.json", {"format_version": "1.20.10", "minecraft:recipe_shaped": {"description": {"identifier": full}, "tags": ["crafting_table"],
-            "pattern": ["F F", "XLX", "F F"], "key": {"F": {"item": "minecraft:feather"}, "X": {"item": f"minecraft:{ing}"}, "L": {"item": "minecraft:leather"}},
-            "unlock": [{"item": f"minecraft:{ing}"}], "result": {"item": full}}})
+                           "minecraft:allow_off_hand": {"value": True}, "minecraft:tags": {"tags": [BACK_TAG]}}}})
+        config.append({"id": full, "name": en, "icon": f"textures/qaseda/items/{pid}", "cost": [
+            cost("feather", 4), cost("leather", 1), cost(ing, 2)]})
+    anims["animation.qaseda.hold_first_person"] = {"loop": True, "bones": {"held_icon": {"rotation": [27, -39, -159], "position": [0, 14.5, 2.4]}}}
+    anims["animation.qaseda.hold_third_person"] = {"loop": True, "bones": {"held_icon": {"rotation": [-20, -32.5, 0], "position": [0, 19, -4], "scale": 0.65}}}
+    put("RP/models/entity/held_icon.geo.json", {"format_version": "1.16.0", "minecraft:geometry": [{"description": {"identifier": "geometry.qaseda.held_icon",
+        "texture_width": 32, "texture_height": 32, "visible_bounds_width": 4, "visible_bounds_height": 4, "visible_bounds_offset": [0, 1, 0]},
+        "bones": [{"name": "held_icon", "binding": "q.item_slot_to_bone_name(c.item_slot)", "pivot": [0, 4, 0], "cubes": [{"origin": [-6, -2, 0], "size": [12, 12, 0],
+            "uv": {"north": {"uv": [0, 0], "uv_size": [32, 32]}, "south": {"uv": [32, 0], "uv_size": [-32, 32]}}}]}]}]})
+    lang += write_loom(put, config)
     put("RP/animations/qaseda_wings.animation.json", {"format_version": "1.8.0", "animations": anims})
     put("RP/textures/item_texture.json", {"resource_pack_name": "qaseda_wings", "texture_name": "atlas.items", "texture_data": atlas})
     put("RP/texts/en_US.lang", "\n".join(lang) + "\n"); put("RP/texts/languages.json", ["en_US"])
@@ -552,7 +644,8 @@ def main():
     with zipfile.ZipFile(ROOT / "QasedaWings.mcaddon", "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(OUT.rglob("*")):
             if f.is_file(): z.write(f, f"QasedaWings_{f.relative_to(OUT)}")
-    preview()
+    loom_preview()
+    if "--no-gif" not in sys.argv: preview()
 
 
 if __name__ == "__main__":

@@ -2,34 +2,37 @@
   "format_version": "1.20.10",
   "minecraft:recipe_shaped": {
     "description": {
-      "identifier": "qaseda:falcon_wings"
+      "identifier": "qaseda:wing_loom"
     },
     "tags": [
       "crafting_table"
     ],
     "pattern": [
-      "F F",
-      "XLX",
-      "F F"
+      "FSF",
+      "GLG",
+      "FSF"
     ],
     "key": {
       "F": {
         "item": "minecraft:feather"
       },
-      "X": {
+      "S": {
+        "item": "minecraft:string"
+      },
+      "G": {
         "item": "minecraft:gold_ingot"
       },
       "L": {
-        "item": "minecraft:leather"
+        "item": "minecraft:loom"
       }
     },
     "unlock": [
       {
-        "item": "minecraft:gold_ingot"
+        "item": "minecraft:loom"
       }
     ],
     "result": {
-      "item": "qaseda:falcon_wings"
+      "item": "qaseda:wing_loom"
     }
   }
 }
