@@ -34,7 +34,7 @@ public class LandingTest {
     public void groundIsInsideSpreadAndStartsOutside() {
         for (int[] z : new int[][] {{0, 100, 540, 900}, {100, 0, 2000, 900}, {10, 10, 60, 60}}) {
             List<int[]> g = Landing.ground(z[0], z[1], z[2], z[3]);
-            assertTrue(g.size() >= 20 && g.size() <= 64);
+            assertTrue(g.size() >= (z[2] - z[0] < 100 ? 9 : 20) && g.size() <= 64);
             assertEquals(g.size(), g.stream().map(p -> p[0] + "," + p[1]).distinct().count());
             for (int[] p : g) assertTrue(p[0] >= z[0] && p[0] < z[2] && p[1] >= z[1] && p[1] < z[3]);
             int[] first = g.get(0), last = g.get(g.size() - 1);
@@ -78,6 +78,12 @@ public class LandingTest {
         m.landed(m.next(30).stream().filter(p -> p != first).count());
         m.landed(m.next(27).get(0) == first ? 0 : 1);
         assertEquals(3, m.good().size());
+    }
+
+    @Test
+    public void triesFewerPlacesInATinyArea() {
+        assertEquals(9, Landing.ground(100, 100, 145, 145).size());
+        assertEquals(64, Landing.ground(0, 0, 800, 800).size());
     }
 
     @Test

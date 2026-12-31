@@ -13,6 +13,8 @@ import java.util.List;
 final class Landing {
     /** Places tried together, and troops sent together once a good place is known. */
     static final int TRY = 4, SEND = 10;
+    /** Pixels between places at least; closer ones are the same to a game. */
+    private static final int APART = 20;
     private static final int COLUMNS = 8;
 
     private final List<int[]> ground;
@@ -37,8 +39,9 @@ final class Landing {
     /** Places spread over an area, the outer ones first: the middle is usually where the enemy is. */
     static List<int[]> ground(int left, int top, int right, int bottom) {
         int w = right - left, h = bottom - top;
-        int columns = w >= h ? COLUMNS : Math.max(3, Math.round((float) COLUMNS * w / h));
-        int rows = h >= w ? COLUMNS : Math.max(3, Math.round((float) COLUMNS * h / w));
+        int most = Math.max(3, Math.min(COLUMNS, Math.max(w, h) / APART)); // fewer in a tiny area
+        int columns = w >= h ? most : Math.max(3, Math.round((float) most * w / h));
+        int rows = h >= w ? most : Math.max(3, Math.round((float) most * h / w));
         List<int[]> out = new ArrayList<>();
         for (int ring = 0; ring * 2 < Math.min(columns, rows); ring++) {
             int r = ring, x1 = columns - 1 - ring, y1 = rows - 1 - ring;

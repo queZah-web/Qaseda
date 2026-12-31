@@ -772,7 +772,7 @@ public class ClickService extends AccessibilityService {
         put(t, p);
         main.postDelayed(() -> {
             if (bubble == t) hideBubble();
-        }, 3000 + 30L * s.length());
+        }, 2000 + 30L * s.length() + 1000L * s.split("\n").length); // time to read all of it
     }
 
     private void hideBubble() {
