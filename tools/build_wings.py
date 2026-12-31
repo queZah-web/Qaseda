@@ -17,10 +17,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import build_skins as skins
 import loom_art as loom
+import loom_ui
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "QasedaWings"
-VERSION, ENGINE = [1, 1, 0], [1, 26, 70]   # engine follows tools/loom/vanilla_player.json
+VERSION, ENGINE = [1, 2, 0], [1, 26, 70]   # engine follows tools/loom/vanilla_player.json
 rng = random.Random(7)
 T = "q.life_time"
 
@@ -512,21 +513,26 @@ def preview():
 BACK_TAG = "qaseda:back_piece"
 
 
-def cost(item, n): return {"id": f"minecraft:{item}", "n": n, "label": item.replace("_", " ").title()}
+GHOST = "qaseda:ui_"
+VANILLA_ICONS = {"slime_ball": "items/slimeball", "lapis_lazuli": "items/dye_powder_blue", "packed_ice": "blocks/ice_packed", "redstone": "items/redstone_dust",
+                 "white_dye": "items/dye_powder_white_new", "black_dye": "items/dye_powder_black_new"}
+
+
+def cost(item, n): return {"id": f"minecraft:{item}", "n": n}
 
 
 def save_image(im, path):
     p = OUT / path; p.parent.mkdir(parents=True, exist_ok=True); im.save(p)
 
 
-def write_loom(put, pieces):
+def write_loom(put, pieces, atlas):
     """The Wing Loom block, its script, and the elytra that shows the chosen flag. Returns lang lines."""
     # block
     faces = {"*": "side", "north": "front", "up": "top", "down": "bottom"}
-    put("BP/blocks/wing_loom.json", {"format_version": "1.21.90", "minecraft:block": {
+    put("BP/blocks/wing_loom.json", {"format_version": "1.26.60", "minecraft:block": {
         "description": {"identifier": "qaseda:wing_loom", "menu_category": {"category": "items"},
                         "traits": {"minecraft:placement_direction": {"enabled_states": ["minecraft:cardinal_direction"], "y_rotation_offset": 180}}},
-        "components": {"qaseda:loom": {}, "minecraft:geometry": "minecraft:geometry.full_block", "minecraft:destructible_by_mining": {"seconds_to_destroy": 2.5},
+        "components": {"minecraft:block_entity": {"container": {"slot_count": loom_ui.SIZE, "title": "tile.qaseda:wing_loom.name"}}, "minecraft:geometry": "minecraft:geometry.full_block_v1", "minecraft:destructible_by_mining": {"seconds_to_destroy": 2.5},
                        "minecraft:map_color": "#b08a54", "minecraft:material_instances": {k: {"texture": f"qaseda_loom_{v}", "render_method": "opaque"} for k, v in faces.items()}},
         "permutations": [{"condition": f"q.block_state('minecraft:cardinal_direction') == '{d}'", "components": {"minecraft:transformation": {"rotation": [0, a, 0]}}}
                          for d, a in (("north", 0), ("west", 90), ("south", 180), ("east", -90))]}})
@@ -537,19 +543,38 @@ def write_loom(put, pieces):
     put("BP/recipes/wing_loom.json", {"format_version": "1.20.10", "minecraft:recipe_shaped": {"description": {"identifier": "qaseda:wing_loom"}, "tags": ["crafting_table"],
         "pattern": ["FSF", "GLG", "FSF"], "key": {"F": {"item": "minecraft:feather"}, "S": {"item": "minecraft:string"}, "G": {"item": "minecraft:gold_ingot"}, "L": {"item": "minecraft:loom"}},
         "unlock": [{"item": "minecraft:loom"}], "result": {"item": "qaseda:wing_loom"}}})
+    # patterns, and the ghost items that draw them inside the container
+    flags = [{"id": f"elytra_{f}", "name": en, "flag": i + 1, "cost": [cost("elytra", 1), *(cost(f"{c}_dye", 1) for c in dyes)]} for i, (f, en, _, dyes) in enumerate(loom.FLAGS)]
+    patterns = [*pieces, *flags, {"id": "elytra_plain", "name": "Plain", "flag": 0, "cost": [cost("elytra", 1)]}]
+    assert len(patterns) == loom_ui.PATTERNS and all(len(p["cost"]) <= 3 for p in patterns)
+    lines = []
+    def ghost(name, label, texture, stack=1):
+        put(f"BP/items/ui/{name}.json", {"format_version": "1.21.50", "minecraft:item": {"description": {"identifier": GHOST + name, "menu_category": {"category": "none"}},
+            "components": {"minecraft:icon": f"qaseda_ui_{name}", "minecraft:display_name": {"value": f"item.{GHOST}{name}"}, "minecraft:max_stack_size": stack}}})
+        atlas[f"qaseda_ui_{name}"] = {"textures": [texture]}; lines.append(f"item.{GHOST}{name}={label}")
+    save_image(loom.flag_icon(None), "RP/textures/qaseda/items/elytra_plain.png")
+    for f, *_ in loom.FLAGS: save_image(loom.flag_icon(f), f"RP/textures/qaseda/items/elytra_{f}.png")
+    for p in patterns:
+        label = p["name"] + (" Elytra" if "flag" in p else ""); path = f"textures/qaseda/items/{p['id']}"
+        save_image(loom.selected(Image.open(OUT / f"RP/{path}.png")), f"RP/textures/qaseda/ui/{p['id']}_on.png")
+        ghost(p["id"], label, path); ghost(p["id"] + "_on", label, f"textures/qaseda/ui/{p['id']}_on")
+    for item in sorted({c["id"].split(":")[1] for p in patterns for c in p["cost"]}):
+        icon = VANILLA_ICONS.get(item) or "items/" + (f"dye_powder_{item[:-4]}" if item.endswith("_dye") else item)
+        ghost(f"need_{item}", "Needs " + item.replace("_", " ").title(), f"textures/{icon}", 64)
+    put("RP/ui/data_driven_container_screen.json", loom_ui.screen())
     # script
-    flags = [{"id": f, "name": en, "icon": f"textures/qaseda/items/elytra_{f}", "cost": [cost(f"{c}_dye", 1) for c in dyes]} for f, en, _, dyes in loom.FLAGS]
     put("BP/scripts/main.js", (ROOT / "tools/loom/main.js").read_text(encoding="utf-8"))
-    put("BP/scripts/config.js", "// Generated by tools/build_wings.py\n" + "".join(f"export const {k} = {json.dumps(v, indent=2)};\n" for k, v in (("PIECES", pieces), ("FLAGS", flags))))
+    values = {"BLOCK": "qaseda:wing_loom", "GHOST": GHOST, "SLOTS": loom_ui.SLOTS, "PATTERNS": patterns}
+    put("BP/scripts/config.js", "// Generated by tools/build_wings.py\n" + "".join(f"export const {k} = {json.dumps(v, indent=2)};\n" for k, v in values.items()))
     # player property telling clients which flag to draw; everything else is the vanilla player
     player = json.loads((ROOT / "tools/loom/vanilla_player.json").read_text(encoding="utf-8"))
-    player["minecraft:entity"]["description"]["properties"] = {"qaseda:elytra_flag": {"type": "int", "range": [0, len(flags)], "default": 0, "client_sync": True}}
+    player["minecraft:entity"]["description"]["properties"] = {"qaseda:elytra_flag": {"type": "int", "range": [0, len(loom.FLAGS)], "default": 0, "client_sync": True}}
     put("BP/entities/player.json", player)
     # vanilla elytra attachable plus flag looks; a back piece in the off hand hides the elytra
     names = [f[0] for f in loom.FLAGS]
     put("RP/models/entity/flag_elytra.geo.json", loom.elytra_geometry())
     for f in names:
-        save_image(loom.elytra_texture(f), f"RP/textures/qaseda/models/elytra_{f}.png"); save_image(loom.flag_icon(f), f"RP/textures/qaseda/items/elytra_{f}.png")
+        save_image(loom.elytra_texture(f), f"RP/textures/qaseda/models/elytra_{f}.png")
     put("RP/attachables/elytra.json", {"format_version": "1.10.0", "minecraft:attachable": {"description": {"identifier": "minecraft:elytra",
         "materials": {"default": "elytra", "enchanted": "elytra_glint"},
         "textures": {"default": "textures/models/armor/elytra", "enchanted": "textures/misc/enchanted_actor_glint", **{f: f"textures/qaseda/models/elytra_{f}" for f in names}},
@@ -561,7 +586,7 @@ def write_loom(put, pieces):
         "arrays": {"textures": {"Array.looks": ["Texture.default"] + [f"Texture.{f}" for f in names]}, "geometries": {"Array.shapes": ["Geometry.default"] + ["Geometry.flag"] * len(names)}},
         "geometry": "Array.shapes[q.property('qaseda:elytra_flag')]", "materials": [{"*": "variable.is_enchanted ? Material.enchanted : Material.default"}],
         "textures": ["Array.looks[q.property('qaseda:elytra_flag')]", "Texture.enchanted"]}}})
-    return ["tile.qaseda:wing_loom.name=Wing Loom"]
+    return ["tile.qaseda:wing_loom.name=Wing Loom", *lines]
 
 
 def loom_preview():
@@ -596,7 +621,7 @@ def main():
                 "modules": [{"type": typ, "uuid": ids[k + "m"], "version": VERSION}], "dependencies": [{"uuid": ids[dep], "version": VERSION}]}
     bp = manifest("bp", "data", "Animated back pieces and the Wing Loom", "rp")
     bp["modules"].append({"type": "script", "language": "javascript", "entry": "scripts/main.js", "uuid": "a3c60b7e-2d94-4e18-b5f7-91e0d4c82605", "version": VERSION})
-    bp["dependencies"] += [{"module_name": "@minecraft/server", "version": "2.0.0"}, {"module_name": "@minecraft/server-ui", "version": "2.0.0"}]
+    bp["dependencies"] += [{"module_name": "@minecraft/server", "version": "2.12.0"}]
     put("RP/manifest.json", manifest("rp", "resources", "Models and animations for the Qaseda back pieces", "bp"))
     put("BP/manifest.json", bp)
     put("RP/render_controllers/qaseda_wings.render_controllers.json", {"format_version": "1.8.0", "render_controllers": {"controller.render.qaseda_wings": {
@@ -626,7 +651,7 @@ def main():
             "description": {"identifier": full, "menu_category": {"category": "equipment"}},
             "components": {"minecraft:icon": f"qaseda_{pid}", "minecraft:display_name": {"value": f"item.{full}"}, "minecraft:max_stack_size": 1,
                            "minecraft:allow_off_hand": {"value": True}, "minecraft:tags": {"tags": [BACK_TAG]}}}})
-        config.append({"id": full, "name": en, "icon": f"textures/qaseda/items/{pid}", "cost": [
+        config.append({"id": pid, "name": en, "give": full, "cost": [
             cost("feather", 4), cost("leather", 1), cost(ing, 2)]})
     anims["animation.qaseda.hold_first_person"] = {"loop": True, "bones": {"held_icon": {"rotation": [27, -39, -159], "position": [0, 14.5, 2.4]}}}
     anims["animation.qaseda.hold_third_person"] = {"loop": True, "bones": {"held_icon": {"rotation": [-20, -32.5, 0], "position": [0, 19, -4], "scale": 0.65}}}
@@ -634,7 +659,7 @@ def main():
         "texture_width": 32, "texture_height": 32, "visible_bounds_width": 4, "visible_bounds_height": 4, "visible_bounds_offset": [0, 1, 0]},
         "bones": [{"name": "held_icon", "binding": "q.item_slot_to_bone_name(c.item_slot)", "pivot": [0, 4, 0], "cubes": [{"origin": [-6, -2, 0], "size": [12, 12, 0],
             "uv": {"north": {"uv": [0, 0], "uv_size": [32, 32]}, "south": {"uv": [32, 0], "uv_size": [-32, 32]}}}]}]}]})
-    lang += write_loom(put, config)
+    lang += write_loom(put, config, atlas)
     put("RP/animations/qaseda_wings.animation.json", {"format_version": "1.8.0", "animations": anims})
     put("RP/textures/item_texture.json", {"resource_pack_name": "qaseda_wings", "texture_name": "atlas.items", "texture_data": atlas})
     put("RP/texts/en_US.lang", "\n".join(lang) + "\n"); put("RP/texts/languages.json", ["en_US"])

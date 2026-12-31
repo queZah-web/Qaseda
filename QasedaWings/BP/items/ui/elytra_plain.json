@@ -1,0 +1,18 @@
+{
+  "format_version": "1.21.50",
+  "minecraft:item": {
+    "description": {
+      "identifier": "qaseda:ui_elytra_plain",
+      "menu_category": {
+        "category": "none"
+      }
+    },
+    "components": {
+      "minecraft:icon": "qaseda_ui_elytra_plain",
+      "minecraft:display_name": {
+        "value": "item.qaseda:ui_elytra_plain"
+      },
+      "minecraft:max_stack_size": 1
+    }
+  }
+}

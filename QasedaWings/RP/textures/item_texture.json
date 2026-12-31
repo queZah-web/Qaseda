@@ -51,6 +51,276 @@
       "textures": [
         "textures/qaseda/items/kraken_arms"
       ]
+    },
+    "qaseda_ui_falcon_wings": {
+      "textures": [
+        "textures/qaseda/items/falcon_wings"
+      ]
+    },
+    "qaseda_ui_falcon_wings_on": {
+      "textures": [
+        "textures/qaseda/ui/falcon_wings_on"
+      ]
+    },
+    "qaseda_ui_babylon_halo": {
+      "textures": [
+        "textures/qaseda/items/babylon_halo"
+      ]
+    },
+    "qaseda_ui_babylon_halo_on": {
+      "textures": [
+        "textures/qaseda/ui/babylon_halo_on"
+      ]
+    },
+    "qaseda_ui_butterfly_wings": {
+      "textures": [
+        "textures/qaseda/items/butterfly_wings"
+      ]
+    },
+    "qaseda_ui_butterfly_wings_on": {
+      "textures": [
+        "textures/qaseda/ui/butterfly_wings_on"
+      ]
+    },
+    "qaseda_ui_shadow_wings": {
+      "textures": [
+        "textures/qaseda/items/shadow_wings"
+      ]
+    },
+    "qaseda_ui_shadow_wings_on": {
+      "textures": [
+        "textures/qaseda/ui/shadow_wings_on"
+      ]
+    },
+    "qaseda_ui_ice_crystals": {
+      "textures": [
+        "textures/qaseda/items/ice_crystals"
+      ]
+    },
+    "qaseda_ui_ice_crystals_on": {
+      "textures": [
+        "textures/qaseda/ui/ice_crystals_on"
+      ]
+    },
+    "qaseda_ui_dragon_wings": {
+      "textures": [
+        "textures/qaseda/items/dragon_wings"
+      ]
+    },
+    "qaseda_ui_dragon_wings_on": {
+      "textures": [
+        "textures/qaseda/ui/dragon_wings_on"
+      ]
+    },
+    "qaseda_ui_jetpack": {
+      "textures": [
+        "textures/qaseda/items/jetpack"
+      ]
+    },
+    "qaseda_ui_jetpack_on": {
+      "textures": [
+        "textures/qaseda/ui/jetpack_on"
+      ]
+    },
+    "qaseda_ui_neon_blades": {
+      "textures": [
+        "textures/qaseda/items/neon_blades"
+      ]
+    },
+    "qaseda_ui_neon_blades_on": {
+      "textures": [
+        "textures/qaseda/ui/neon_blades_on"
+      ]
+    },
+    "qaseda_ui_fairy_wings": {
+      "textures": [
+        "textures/qaseda/items/fairy_wings"
+      ]
+    },
+    "qaseda_ui_fairy_wings_on": {
+      "textures": [
+        "textures/qaseda/ui/fairy_wings_on"
+      ]
+    },
+    "qaseda_ui_kraken_arms": {
+      "textures": [
+        "textures/qaseda/items/kraken_arms"
+      ]
+    },
+    "qaseda_ui_kraken_arms_on": {
+      "textures": [
+        "textures/qaseda/ui/kraken_arms_on"
+      ]
+    },
+    "qaseda_ui_elytra_germany": {
+      "textures": [
+        "textures/qaseda/items/elytra_germany"
+      ]
+    },
+    "qaseda_ui_elytra_germany_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_germany_on"
+      ]
+    },
+    "qaseda_ui_elytra_turkey": {
+      "textures": [
+        "textures/qaseda/items/elytra_turkey"
+      ]
+    },
+    "qaseda_ui_elytra_turkey_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_turkey_on"
+      ]
+    },
+    "qaseda_ui_elytra_iraq": {
+      "textures": [
+        "textures/qaseda/items/elytra_iraq"
+      ]
+    },
+    "qaseda_ui_elytra_iraq_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_iraq_on"
+      ]
+    },
+    "qaseda_ui_elytra_egypt": {
+      "textures": [
+        "textures/qaseda/items/elytra_egypt"
+      ]
+    },
+    "qaseda_ui_elytra_egypt_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_egypt_on"
+      ]
+    },
+    "qaseda_ui_elytra_japan": {
+      "textures": [
+        "textures/qaseda/items/elytra_japan"
+      ]
+    },
+    "qaseda_ui_elytra_japan_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_japan_on"
+      ]
+    },
+    "qaseda_ui_elytra_spain": {
+      "textures": [
+        "textures/qaseda/items/elytra_spain"
+      ]
+    },
+    "qaseda_ui_elytra_spain_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_spain_on"
+      ]
+    },
+    "qaseda_ui_elytra_china": {
+      "textures": [
+        "textures/qaseda/items/elytra_china"
+      ]
+    },
+    "qaseda_ui_elytra_china_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_china_on"
+      ]
+    },
+    "qaseda_ui_elytra_plain": {
+      "textures": [
+        "textures/qaseda/items/elytra_plain"
+      ]
+    },
+    "qaseda_ui_elytra_plain_on": {
+      "textures": [
+        "textures/qaseda/ui/elytra_plain_on"
+      ]
+    },
+    "qaseda_ui_need_amethyst_shard": {
+      "textures": [
+        "textures/items/amethyst_shard"
+      ]
+    },
+    "qaseda_ui_need_black_dye": {
+      "textures": [
+        "textures/items/dye_powder_black_new"
+      ]
+    },
+    "qaseda_ui_need_coal": {
+      "textures": [
+        "textures/items/coal"
+      ]
+    },
+    "qaseda_ui_need_elytra": {
+      "textures": [
+        "textures/items/elytra"
+      ]
+    },
+    "qaseda_ui_need_emerald": {
+      "textures": [
+        "textures/items/emerald"
+      ]
+    },
+    "qaseda_ui_need_feather": {
+      "textures": [
+        "textures/items/feather"
+      ]
+    },
+    "qaseda_ui_need_gold_ingot": {
+      "textures": [
+        "textures/items/gold_ingot"
+      ]
+    },
+    "qaseda_ui_need_green_dye": {
+      "textures": [
+        "textures/items/dye_powder_green"
+      ]
+    },
+    "qaseda_ui_need_iron_ingot": {
+      "textures": [
+        "textures/items/iron_ingot"
+      ]
+    },
+    "qaseda_ui_need_lapis_lazuli": {
+      "textures": [
+        "textures/items/dye_powder_blue"
+      ]
+    },
+    "qaseda_ui_need_leather": {
+      "textures": [
+        "textures/items/leather"
+      ]
+    },
+    "qaseda_ui_need_magma_cream": {
+      "textures": [
+        "textures/items/magma_cream"
+      ]
+    },
+    "qaseda_ui_need_packed_ice": {
+      "textures": [
+        "textures/blocks/ice_packed"
+      ]
+    },
+    "qaseda_ui_need_red_dye": {
+      "textures": [
+        "textures/items/dye_powder_red"
+      ]
+    },
+    "qaseda_ui_need_redstone": {
+      "textures": [
+        "textures/items/redstone_dust"
+      ]
+    },
+    "qaseda_ui_need_slime_ball": {
+      "textures": [
+        "textures/items/slimeball"
+      ]
+    },
+    "qaseda_ui_need_white_dye": {
+      "textures": [
+        "textures/items/dye_powder_white_new"
+      ]
+    },
+    "qaseda_ui_need_yellow_dye": {
+      "textures": [
+        "textures/items/dye_powder_yellow"
+      ]
     }
   }
 }

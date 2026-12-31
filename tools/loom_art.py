@@ -4,11 +4,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 D, SS = 8, 4                # texels per model unit; supersampling while drawing
 W, H = 20 * D, 21 * D       # flag canvas spanning both resting wings
-FLAGS = [  # id, name, Arabic, dyes
-    ("germany", "Germany", "ألمانيا", ("black", "red", "yellow")),
+FLAGS = [  # id, name, Arabic, the two dyes the loom asks for
+    ("germany", "Germany", "ألمانيا", ("black", "yellow")),
     ("turkey", "Turkey", "تركيا", ("red", "white")),
-    ("iraq", "Iraq", "العراق", ("red", "white", "black", "green")),
-    ("egypt", "Egypt", "مصر", ("red", "white", "black", "yellow")),
+    ("iraq", "Iraq", "العراق", ("black", "green")),
+    ("egypt", "Egypt", "مصر", ("white", "yellow")),
     ("japan", "Japan", "اليابان", ("white", "red")),
     ("spain", "Spain", "إسبانيا", ("red", "yellow")),
     ("china", "China", "الصين", ("red", "yellow")),
@@ -122,9 +122,22 @@ def elytra_geometry():
         {"name": "right_wing", "parent": "body", "pivot": [0, 24, 0], "cubes": [cube(0, 1, "west")]}]}]}
 
 
+def plain_cloth():
+    im = Image.new("RGB", (W, H)); d = ImageDraw.Draw(im)
+    for x in range(W):
+        k = 1 + .14 * math.sin(abs(x - W / 2) / W * math.pi * 7); d.line((x, 0, x, H), fill=tuple(int(c * k) for c in (124, 124, 150)))
+    d.line((W // 2, 0, W // 2, H), fill="#4a4a60", width=6); return im
+
+
+def selected(icon):
+    """Pattern cell while chosen: light tile with a white frame."""
+    im = Image.new("RGBA", (64, 64), "#7f9fb0"); ImageDraw.Draw(im).rectangle((0, 0, 63, 63), outline="#ffffff", width=4)
+    small = icon.convert("RGBA").resize((52, 52), Image.NEAREST if icon.width < 64 else Image.BOX); im.paste(small, (6, 6), small); return im
+
+
 def flag_icon(name):
     """Menu picture: the flag cut to the outline of two resting wings."""
-    im = flag(name).convert("RGBA"); mask = Image.new("L", im.size); c = W / 2
+    im = (flag(name) if name else plain_cloth()).convert("RGBA"); mask = Image.new("L", im.size); c = W / 2
     ImageDraw.Draw(mask).polygon([(c - 46, 2), (c - 3, 8), (c + 3, 8), (c + 46, 2), (W - 2, H - 22), (c + 8, H - 2), (c, H - 14), (c - 8, H - 2), (2, H - 22)], fill=255)
     im.putalpha(mask); out = Image.new("RGBA", (H, H)); out.paste(im, ((H - W) // 2, 0)); return out.resize((64, 64), Image.BOX)
 

@@ -1,0 +1,555 @@
+{
+  "namespace": "data_driven_container",
+  "qaseda_tap_button@common.container_slot_button_prototype": {
+    "button_mappings": [
+      {
+        "from_button_id": "button.menu_select",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.menu_ok",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.menu_secondary_select",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.controller_select",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.menu_auto_place",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.controller_secondary_select",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.menu_inventory_drop",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.menu_inventory_drop_all",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed"
+      },
+      {
+        "from_button_id": "button.controller_back",
+        "to_button_id": "button.container_auto_place",
+        "mapping_type": "pressed",
+        "ignored": "(not $is_ps4)"
+      },
+      {
+        "to_button_id": "button.container_slot_hovered",
+        "mapping_type": "pressed"
+      }
+    ],
+    "sound_name": "ui.loom.select_pattern",
+    "sound_volume": 1.0,
+    "sound_pitch": 1.0
+  },
+  "qaseda_pattern@common.container_item": {
+    "$item_collection_name": "container_items",
+    "$button_ref": "data_driven_container.qaseda_tap_button",
+    "$stack_count_required": false
+  },
+  "qaseda_result@common.container_item": {
+    "$item_collection_name": "container_items",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "$button_ref": "data_driven_container.qaseda_tap_button",
+    "$stack_count_required": false
+  },
+  "qaseda_input@common.container_item": {
+    "$item_collection_name": "container_items",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "$background_images": "common.empty_panel"
+  },
+  "qaseda_hint@common.container_item": {
+    "$item_collection_name": "container_items",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "$button_ref": "common.empty_panel",
+    "$background_images": "common.empty_panel",
+    "focus_enabled": false
+  },
+  "qaseda_preview@common.container_item": {
+    "$item_collection_name": "container_items",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "$button_ref": "common.empty_panel",
+    "$background_images": "common.empty_panel",
+    "focus_enabled": false,
+    "size": [
+      26,
+      26
+    ],
+    "$cell_image_size": [
+      26,
+      26
+    ],
+    "$item_renderer_panel_size": [
+      26,
+      26
+    ],
+    "$item_renderer_size": [
+      24,
+      24
+    ],
+    "$stack_count_required": false
+  },
+  "qaseda_pattern_grid": {
+    "type": "grid",
+    "grid_rescaling_type": "horizontal",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "offset": [
+      6,
+      6
+    ],
+    "layer": 3,
+    "size": [
+      126,
+      "default"
+    ],
+    "maximum_grid_items": 18,
+    "collection_name": "container_items",
+    "$item_collection_name": "container_items",
+    "grid_item_template": "data_driven_container.qaseda_pattern"
+  },
+  "qaseda_book@common.root_panel": {
+    "size": [
+      146,
+      166
+    ],
+    "controls": [
+      {
+        "bg@common.common_panel": {
+          "$show_close_button": false
+        }
+      },
+      {
+        "book_bg@common.container_scroll_background_image": {
+          "size": [
+            "100% - 10px",
+            "100% - 10px"
+          ],
+          "layer": 2
+        }
+      },
+      {
+        "patterns@data_driven_container.qaseda_pattern_grid": {}
+      }
+    ]
+  },
+  "qaseda_work_area": {
+    "type": "collection_panel",
+    "collection_name": "container_items",
+    "size": [
+      140,
+      42
+    ],
+    "anchor_from": "top_middle",
+    "anchor_to": "top_middle",
+    "offset": [
+      0,
+      23
+    ],
+    "layer": 3,
+    "controls": [
+      {
+        "cell_0@common.cell_image": {
+          "size": [
+            18,
+            18
+          ],
+          "offset": [
+            0,
+            12
+          ],
+          "layer": 1,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "hint_23@data_driven_container.qaseda_hint": {
+          "collection_index": 23,
+          "offset": [
+            0,
+            12
+          ],
+          "layer": 2
+        }
+      },
+      {
+        "veil_0": {
+          "type": "image",
+          "texture": "textures/ui/White",
+          "color": [
+            0.545,
+            0.545,
+            0.545
+          ],
+          "alpha": 0.55,
+          "size": [
+            16,
+            16
+          ],
+          "offset": [
+            1,
+            13
+          ],
+          "layer": 35,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "input_18@data_driven_container.qaseda_input": {
+          "collection_index": 18,
+          "offset": [
+            0,
+            12
+          ],
+          "layer": 40
+        }
+      },
+      {
+        "cell_1@common.cell_image": {
+          "size": [
+            18,
+            18
+          ],
+          "offset": [
+            20,
+            12
+          ],
+          "layer": 1,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "hint_24@data_driven_container.qaseda_hint": {
+          "collection_index": 24,
+          "offset": [
+            20,
+            12
+          ],
+          "layer": 2
+        }
+      },
+      {
+        "veil_1": {
+          "type": "image",
+          "texture": "textures/ui/White",
+          "color": [
+            0.545,
+            0.545,
+            0.545
+          ],
+          "alpha": 0.55,
+          "size": [
+            16,
+            16
+          ],
+          "offset": [
+            21,
+            13
+          ],
+          "layer": 35,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "input_19@data_driven_container.qaseda_input": {
+          "collection_index": 19,
+          "offset": [
+            20,
+            12
+          ],
+          "layer": 40
+        }
+      },
+      {
+        "cell_2@common.cell_image": {
+          "size": [
+            18,
+            18
+          ],
+          "offset": [
+            40,
+            12
+          ],
+          "layer": 1,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "hint_25@data_driven_container.qaseda_hint": {
+          "collection_index": 25,
+          "offset": [
+            40,
+            12
+          ],
+          "layer": 2
+        }
+      },
+      {
+        "veil_2": {
+          "type": "image",
+          "texture": "textures/ui/White",
+          "color": [
+            0.545,
+            0.545,
+            0.545
+          ],
+          "alpha": 0.55,
+          "size": [
+            16,
+            16
+          ],
+          "offset": [
+            41,
+            13
+          ],
+          "layer": 35,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "input_20@data_driven_container.qaseda_input": {
+          "collection_index": 20,
+          "offset": [
+            40,
+            12
+          ],
+          "layer": 40
+        }
+      },
+      {
+        "arrow@loom.arrow_icon": {
+          "offset": [
+            64,
+            15
+          ],
+          "layer": 2,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "result_21@data_driven_container.qaseda_result": {
+          "collection_index": 21,
+          "offset": [
+            88,
+            12
+          ],
+          "layer": 2
+        }
+      },
+      {
+        "frame@loom.banner_outline": {
+          "size": [
+            28,
+            42
+          ],
+          "offset": [
+            112,
+            0
+          ],
+          "layer": 1,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left"
+        }
+      },
+      {
+        "preview_22@data_driven_container.qaseda_preview": {
+          "collection_index": 22,
+          "offset": [
+            113,
+            8
+          ],
+          "layer": 2
+        }
+      }
+    ]
+  },
+  "qaseda_right@common.root_panel": {
+    "layer": 1,
+    "controls": [
+      {
+        "common_panel@common.common_panel": {
+          "$show_close_button": false
+        }
+      },
+      {
+        "content": {
+          "type": "panel",
+          "layer": 2,
+          "controls": [
+            {
+              "title": {
+                "type": "label",
+                "anchor_from": "top_middle",
+                "anchor_to": "top_middle",
+                "offset": [
+                  0,
+                  5
+                ],
+                "layer": 1,
+                "color": "$title_text_color",
+                "text": "$container_title",
+                "localize": true
+              }
+            },
+            {
+              "work_area@data_driven_container.qaseda_work_area": {}
+            },
+            {
+              "inventory_panel_bottom_half_with_label@common.inventory_panel_bottom_half_with_label": {}
+            },
+            {
+              "hotbar_grid@common.hotbar_grid_template": {}
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "qaseda_close@common.root_panel": {
+    "size": [
+      30,
+      20
+    ],
+    "anchor_from": "top_right",
+    "anchor_to": "bottom_right",
+    "controls": [
+      {
+        "background@loom.toolbar_background": {
+          "size": [
+            "100%",
+            "100% + 8px"
+          ],
+          "offset": [
+            0,
+            -3
+          ],
+          "anchor_from": "top_right",
+          "anchor_to": "top_right"
+        }
+      },
+      {
+        "close@common.light_close_button": {
+          "offset": [
+            0,
+            0
+          ],
+          "anchor_from": "center",
+          "anchor_to": "center",
+          "layer": 5
+        }
+      }
+    ]
+  },
+  "qaseda_close_anchor": {
+    "type": "panel",
+    "size": [
+      0,
+      0
+    ],
+    "inherit_max_sibling_height": true,
+    "controls": [
+      {
+        "close@data_driven_container.qaseda_close": {}
+      }
+    ]
+  },
+  "qaseda_loom_panel": {
+    "type": "panel",
+    "controls": [
+      {
+        "loom": {
+          "type": "stack_panel",
+          "orientation": "horizontal",
+          "size": [
+            "100%c",
+            "100%cm"
+          ],
+          "controls": [
+            {
+              "book@data_driven_container.qaseda_book": {}
+            },
+            {
+              "fold@loom.center_fold": {}
+            },
+            {
+              "right@data_driven_container.qaseda_right": {}
+            },
+            {
+              "close_anchor@data_driven_container.qaseda_close_anchor": {}
+            }
+          ]
+        }
+      },
+      {
+        "container_gamepad_helpers@common.container_gamepad_helpers": {}
+      },
+      {
+        "selected_item_details_factory@common.selected_item_details_factory": {}
+      },
+      {
+        "item_lock_notification_factory@common.item_lock_notification_factory": {}
+      },
+      {
+        "inventory_selected_icon_button@common.inventory_selected_icon_button": {}
+      },
+      {
+        "inventory_take_progress_icon_button@common.inventory_take_progress_icon_button": {}
+      },
+      {
+        "flying_item_renderer@common.flying_item_renderer": {
+          "layer": 90
+        }
+      },
+      {
+        "gamepad_cursor@common.gamepad_cursor_button": {}
+      }
+    ]
+  },
+  "screen": {
+    "variables": [
+      {
+        "requires": "($container_size = 26)",
+        "$screen_content": "data_driven_container.qaseda_loom_panel",
+        "$screen_bg_content": "common.screen_background",
+        "$screen_background_alpha": 0.4
+      },
+      {
+        "requires": "($desktop_screen and not ($container_size = 26))",
+        "$screen_content": "data_driven_container.desktop_panel",
+        "$screen_bg_content": "common.screen_background",
+        "$screen_background_alpha": 0.4
+      },
+      {
+        "requires": "($pocket_screen and not ($container_size = 26))",
+        "$use_custom_pocket_toast": true,
+        "$screen_content": "data_driven_container.pocket_panel"
+      }
+    ]
+  }
+}
