@@ -1,0 +1,66 @@
+{
+  "serialize_name": "QasedaSkins",
+  "localization_name": "QasedaSkins",
+  "skins": [
+    {
+      "localization_name": "desert_knight",
+      "texture": "desert_knight.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    },
+    {
+      "localization_name": "babylon_king",
+      "texture": "babylon_king.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    },
+    {
+      "localization_name": "poetess",
+      "texture": "poetess.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.customSlim"
+    },
+    {
+      "localization_name": "shadow_ninja",
+      "texture": "shadow_ninja.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    },
+    {
+      "localization_name": "ice_mage",
+      "texture": "ice_mage.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    },
+    {
+      "localization_name": "lava_golem",
+      "texture": "lava_golem.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    },
+    {
+      "localization_name": "astronaut",
+      "texture": "astronaut.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    },
+    {
+      "localization_name": "neon_gamer",
+      "texture": "neon_gamer.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.customSlim"
+    },
+    {
+      "localization_name": "forest_archer",
+      "texture": "forest_archer.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.customSlim"
+    },
+    {
+      "localization_name": "pirate",
+      "texture": "pirate.png",
+      "type": "free",
+      "geometry": "geometry.humanoid.custom"
+    }
+  ]
+}

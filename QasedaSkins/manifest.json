@@ -1,0 +1,23 @@
+{
+  "format_version": 1,
+  "header": {
+    "name": "Qaseda Skins",
+    "uuid": "7c1e0d52-6f0a-4b7e-9a53-2d8f4b1c6e01",
+    "version": [
+      1,
+      0,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "skin_pack",
+      "uuid": "b94f2a37-18cd-4e60-8f1b-5a7de3029c42",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}
