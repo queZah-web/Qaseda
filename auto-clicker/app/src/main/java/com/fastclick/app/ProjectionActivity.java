@@ -13,6 +13,8 @@ public class ProjectionActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // The panel must not cover the dialog's buttons.
+        if (ClickService.instance != null) ClickService.instance.covered(true);
         if (state != null) return;
         MediaProjectionManager m = getSystemService(MediaProjectionManager.class);
         // Matching needs the entire screen, so don't offer sharing a single app.
@@ -31,5 +33,11 @@ public class ProjectionActivity extends Activity {
             Toast.makeText(this, "بدون إذن عرض الشاشة لا يمكن التعرف على الصور", Toast.LENGTH_LONG).show();
         }
         finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ClickService.instance != null) ClickService.instance.covered(false);
+        super.onDestroy();
     }
 }

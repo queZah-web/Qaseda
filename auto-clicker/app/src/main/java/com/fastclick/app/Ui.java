@@ -18,8 +18,10 @@ import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
 /** The visual language of the app: colours, type and the few controls everything is built from. */
 final class Ui {
@@ -229,6 +231,26 @@ final class Ui {
         }
         row(parent, title, note, e, dp(104));
         return e;
+    }
+
+    /** A row with a value and a slider under it. */
+    void slider(LinearLayout p, String title, String note, int max, int value, IntConsumer save,
+                        IntFunction<String> label) {
+        TextView v = text(label.apply(value), 15, Ui.REGULAR, Ui.ALABASTER);
+        LinearLayout r = row(p, title, note, v, -2);
+        r.setPadding(0, dp(24), 0, 0);
+        SliderView s = new SliderView(c, max, value);
+        s.setContentDescription(title);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int x, boolean user) {
+                v.setText(label.apply(x));
+                if (user) save.accept(x);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { b.invalidate(); }
+            @Override public void onStopTrackingTouch(SeekBar b) { b.invalidate(); }
+        });
+        p.addView(s);
     }
 
     static int value(EditText e, int empty) {

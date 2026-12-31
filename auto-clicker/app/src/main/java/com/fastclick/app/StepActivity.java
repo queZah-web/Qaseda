@@ -82,6 +82,11 @@ public class StepActivity extends DialogActivity {
             store(prefs, steps);
         }));
         r.addView(delete, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(ui.quiet("تكرار", v -> {
+            // Through JSON, so that the copy is independent; it goes right after the original.
+            steps.add(i + 1, Profiles.steps(Profiles.json(steps.subList(i, i + 1))).get(0));
+            store(prefs, steps);
+        }), new LinearLayout.LayoutParams(0, -2, 1));
         r.addView(ui.quiet("إلغاء", v -> finish()), new LinearLayout.LayoutParams(0, -2, 1));
         page.addView(r, Ui.wide(ui.dp(8)));
     }

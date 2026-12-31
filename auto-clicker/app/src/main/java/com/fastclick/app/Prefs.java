@@ -78,9 +78,62 @@ final class Prefs {
     boolean folded() { return p.getBoolean("folded", false); }
     void folded(boolean v) { p.edit().putBoolean("folded", v).apply(); }
 
+    // ---- The floating panel ----
+
+    /** In percent. */
+    int opacity() { return p.getInt("opacity", 100); }
+    void opacity(int v) { p.edit().putInt("opacity", v).apply(); }
+    int runOpacity() { return p.getInt("runOpacity", 70); }
+    void runOpacity(int v) { p.edit().putInt("runOpacity", v).apply(); }
+    int panelScale() { return p.getInt("panelScale", 100); }
+    void panelScale(int v) { p.edit().putInt("panelScale", v).apply(); }
+    int circleOpacity() { return p.getInt("circleOpacity", 100); }
+    void circleOpacity(int v) { p.edit().putInt("circleOpacity", v).apply(); }
+    int circleScale() { return p.getInt("circleScale", 100); }
+    void circleScale(int v) { p.edit().putInt("circleScale", v).apply(); }
+
+    /** Names under the panel's buttons. */
+    boolean labels() { return p.getBoolean("labels", true); }
+    void labels(boolean v) { p.edit().putBoolean("labels", v).apply(); }
+
+    /** Whether the panel moves to the nearest edge when it is let go. */
+    boolean snap() { return p.getBoolean("snap", true); }
+    void snap(boolean v) { p.edit().putBoolean("snap", v).apply(); }
+
+    /** Whether the folded panel is only a line. */
+    boolean line() { return p.getBoolean("line", false); }
+    void line(boolean v) { p.edit().putBoolean("line", v).apply(); }
+
+    boolean buzz() { return p.getBoolean("buzz", true); }
+    void buzz(boolean v) { p.edit().putBoolean("buzz", v).apply(); }
+
+    /** While running, show nothing, the round, or everything. */
+    int details() { return p.getInt("details", 2); }
+    void details(int v) { p.edit().putInt("details", v).apply(); }
+
+    /** 0 turns by itself, 1 is always upright, 2 always flat. */
+    int direction() { return p.getInt("direction", 0); }
+    void direction(int v) { p.edit().putInt("direction", v).apply(); }
+
+    /** The edge that the panel belongs to, one of ClickService's, or -1 when it was never moved. */
+    int panelEdge() { return p.getInt("panelEdge", -1); }
+    void panelEdge(int v) { p.edit().putInt("panelEdge", v).apply(); }
+
+    void resetPanel() {
+        SharedPreferences.Editor e = p.edit();
+        for (String k : new String[] {"opacity", "runOpacity", "panelScale", "circleOpacity", "circleScale", "labels",
+                "snap", "line", "buzz", "details", "direction", "panelEdge", "panelX", "panelY",
+                "panelCentre"}) e.remove(k);
+        e.apply();
+    }
+
     int panelX(int none) { return p.getInt("panelX", none); }
     int panelY(int none) { return p.getInt("panelY", none); }
-    void panelAt(int x, int y) { p.edit().putInt("panelX", x).putInt("panelY", y).apply(); }
+    /** Where the middle of the panel is when it lies along the top or bottom, as a part of the screen's width. */
+    float panelMiddle() { return p.getFloat("panelCentre", 0.5f); }
+    void panelAt(int x, int y, float middle) {
+        p.edit().putInt("panelX", x).putInt("panelY", y).putFloat("panelCentre", middle).apply();
+    }
 
     boolean panelVisible() { return p.getBoolean("panel", true); }
     void panelVisible(boolean v) { p.edit().putBoolean("panel", v).apply(); }
@@ -89,7 +142,11 @@ final class Prefs {
     int rounds() { return p.getInt("rounds", 0); }
     void rounds(int v) { p.edit().putInt("rounds", v).apply(); }
 
-    /** Name of the file that was saved or opened last. */
+    /** Whether the current plan is already kept in step with its file; versions before 3.2 did not do that. */
+    boolean synced() { return p.getBoolean("synced", false); }
+    void synced(boolean v) { p.edit().putBoolean("synced", v).apply(); }
+
+    /** Name of the current plan; empty when it has none yet. */
     String profile() { return p.getString("profile", ""); }
     void profile(String v) { p.edit().putString("profile", v).apply(); }
 

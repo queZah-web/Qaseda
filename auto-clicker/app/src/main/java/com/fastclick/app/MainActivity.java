@@ -19,12 +19,9 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.File;
 import java.util.List;
-import java.util.function.IntConsumer;
-import java.util.function.IntFunction;
 
 /** The app's own screens: speed, click files, images and a short guide. */
 public class MainActivity extends Activity {
@@ -41,7 +38,8 @@ public class MainActivity extends Activity {
 
     private TextView state, detail, enable, locked, start, hide;
     private DialView dial;
-    private FilesView files;
+    private PlansView plans;
+    private PlanHead head;
     private PlanView plan;
     private LinearLayout images, numbers;
 
@@ -130,19 +128,33 @@ public class MainActivity extends Activity {
             if (ClickService.instance != null) ClickService.instance.showPanel(false);
             refresh();
         });
-        p.addView(hide, Ui.wide(ui.dp(4)));
+        p.addView(ui.quiet("إعدادات اللوحة العائمة", v -> startActivity(new Intent(this, PanelActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))), Ui.wide(ui.dp(4)));
+        p.addView(hide, Ui.wide(0));
     }
 
     private void clicks() {
         LinearLayout p = screen(1, NAMES[1]);
+        head = new PlanHead(this);
+        p.addView(head, Ui.wide(ui.dp(24)));
         plan = new PlanView(this);
-        p.addView(plan, Ui.wide(ui.dp(24)));
-        p.addView(ui.label("التكرار"), Ui.wide(ui.dp(32)));
-        files = new FilesView(this, () -> {
-            plan.refresh();
-            refresh();
+        p.addView(plan, Ui.wide(ui.dp(8)));
+        p.addView(ui.label("خططي"), Ui.wide(ui.dp(32)));
+        plans = new PlansView(this, () -> {
+            showPlan();
+            screens[1].smoothScrollTo(0, 0);
+        }, () -> {
+            moveTaskToBack(true);
+            if (ClickService.instance != null) ClickService.instance.startSoon();
         });
-        p.addView(files, Ui.wide(ui.dp(4)));
+        p.addView(plans, Ui.wide(ui.dp(4)));
+    }
+
+    private void showPlan() {
+        plans.refresh();
+        head.refresh();
+        plan.refresh();
+        refresh();
     }
 
     private void pictures() {
@@ -160,11 +172,11 @@ public class MainActivity extends Activity {
         numbers = ui.column();
         p.addView(numbers, Ui.wide(ui.dp(12)));
         p.addView(ui.label("الصور"), Ui.wide(ui.dp(32)));
-        slider(p, "دقة التطابق", "الأعلى أدق، والأقل يتسامح مع الاختلاف", 38, prefs.similarity() - 60,
+        ui.slider(p, "دقة التطابق", "الأعلى أدق، والأقل يتسامح مع الاختلاف", 38, prefs.similarity() - 60,
                 v -> prefs.similarity(v + 60), v -> (v + 60) + "%");
-        slider(p, "الوقت المثالي", "لطريقة «أي صورة»: يضغط بعد أن تكتمل الصورة وتثبت", 20, Math.min(20, prefs.steady() / 50),
+        ui.slider(p, "الوقت المثالي", "لطريقة «أي صورة»: يضغط بعد أن تكتمل الصورة وتثبت", 20, Math.min(20, prefs.steady() / 50),
                 v -> prefs.steady(v * 50), v -> v == 0 ? "متوقف" : v * 50 + " مللي ثانية");
-        slider(p, "إعادة الضغط", "الانتظار قبل الضغط على نفس المكان", 99, prefs.imageWait() / 50 - 1,
+        ui.slider(p, "إعادة الضغط", "الانتظار قبل الضغط على نفس المكان", 99, prefs.imageWait() / 50 - 1,
                 v -> prefs.imageWait((v + 1) * 50), v -> (v + 1) * 50 + " مللي ثانية");
         p.addView(ui.label("صور طريقة «أي صورة»"), Ui.wide(ui.dp(32)));
         images = ui.column();
@@ -179,7 +191,9 @@ public class MainActivity extends Activity {
                 {"صورة", "ارسم مربعاً حول الصورة. عندما يصل إليها الدور ينتظر حتى تظهر وتكتمل وتثبت، ثم يضغط عليها. اضغط على الخطوة لتغيير «الوقت المثالي»."},
                 {"شاشة Loading", "اختر «شاشة Loading»، وعندما تظهر اضغط «التقط»، وارسم مربعاً حول جزء ثابت فيها. كلما ظهرت يتوقف الضغط، وعندما تنتهي يكمل من مكانه."},
                 {"رقم", "ارسم مربعاً حول الرقم واكتب الحد الأدنى، ثم أضف «زر بحث» وضعه على زر التالي. يبحث حتى تكفي الأرقام، ثم ينتقل للخطوة التالية."},
-                {"ترتيب وحفظ", "من «الخطة» اسحب الخطوة من الخطوط الثلاثة لتغيير ترتيبها، وحدد عدد الدورات، وتحفظها في ملف باسم."},
+                {"ترتيب وحفظ", "من «الخطة» اسحب الخطوة من الخطوط الثلاثة لتغيير ترتيبها، وتحدد عدد الدورات. كل تغيير يُحفظ وحده."},
+                {"خططي", "اضغط «خططي» في اللوحة: زر التشغيل يبدأ أي خطة فوراً، والضغط على اسمها يفتحها، و«خطة جديدة» تبدأ من الصفر."},
+                {"ترتيب اللوحة", "اسحبها للأعلى أو الأسفل فتصير أفقية، وإلى اليمين أو اليسار فتصير عمودية. من «إعدادات» تغيّر شفافيتها وحجمها وشكلها."},
                 {"إيقاف فوري", "زر «إيقاف» في اللوحة، أو زر خفض الصوت."}};
         for (int i = 0; i < parts.length; i++) {
             LinearLayout r = new LinearLayout(this);
@@ -193,25 +207,6 @@ public class MainActivity extends Activity {
             r.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
             p.addView(r, Ui.wide(ui.dp(i == 0 ? 32 : 24)));
         }
-    }
-
-    private void slider(LinearLayout p, String title, String note, int max, int value, IntConsumer save,
-                        IntFunction<String> label) {
-        TextView v = ui.text(label.apply(value), 15, Ui.REGULAR, Ui.ALABASTER);
-        LinearLayout r = ui.row(p, title, note, v, -2);
-        r.setPadding(0, ui.dp(24), 0, 0);
-        SliderView s = new SliderView(this, max, value);
-        s.setContentDescription(title);
-        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar b, int x, boolean user) {
-                v.setText(label.apply(x));
-                if (user) save.accept(x);
-            }
-            @Override public void onStartTrackingTouch(SeekBar b) { b.invalidate(); }
-            @Override public void onStopTrackingTouch(SeekBar b) { b.invalidate(); }
-        });
-        p.addView(s);
     }
 
     // ---- Navigation ----
@@ -290,8 +285,7 @@ public class MainActivity extends Activity {
         super.onResume();
         ClickService.onConnected = this::uncover;
         uncover();
-        files.refresh();
-        plan.refresh();
+        showPlan();
     }
 
     /** Keeps the floating panel from covering this screen. */
@@ -303,6 +297,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         ClickService.onConnected = null;
+        head.store();
         if (ClickService.instance != null) ClickService.instance.covered(false);
         super.onPause();
     }
@@ -320,7 +315,7 @@ public class MainActivity extends Activity {
         detail.setText(!on ? "فعّل «كليك سريع» من إعدادات إمكانية الوصول ليعمل فوق التطبيقات."
                 : steps == 0 ? "اضغط «ابدأ» لتظهر اللوحة العائمة فوق تطبيقاتك."
                 : (prefs.profile().isEmpty() ? "" : prefs.profile() + " · ")
-                        + FilesView.describe(steps, prefs.rounds()));
+                        + PlansView.describe(steps, prefs.rounds()));
         enable.setVisibility(on ? View.GONE : View.VISIBLE);
         locked.setVisibility(on || Build.VERSION.SDK_INT < 33 ? View.GONE : View.VISIBLE);
         start.setVisibility(on ? View.VISIBLE : View.GONE);

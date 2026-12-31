@@ -2,6 +2,9 @@ package com.fastclick.app;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -30,7 +33,6 @@ import android.view.accessibility.AccessibilityEvent;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.fastclick.app.Sequence.Tap;
 import java.io.File;
 import java.util.ArrayList;
@@ -41,6 +43,7 @@ import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /** The floating panel, the circles on the screen, and the engine that carries out the plan. */
@@ -72,8 +75,19 @@ public class ClickService extends AccessibilityService {
     private Ui ui;
 
     private LinearLayout panel;
-    private TextView handle;
-    private LinearLayout play, add, plan, fold, shoot, cancel;
+    private PanelStyle style;
+    private TextView handle, bubble;
+    private LinearLayout play, add, plan, files, tune, fold, shoot, cancel;
+    private View line;
+    /** Screen edges that the panel can belong to. */
+    private static final int LEFT = 0, RIGHT = 1, TOP = 2, BOTTOM = 3;
+    private int edge;
+    /** Another edge just for this run, so that the panel is out of the way; or -1. */
+    private int runEdge = -1;
+    private boolean draggingPanel;
+    private ValueAnimator gliding;
+    private float fingerX, fingerY;
+    private long startedAt;
     private CropView crop;
     private PickView pick;
     /** Waiting for the user to catch a loading screen. */
@@ -126,6 +140,8 @@ public class ClickService extends AccessibilityService {
     @Override
     public boolean onUnbind(Intent i) {
         stop(null);
+        hideBubble();
+        if (gliding != null) gliding.cancel();
         instance = null;
         closeCrop();
         clearTargets();
@@ -162,7 +178,6 @@ public class ClickService extends AccessibilityService {
         Point s = CaptureService.screenSize(this);
         replace(targets, s);
         replace(searchTargets, s);
-        moveInside(panel, s);
         refresh();
     }
 
@@ -206,11 +221,10 @@ public class ClickService extends AccessibilityService {
 
     @SuppressLint("ClickableViewAccessibility")
     private void buildPanel() {
+        style = new PanelStyle(ui, prefs);
         panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        panel.setBackground(ui.surface(Ui.GLASS, 26));
-        panel.setPadding(0, 0, 0, ui.dp(8));
+        panel.setGravity(Gravity.CENTER);
+        panel.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
         handle = new TextView(this) {
             private final Paint grip = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -222,25 +236,29 @@ public class ClickService extends AccessibilityService {
                 grip.setColor(0xFF55575C);
                 grip.setStrokeWidth(ui.dp(2));
                 grip.setStrokeCap(Paint.Cap.ROUND);
-                float x = getWidth() / 2f, y = getHeight() / 2f;
-                c.drawLine(x - ui.dp(8), y, x + ui.dp(8), y, grip);
+                float x = getWidth() / 2f, y = getHeight() / 2f, half = style.px(8);
+                if (getWidth() > getHeight()) c.drawLine(x - half, y, x + half, y, grip);
+                else c.drawLine(x, y - half, x, y + half, grip);
             }
         };
         handle.setGravity(Gravity.CENTER);
         handle.setTextColor(Ui.ALABASTER);
-        handle.setTextSize(11);
+        handle.setTextSize(11 * style.scale);
         handle.setTypeface(ui.face(Ui.MEDIUM));
         handle.setFontFeatureSettings("tnum");
         handle.setIncludeFontPadding(false);
-        handle.setMinHeight(ui.dp(26));
         handle.setContentDescription("نقل اللوحة");
-        panel.addView(handle, new LinearLayout.LayoutParams(ui.dp(60), -2));
-        LayoutParams p = overlay(-2, -2, prefs.panelX(ui.dp(8)), prefs.panelY(ui.dp(140)));
+        panel.addView(handle);
+        LayoutParams p = overlay(-2, -2, prefs.panelX(ui.dp(6)), prefs.panelY(ui.dp(140)));
+        int middle = CaptureService.screenSize(this).x / 2;
+        edge = prefs.panelEdge() >= 0 ? prefs.panelEdge() : p.x < middle - ui.dp(30) ? LEFT : RIGHT;
         play = button(p, R.drawable.ic_play, "تشغيل", () -> {
             if (running) stop(null); else start();
         });
         add = button(p, R.drawable.ic_add, "إضافة", () -> open(AddActivity.class));
         plan = button(p, R.drawable.ic_plan, "الخطة", () -> open(PlanActivity.class));
+        files = button(p, R.drawable.ic_files, "خططي", () -> open(FilesActivity.class));
+        tune = button(p, R.drawable.ic_tune, "إعدادات", () -> open(PanelActivity.class));
         fold = button(p, R.drawable.ic_less, "تصغير", () -> {
             prefs.folded(!prefs.folded());
             refresh();
@@ -250,16 +268,196 @@ public class ClickService extends AccessibilityService {
             armed = false;
             refresh();
         });
+        line = style.line();
+        line.setContentDescription("إظهار اللوحة");
+        Runnable unfold = () -> {
+            prefs.folded(false);
+            refresh();
+        };
+        line.setOnClickListener(v -> unfold.run());
+        drag(line, p, unfold);
+        panel.addView(line);
         drag(handle, p, () -> {});
-        // The panel grows back when clicking stops; keep all of its buttons reachable.
+        arrange(running);
+        // Its size changes with the state; keep it where it belongs.
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 main.post(() -> {
-                    if (v == panel) moveInside(v, CaptureService.screenSize(this));
+                    if (v == panel && !draggingPanel && gliding == null) dock(false);
                 });
             }
         });
         wm.addView(panel, p);
+        dock(false);
+    }
+
+    /** Applies the look chosen in the settings. */
+    void restyle() {
+        if (panel == null) return;
+        stop(null);
+        if (gliding != null) gliding.cancel();
+        wm.removeView(panel);
+        buildPanel();
+        reload();
+    }
+
+    // ---- Where the panel is and which way it runs ----
+
+    private int edge() {
+        return running && runEdge >= 0 ? runEdge : edge;
+    }
+
+    /** Height of the status bar or the navigation bar. */
+    private int bar(String name) {
+        int id = getResources().getIdentifier(name + "_bar_height", "dimen", "android");
+        int size = id == 0 ? 0 : getResources().getDimensionPixelSize(id);
+        // Phones on their side keep the navigation buttons at the side, or only a thin line at the bottom.
+        Point s = CaptureService.screenSize(this);
+        boolean side = s.x > s.y && getResources().getConfiguration().smallestScreenWidthDp < 600;
+        return name.equals("navigation") && side ? Math.min(size, ui.dp(20)) : size;
+    }
+
+    /** Shows the buttons for a state, in a row or a column, whichever suits the edge. */
+    private void arrange(boolean run) {
+        Point s = CaptureService.screenSize(this);
+        boolean folded = prefs.folded(), thin = folded && prefs.line() && !run && !armed;
+        boolean across = prefs.direction() == 2 || (prefs.direction() == 0 && edge() >= TOP);
+        for (View b : new View[] {add, plan, files, tune}) b.setVisibility(armed || run || folded ? View.GONE : View.VISIBLE);
+        for (View b : new View[] {shoot, cancel}) b.setVisibility(armed ? View.VISIBLE : View.GONE);
+        play.setVisibility(armed || thin ? View.GONE : View.VISIBLE);
+        fold.setVisibility(armed || run || thin ? View.GONE : View.VISIBLE);
+        line.setVisibility(thin ? View.VISIBLE : View.GONE);
+        handle.setVisibility(thin || (run && handle.getText().length() == 0) ? View.GONE : View.VISIBLE);
+
+        int buttons = 0;
+        for (View b : new View[] {play, add, plan, files, tune, fold, shoot, cancel}) {
+            if (b.getVisibility() == View.VISIBLE) buttons++;
+        }
+        int w = style.cellWidth(), h = style.cellHeight(), grip = style.px(26);
+        // Lying phones are often too low for a column, and small ones too narrow for full-width buttons.
+        if (prefs.direction() != 2 && buttons * h + grip > s.y - bar("status")) across = true;
+        if (across) w = Math.min(w, (s.x - grip - style.px(8) - ui.dp(12)) / Math.max(1, buttons));
+        for (View b : new View[] {play, add, plan, files, tune, fold, shoot, cancel}) size(b, w, h);
+        size(line, across ? style.px(96) : style.px(24), across ? style.px(24) : style.px(96));
+        size(handle, across ? (run ? -2 : grip) : w, across ? h : (run ? -2 : grip));
+        handle.setPadding(run && across ? style.px(12) : 0, run && !across ? style.px(12) : 0,
+                run && across ? style.px(12) : 0, run && !across ? style.px(4) : 0);
+        panel.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        panel.setBackground(thin ? null : style.glass());
+        panel.setPadding(across && !thin ? style.px(8) : 0, 0, 0, across || thin ? 0 : style.px(8));
+        panel.setAlpha((run ? prefs.runOpacity() : prefs.opacity()) / 100f);
+    }
+
+    private static void size(View v, int w, int h) {
+        v.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+    }
+
+    /** Where the panel, as it is arranged now, belongs. */
+    private Rect place(int at) {
+        LayoutParams p = (LayoutParams) panel.getLayoutParams();
+        Point s = CaptureService.screenSize(this);
+        panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int w = panel.getMeasuredWidth(), h = panel.getMeasuredHeight();
+        int gap = line.getVisibility() == View.VISIBLE ? 0 : ui.dp(6);
+        int top = bar("status") + gap, bottom = Math.max(top, s.y - bar("navigation") - gap - h);
+        int x = prefs.panelX(ui.dp(6)), y = prefs.panelY(ui.dp(140));
+        if (draggingPanel) {
+            x = p.x;
+            y = p.y;
+        } else if (prefs.snap() || at != edge) {
+            if (at == LEFT) x = gap;
+            if (at == RIGHT) x = s.x - w - gap;
+            // In a row it stays centred where it was put, however wide it is at the moment.
+            if (at >= TOP) x = Math.round(prefs.panelMiddle() * s.x) - w / 2;
+            if (at == TOP) y = top;
+            if (at == BOTTOM) y = bottom;
+        }
+        x = Math.max(gap, Math.min(Math.max(gap, s.x - w - gap), x));
+        y = Math.max(prefs.snap() ? top : 0, Math.min(bottom, y));
+        return new Rect(x, y, x + w, y + h);
+    }
+
+    private void dock(boolean glide) {
+        if (panel == null) return;
+        if (gliding != null) gliding.cancel();
+        LayoutParams p = (LayoutParams) panel.getLayoutParams();
+        Rect to = place(edge());
+        int x = p.x, y = p.y;
+        if (!glide) {
+            if (x == to.left && y == to.top) return;
+            p.x = to.left;
+            p.y = to.top;
+            wm.updateViewLayout(panel, p);
+            return;
+        }
+        View moving = panel;
+        ValueAnimator a = ValueAnimator.ofFloat(0, 1).setDuration(220);
+        a.setInterpolator(Ui.SETTLE);
+        a.addUpdateListener(v -> {
+            if (panel != moving || gliding != a) return;
+            float t = (float) v.getAnimatedValue();
+            p.x = Math.round(x + (to.left - x) * t);
+            p.y = Math.round(y + (to.top - y) * t);
+            wm.updateViewLayout(moving, p);
+        });
+        a.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator v) {
+                if (gliding == a) gliding = null;
+            }
+        });
+        gliding = a;
+        a.start();
+    }
+
+    /** The user let go of the panel: it belongs to the edge it was brought to. */
+    private void dropPanel() {
+        LayoutParams p = (LayoutParams) panel.getLayoutParams();
+        Point s = CaptureService.screenSize(this);
+        int near = ui.dp(28), direction = prefs.direction();
+        boolean top = p.y < bar("status") + near, low = p.y + panel.getHeight() > s.y - bar("navigation") - near;
+        int side = fingerX < s.x / 2f ? LEFT : RIGHT;
+        boolean was = panel.getOrientation() == LinearLayout.HORIZONTAL;
+        if (direction == 1) edge = side;
+        else if (direction == 2) edge = fingerY < s.y / 2f ? TOP : BOTTOM;
+        else edge = top ? TOP : low ? BOTTOM : side;
+        runEdge = -1;
+        arrange(running);
+        boolean turned = was != (panel.getOrientation() == LinearLayout.HORIZONTAL);
+        // After turning, its first buttons end up near the finger.
+        int x = turned && !prefs.snap() ? Math.round(fingerX) - style.px(30) : p.x;
+        int y = turned ? Math.round(fingerY) - style.px(40) : p.y;
+        prefs.panelEdge(edge);
+        prefs.panelAt(x, y, edge < TOP ? prefs.panelMiddle()
+                : (turned ? fingerX : p.x + panel.getWidth() / 2f) / s.x);
+        draggingPanel = false;
+        dock(true);
+    }
+
+    /**
+     * Finds an edge where the panel, as small as it is while running, covers none of the places. True when there is one.
+     */
+    private boolean clear(Predicate<Rect> covers) {
+        CharSequence shown = handle.getText();
+        handle.setText(statusText("99999", "\nدورة 99/99\nخطوة 99", "00:00"));
+        boolean found = false;
+        for (int at : new int[] {edge, edge ^ 1, edge ^ 2, edge ^ 3}) {
+            int was = edge;
+            runEdge = at;
+            running = true; // only so that edge() answers for a run
+            arrange(true);
+            Rect r = place(at);
+            running = false;
+            edge = was;
+            r.inset(-ui.dp(4), -ui.dp(4));
+            if (covers.test(r)) continue;
+            found = true;
+            break;
+        }
+        if (!found) runEdge = -1;
+        handle.setText(shown);
+        arrange(false);
+        return found;
     }
 
     private void open(Class<?> window) {
@@ -267,34 +465,16 @@ public class ClickService extends AccessibilityService {
     }
 
     private void drag(View grip, LayoutParams p, Runnable tapped) {
-        makeDraggable(grip, panel, p, () -> prefs.panelAt(p.x, p.y), tapped);
+        makeDraggable(grip, panel, p, this::dropPanel, tapped);
     }
 
     /** A panel button. The panel can be dragged by any of them. */
     private LinearLayout button(LayoutParams window, int icon, String label, Runnable click) {
-        LinearLayout b = new LinearLayout(this);
-        b.setOrientation(LinearLayout.VERTICAL);
-        b.setGravity(Gravity.CENTER);
-        ImageView i = new ImageView(this);
-        i.setImageResource(icon);
-        i.setColorFilter(Ui.ALABASTER);
-        b.addView(i, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
-        TextView t = ui.text(label, 10.5f, Ui.MEDIUM, Ui.PEWTER);
-        t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
-        t.setIncludeFontPadding(false);
-        b.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        b.setContentDescription(label);
+        LinearLayout b = style.button(icon, label);
         b.setOnClickListener(v -> click.run()); // for screen readers; touches go to the listener below
         drag(b, window, click);
-        panel.addView(b, new LinearLayout.LayoutParams(ui.dp(60), ui.dp(54)));
+        panel.addView(b);
         return b;
-    }
-
-    private static void look(LinearLayout b, int icon, String label, int tint) {
-        ((ImageView) b.getChildAt(0)).setImageResource(icon);
-        ((ImageView) b.getChildAt(0)).setColorFilter(tint);
-        ((TextView) b.getChildAt(1)).setText(label);
-        b.setContentDescription(label);
     }
 
     /** Brings every overlay in line with the current state. */
@@ -303,15 +483,13 @@ public class ClickService extends AccessibilityService {
         boolean ordered = prefs.mode() == Prefs.PLAN, folded = prefs.folded();
         boolean show = prefs.panelVisible() && crop == null && !covered;
         panel.setVisibility(show && pick == null ? View.VISIBLE : View.GONE);
-        look(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل", Ui.CHAMPAGNE);
-        look(fold, folded ? R.drawable.ic_more : R.drawable.ic_less, folded ? "توسيع" : "تصغير", Ui.ALABASTER);
-        look(shoot, R.drawable.ic_camera, "التقط", Ui.CHAMPAGNE);
-        play.setVisibility(armed ? View.GONE : View.VISIBLE);
-        fold.setVisibility(armed || running ? View.GONE : View.VISIBLE);
-        for (View b : new View[] {add, plan}) b.setVisibility(armed || running || folded ? View.GONE : View.VISIBLE);
-        for (View b : new View[] {shoot, cancel}) b.setVisibility(armed ? View.VISIBLE : View.GONE);
+        PanelStyle.show(play, running ? R.drawable.ic_stop : R.drawable.ic_play, running ? "إيقاف" : "تشغيل", Ui.CHAMPAGNE);
+        PanelStyle.show(fold, folded ? R.drawable.ic_more : R.drawable.ic_less, folded ? "توسيع" : "تصغير", Ui.ALABASTER);
+        PanelStyle.show(shoot, R.drawable.ic_camera, "التقط", Ui.CHAMPAGNE);
         showStatus();
-        handle.setPadding(0, running ? ui.dp(12) : 0, 0, running ? ui.dp(4) : 0);
+        arrange(running);
+        showStatus(); // its form depends on the arrangement
+        if (!draggingPanel && gliding == null) dock(false);
         // Nothing of ours may cover the screen while it is being watched.
         boolean circles = show && ordered && !armed && (pick != null || !folded) && !(running && watching);
         showTargets(targets, circles);
@@ -321,13 +499,46 @@ public class ClickService extends AccessibilityService {
     }
 
     private void showStatus() {
-        if (handle != null) handle.setText(!running ? "" : loading ? clicks + "\nLoading" : clicks + progress);
+        if (handle == null) return;
+        String now = !running ? "" : statusText(String.valueOf(clicks), loading ? roundOnly() + "\nLoading" : progress, elapsed());
+        if (!now.contentEquals(handle.getText())) handle.setText(now);
+    }
+
+    /** What the panel says while running, as much of it as the user wants. */
+    private String statusText(String clicks, String progress, String time) {
+        if (prefs.details() == 0) return "";
+        String[] part = progress.split("\n"); // starts with an empty one
+        if (prefs.details() == 1) return part.length > 1 ? part[1] : clicks;
+        List<String> all = new ArrayList<>();
+        all.add(clicks.length() < 5 ? clicks + " ضغطة" : clicks);
+        for (int i = 1; i < part.length; i++) all.add(part[i]);
+        all.add(time);
+        if (panel.getOrientation() == LinearLayout.VERTICAL) return String.join("\n", all);
+        int half = (all.size() + 1) / 2;
+        return String.join(" · ", all.subList(0, half)) + "\n" + String.join(" · ", all.subList(half, all.size()));
+    }
+
+    private String roundOnly() {
+        String[] part = progress.split("\n");
+        return part.length > 1 ? "\n" + part[1] : "";
+    }
+
+    private String elapsed() {
+        long s = (SystemClock.uptimeMillis() - startedAt) / 1000;
+        return s < 3600 ? String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+                : String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    }
+
+    private void tick(int id) {
+        if (id != run) return;
+        showStatus();
+        main.postDelayed(() -> tick(id), 1000);
     }
 
     private void showTargets(List<TextView> views, boolean show) {
         for (TextView t : views) {
             t.setVisibility(show ? View.VISIBLE : View.GONE);
-            t.setAlpha(running ? 0.35f : 1);
+            t.setAlpha((running ? 0.35f : 1) * prefs.circleOpacity() / 100f);
             // Circles must let touches through to the app below, or to the place picker.
             LayoutParams p = (LayoutParams) t.getLayoutParams();
             p.flags = running || pick != null ? p.flags | LayoutParams.FLAG_NOT_TOUCHABLE : p.flags & ~LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -365,7 +576,15 @@ public class ClickService extends AccessibilityService {
         for (int i = 0; i < steps.size(); i++) {
             if (steps.get(i).type == Step.TAP) addTarget(steps, targets, i);
         }
+        raisePanel();
         refresh();
+    }
+
+    /** Puts the panel above the circles, which would otherwise take the touches meant for its buttons. */
+    private void raisePanel() {
+        if (gliding != null) gliding.cancel();
+        wm.removeViewImmediate(panel);
+        wm.addView(panel, panel.getLayoutParams());
     }
 
     private void clearTargets() {
@@ -384,7 +603,10 @@ public class ClickService extends AccessibilityService {
         boolean[] dragging = new boolean[1];
         int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         grip.setOnTouchListener((v, e) -> {
+            fingerX = e.getRawX();
+            fingerY = e.getRawY();
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                if (window == panel && gliding != null) gliding.cancel();
                 from[0] = p.x - e.getRawX();
                 from[1] = p.y - e.getRawY();
                 down[0] = e.getRawX();
@@ -402,9 +624,11 @@ public class ClickService extends AccessibilityService {
                 return true;
             } else if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                 grip.setAlpha(1);
+                if (window == panel && dragging[0]) dropPanel();
             } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
                 if (Math.hypot(e.getRawX() - down[0], e.getRawY() - down[1]) > slop) dragging[0] = true;
                 if (!dragging[0]) return true;
+                if (window == panel) draggingPanel = true;
                 p.x = Math.round(from[0] + e.getRawX());
                 p.y = Math.round(from[1] + e.getRawY());
                 moveInside(window, CaptureService.screenSize(this));
@@ -478,15 +702,15 @@ public class ClickService extends AccessibilityService {
         t.setTag(s);
         t.setText((searches ? "ب" : "") + (i + 1));
         t.setTextColor(searches ? Ui.CHAMPAGNE : Ui.ALABASTER);
-        t.setTextSize(16);
+        t.setTextSize(16 * prefs.circleScale() / 100f);
         t.setTypeface(ui.face(Ui.MEDIUM));
         t.setIncludeFontPadding(false);
         t.setGravity(Gravity.CENTER);
         t.setContentDescription((searches ? "زر البحث " : "الزر ") + (i + 1));
         // Dark glass with a bright rim stays visible on any app, light or dark.
-        t.setBackground(new Surface(0xB307080A, ui.dp(23), ui.dp(1.5f),
+        t.setBackground(new Surface(0xB307080A, ui.dp(23 * prefs.circleScale() / 100f), ui.dp(1.5f),
                 searches ? Ui.CHAMPAGNE : Ui.ALABASTER, searches ? 0x80C9B89E : 0x80F4F1EC));
-        int size = ui.dp(46);
+        int size = ui.dp(46 * prefs.circleScale() / 100f);
         LayoutParams p = overlay(size, size, s.x - size / 2, s.y - size / 2);
         makeDraggable(t, t, p, () -> {
             s.x = p.x + size / 2;
@@ -498,8 +722,34 @@ public class ClickService extends AccessibilityService {
         wm.addView(t, p);
     }
 
+    /** Shows a message for a moment. Android hides toasts of apps whose notifications are off, so this is our own. */
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        hideBubble();
+        if (panel == null) return;
+        TextView t = ui.text(s, 14, Ui.REGULAR, Ui.ALABASTER);
+        t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        t.setBackground(ui.surface(0xF5111317, 22));
+        t.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        t.setMaxWidth(CaptureService.screenSize(this).x - ui.dp(48));
+        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LayoutParams p = overlay(-2, -2, 0, bar("navigation") + ui.dp(72));
+        p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        p.flags |= LayoutParams.FLAG_NOT_TOUCHABLE;
+        bubble = t;
+        wm.addView(t, p);
+        main.postDelayed(() -> {
+            if (bubble == t) hideBubble();
+        }, 3000 + 30L * s.length());
+    }
+
+    private void hideBubble() {
+        if (bubble != null) wm.removeView(bubble);
+        bubble = null;
+    }
+
+    private void buzz(int ms) {
+        Vibrator v = getSystemService(Vibrator.class);
+        if (v != null && prefs.buzz()) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
     }
 
     // ---- Adding to the plan ----
@@ -564,7 +814,10 @@ public class ClickService extends AccessibilityService {
     }
 
     private void closePick() {
-        if (pick != null) wm.removeView(pick);
+        if (pick != null) {
+            wm.removeView(pick);
+            raisePanel();
+        }
         pick = null;
         refresh();
     }
@@ -622,6 +875,7 @@ public class ClickService extends AccessibilityService {
         for (List<TextView> views : Arrays.asList(targets, searchTargets, ruleViews)) {
             for (View v : views) v.setVisibility(View.GONE);
         }
+        hideBubble();
         // This one probably still shows the panel, but on a screen that never changes it may be the only one.
         Bitmap before = CaptureService.takeFrame();
         main.postDelayed(() -> cropWhenShot(before, what, chosen, 10), 700);
@@ -693,8 +947,24 @@ public class ClickService extends AccessibilityService {
 
     // ---- Click engine ----
 
+    /** Starts the current plan once the window that asked has closed. */
+    void startSoon() {
+        prefs.panelVisible(true);
+        refresh();
+        startWhenUncovered(20);
+    }
+
+    private void startWhenUncovered(int tries) {
+        main.postDelayed(() -> {
+            if (panel == null) return;
+            if (covered && tries > 0) startWhenUncovered(tries - 1); else if (!covered) start();
+        }, 300);
+    }
+
     private void start() {
         if (running) return;
+        hideBubble();
+        runEdge = -1;
         if (prefs.mode() == Prefs.ANY_IMAGE) {
             if (Templates.files(this, Templates.IMAGES).isEmpty()) {
                 toast("أضف صورة أولاً بزر «إضافة»");
@@ -729,10 +999,10 @@ public class ClickService extends AccessibilityService {
                 return;
             }
         }
-        Rect p = panelBounds();
-        if (steps.stream().anyMatch(s -> s.type == Step.TAP && p.contains(s.x, s.y))
-                || (numbers && (rules.stream().anyMatch(r -> Rect.intersects(p, r.box))
-                || search.stream().anyMatch(s -> p.contains(s.x, s.y))))) {
+        boolean reads = numbers;
+        if (!clear(p -> steps.stream().anyMatch(s -> s.type == Step.TAP && p.contains(s.x, s.y))
+                || (reads && (rules.stream().anyMatch(r -> Rect.intersects(p, r.box))
+                || search.stream().anyMatch(s -> p.contains(s.x, s.y)))))) {
             toast("اللوحة تغطي أحد الأماكن. اسحبها بعيداً ثم اضغط تشغيل");
             return;
         }
@@ -779,7 +1049,9 @@ public class ClickService extends AccessibilityService {
             Sequence q = new Sequence(plan, rounds, prefs.interval());
             play(id, q, () -> round(q.round(), rounds), false);
             main.post(() -> {
-                if (id == run) stop("اكتملت الدورات: " + q.round());
+                if (id != run) return;
+                buzz(200);
+                stop("اكتملت الدورات: " + q.round());
             });
             return;
         }
@@ -813,6 +1085,7 @@ public class ClickService extends AccessibilityService {
             if (id != run) return;
             String message = found ? "وجدت المطلوب: " + showRead() : "اكتملت الدورات: " + rounds;
             lastRead = null;
+            if (!found) buzz(200);
             stop(message);
         });
     }
@@ -957,11 +1230,9 @@ public class ClickService extends AccessibilityService {
 
     /** Moves the panel to the other side of the screen, away from something that must be pressed. */
     private void dodge() {
-        if (panel == null) return;
-        LayoutParams p = (LayoutParams) panel.getLayoutParams();
-        Point s = CaptureService.screenSize(this);
-        p.x = p.x + panel.getWidth() / 2 < s.x / 2 ? s.x : 0;
-        moveInside(panel, s);
+        if (panel == null || !running) return;
+        runEdge = edge() ^ 1;
+        refresh();
     }
 
     /** Waits for a loading screen to come and go, unless one already did since the last press. */
@@ -982,20 +1253,26 @@ public class ClickService extends AccessibilityService {
         progress = "";
         lastRead = null;
         scanNanos = 0;
+        startedAt = SystemClock.uptimeMillis();
         refresh();
-        return ++run;
+        tick(++run);
+        return run;
     }
 
     private void stop(String message) {
         run++;
         if (!running) return;
         running = searching = loading = false;
+        runEdge = -1;
+        String done = clicks + " ضغطة في " + elapsed();
         refresh();
         if (message == null && lastRead != null) message = "آخر قراءة: " + showRead();
         String speed = scans == 0 ? null : String.format(Locale.US,
                 "سرعة التعرف على هاتفك: %.0f مللي ثانية", scanNanos / 1e6 / scans);
-        if (message != null) toast(speed == null ? message : message + "\n" + speed);
-        else if (speed != null) toast(speed);
+        String all = done;
+        if (message != null) all = message + "\n" + all;
+        if (speed != null) all += "\n" + speed;
+        toast(all);
     }
 
     /** Clicks through a sequence, then runs done; waitAtEnd keeps the last button's wait. */
@@ -1063,8 +1340,12 @@ public class ClickService extends AccessibilityService {
             if (result > 0) loadingsPassed = 0;
             if (!searching) clicks += Math.max(0, result);
             showStatus();
-            if (limit > 0 && clicks >= limit) stop("اكتمل العدد: " + clicks);
-            else next.accept(result);
+            if (limit > 0 && clicks >= limit) {
+                buzz(200);
+                stop("اكتمل العدد المحدد");
+            } else {
+                next.accept(result);
+            }
         };
         boolean sent = dispatchGesture(g.build(), new GestureResultCallback() {
             @Override
@@ -1159,8 +1440,7 @@ public class ClickService extends AccessibilityService {
                 String message = "وجدت المطلوب: " + showRead();
                 main.post(() -> {
                     if (id != run) return;
-                    Vibrator v = getSystemService(Vibrator.class);
-                    if (v != null) v.vibrate(VibrationEffect.createOneShot(300, VibrationEffect.DEFAULT_AMPLITUDE));
+                    buzz(300);
                     toast(message);
                 });
                 return;

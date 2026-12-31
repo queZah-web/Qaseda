@@ -80,6 +80,16 @@
             android:taskAffinity=""
             android:theme="@style/Dialog" />
 
+        <activity
+            android:name=".PanelActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:screenOrientation="behind"
+            android:taskAffinity=""
+            android:theme="@style/Dialog" />
+
         <service
             android:name=".ClickService"
             android:exported="true"

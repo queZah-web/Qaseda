@@ -1,6 +1,7 @@
 package com.fastclick.app;
 
 import android.content.Context;
+import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,8 +13,10 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Plans saved by name, one JSON file each. */
+/** Plans, one JSON file each. */
 final class Profiles {
+    private static final String NAME = "خطة";
+
     static final class Profile {
         final File file;
         final String name;
@@ -82,17 +85,78 @@ final class Profiles {
         prefs.profile(name);
     }
 
-    /** Whether the current plan has steps that opening a file would lose. */
-    static boolean unsaved(Context c) {
+    /**
+     * Brings the current plan's file up to date, giving the plan a name when it has none. The settings hold the
+     * plan while it is current, so this only has to happen before plans are listed or another becomes current.
+     */
+    static void sync(Context c) {
         Prefs prefs = new Prefs(c);
         List<Step> now = prefs.steps();
-        if (now.isEmpty()) return false;
-        Profile p = named(c, prefs.profile());
-        return p == null || !json(steps(p.data.optJSONArray("steps"))).toString().equals(json(now).toString());
+        Profile p = prefs.profile().isEmpty() ? null : named(c, prefs.profile());
+        if (!prefs.synced()) {
+            // Before, a file only changed when the user saved it. Keep it, and the changes as a plan of their own.
+            if (p != null && !json(steps(p.data.optJSONArray("steps"))).toString().equals(json(now).toString())) p = null;
+            prefs.synced(true);
+        }
+        if (p == null && now.isEmpty()) {
+            prefs.profile("");
+            return;
+        }
+        keep(c, p == null ? free(c, NAME) : p.name);
+    }
+
+    /** Starts an empty plan. */
+    static void create(Context c) {
+        sync(c);
+        Prefs prefs = new Prefs(c);
+        prefs.steps(new ArrayList<>());
+        prefs.search(new ArrayList<>());
+        prefs.rules(new ArrayList<>());
+        prefs.rounds(0);
+        prefs.limit(0);
+        prefs.mode(Prefs.PLAN);
+        keep(c, free(c, NAME));
+    }
+
+    /** Continues with a copy of the current plan. */
+    static void copy(Context c) {
+        sync(c);
+        String name = new Prefs(c).profile();
+        if (!name.isEmpty()) keep(c, free(c, name));
+    }
+
+    /** Gives the current plan another name, or one like it when that is taken. */
+    static void rename(Context c, String name) {
+        sync(c);
+        Profile old = named(c, new Prefs(c).profile());
+        keep(c, named(c, name) == null ? name : free(c, name));
+        if (old != null) old.file.delete();
+    }
+
+    static void delete(Context c, Profile p) {
+        p.file.delete();
+        Prefs prefs = new Prefs(c);
+        if (!p.name.equals(prefs.profile())) return;
+        prefs.steps(new ArrayList<>());
+        prefs.profile("");
+    }
+
+    /** The first of "name 1", "name 2"... that no plan has. */
+    private static String free(Context c, String name) {
+        for (int i = name.equals(NAME) ? 1 : 2; ; i++) if (named(c, name + " " + i) == null) return name + " " + i;
+    }
+
+    private static void keep(Context c, String name) {
+        try {
+            save(c, name);
+        } catch (IOException e) {
+            Toast.makeText(c, "تعذر حفظ الخطة. تأكد من وجود مساحة في الهاتف", Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Makes a saved file the current plan. */
     static void use(Context c, Profile p) {
+        sync(c); // the plan being left
         Prefs prefs = new Prefs(c);
         prefs.interval(clamp(p.data.optInt("interval", 50), Prefs.MIN_INTERVAL, Prefs.MAX_INTERVAL));
         prefs.limit(Math.max(0, p.data.optInt("limit")));
@@ -102,12 +166,10 @@ final class Profiles {
         if (p.data.optBoolean("numbers")) plan.add(0, Step.of(Step.NUMBERS));
         prefs.steps(plan);
         prefs.mode(p.data.optInt("mode") == Prefs.ANY_IMAGE ? Prefs.ANY_IMAGE : Prefs.PLAN);
-        if (plan.stream().anyMatch(s -> s.type == Step.NUMBERS)) {
-            prefs.anyNumber(p.data.optBoolean("anyNumber"));
-            prefs.readTime(clamp(p.data.optInt("readTime", 3000), 0, Step.MAX_INTERVAL));
-            prefs.rules(Rule.list(p.data.optJSONArray("rules")));
-            prefs.search(steps(p.data.optJSONArray("search")));
-        }
+        prefs.anyNumber(p.data.optBoolean("anyNumber"));
+        prefs.readTime(clamp(p.data.optInt("readTime", 3000), 0, Step.MAX_INTERVAL));
+        prefs.rules(Rule.list(p.data.optJSONArray("rules")));
+        prefs.search(steps(p.data.optJSONArray("search")));
         prefs.profile(p.name);
     }
 
