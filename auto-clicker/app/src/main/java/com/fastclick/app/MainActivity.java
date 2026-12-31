@@ -287,6 +287,10 @@ public class MainActivity extends Activity {
         ClickService.onConnected = this::uncover;
         uncover();
         showPlan();
+        if (StepActivity.makeWay) {
+            StepActivity.makeWay = false;
+            moveTaskToBack(true);
+        }
     }
 
     /** Keeps the floating panel from covering this screen. */

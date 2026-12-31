@@ -41,6 +41,10 @@ public class PlanActivity extends DialogActivity {
         Profiles.sync(this);
         head.refresh();
         plan.refresh();
+        if (StepActivity.makeWay) {
+            StepActivity.makeWay = false;
+            finish();
+        }
     }
 
     @Override

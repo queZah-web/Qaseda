@@ -789,8 +789,16 @@ public class ClickService extends AccessibilityService {
 
     /** Starts adding one of the ADD_ things, once the window that asked has closed. */
     void add(int what) {
+        add(what, 10);
+    }
+
+    private void add(int what, int tries) {
         main.postDelayed(() -> {
             if (panel == null) return;
+            if (covered && tries > 0) {
+                add(what, tries - 1);
+                return;
+            }
             prefs.panelVisible(true);
             // Everything but images and loading screens only makes sense in a plan.
             if (what == ADD_TAP || what == ADD_SEARCH || what == ADD_NUMBER || what == ADD_LOADING_STEP

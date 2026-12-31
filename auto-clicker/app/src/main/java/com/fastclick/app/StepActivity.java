@@ -12,9 +12,13 @@ public class StepActivity extends DialogActivity {
     static final String INDEX = "index", SEARCH = "search";
     private boolean search;
 
+    /** Whether the window underneath must go too, because the user has to see the game. */
+    static boolean makeWay;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        makeWay = false;
         Prefs prefs = new Prefs(this);
         search = getIntent().getBooleanExtra(SEARCH, false);
         List<Step> steps = search ? prefs.search() : prefs.steps();
@@ -66,6 +70,7 @@ public class StepActivity extends DialogActivity {
         if (troops) {
             f.addView(ui.divider());
             ui.row(f, "أرض المعركة", "المنطقة التي يبحث فيها، لكل الجيوش", ui.secondary("تغيير", v -> {
+                makeWay = true;
                 finish();
                 if (ClickService.instance != null) ClickService.instance.add(ClickService.ADD_ZONE);
             }), ui.dp(112));
