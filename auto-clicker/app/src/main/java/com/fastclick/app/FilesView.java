@@ -76,7 +76,15 @@ final class FilesView extends LinearLayout {
             Profiles.Profile p = all.get(i);
             if (i > 0) list.addView(ui.divider());
             LinearLayout actions = new LinearLayout(getContext());
-            TextView use = ui.secondary("استعمال", v -> use(p));
+            TextView use = ui.secondary("استعمال", null);
+            use.setOnClickListener(v -> {
+                if (!Profiles.unsaved(getContext())) {
+                    use(p);
+                    return;
+                }
+                if (use.getTag() == null) toast("خطتك الحالية فيها تغييرات لم تُحفظ في ملف. اضغط مرة ثانية لاستبدالها");
+                ui.confirmOnButton(use, "استبدال؟", () -> use(p));
+            });
             TextView delete = ui.quiet("حذف", null);
             delete.setOnClickListener(v -> ui.confirmOnButton(delete, "تأكيد؟", () -> {
                 p.file.delete();

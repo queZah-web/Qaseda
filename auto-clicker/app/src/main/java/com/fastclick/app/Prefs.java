@@ -32,6 +32,10 @@ final class Prefs {
     int imageWait() { return p.getInt("imageWait", 300); }
     void imageWait(int v) { p.edit().putInt("imageWait", v).apply(); }
 
+    /** For images pressed in any order: how long one must stay complete and still first; 0 means not at all. */
+    int steady() { return p.getInt("steady", Steady.DEFAULT_MS); }
+    void steady(int v) { p.edit().putInt("steady", v).apply(); }
+
     /** Required similarity in percent. */
     int similarity() { return p.getInt("similarity", 85); }
     void similarity(int v) { p.edit().putInt("similarity", v).apply(); }

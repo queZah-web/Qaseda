@@ -50,6 +50,10 @@ public class StepActivity extends DialogActivity {
         if (appears) f.addView(ui.divider());
         EditText patience = !appears ? null : ui.number(f, "أقصى انتظار لظهورها",
                 "بعدها ينتقل للخطوة التالية. 0 = ينتظر دائماً", "" + s.patience, null);
+        boolean image = s.type == Step.IMAGE;
+        if (image) f.addView(ui.divider());
+        EditText steady = !image ? null : ui.number(f, "الوقت المثالي",
+                "يضغط بعد أن تكتمل الصورة وتثبت هذه المدة. 0 = يضغط فوراً", "" + s.steady, null);
         boolean fixed = s.type == Step.TAP;
         if (fixed) f.addView(ui.divider());
         EditText x = !fixed ? null : ui.number(f, "المكان الأفقي", "من يسار الشاشة", "" + s.x, null);
@@ -67,6 +71,7 @@ public class StepActivity extends DialogActivity {
                 s.interval = speed == 0 ? 0 : Profiles.clamp(speed, Prefs.MIN_INTERVAL, Step.MAX_INTERVAL);
             }
             if (appears) s.patience = Profiles.clamp(Ui.value(patience, 0), 0, Step.MAX_WAIT);
+            if (image) s.steady = Profiles.clamp(Ui.value(steady, 0), 0, Steady.MAX_MS);
             s.wait = Profiles.clamp(Ui.value(wait, 0), 0, Step.MAX_WAIT);
             store(prefs, steps);
         }), Ui.wide(ui.dp(20)));

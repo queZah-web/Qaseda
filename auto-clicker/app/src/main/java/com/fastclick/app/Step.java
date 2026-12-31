@@ -12,6 +12,8 @@ final class Step {
     String image = "";
     /** IMAGE and LOADING: longest wait for it to appear, in ms, before going on; 0 means no limit. */
     int patience;
+    /** IMAGE only: how long it must stay complete and still before it is pressed, in ms; 0 means not at all. */
+    int steady = Steady.DEFAULT_MS;
     /** Centre on the screen, in pixels. */
     int x, y;
     /** Clicks in every round. */

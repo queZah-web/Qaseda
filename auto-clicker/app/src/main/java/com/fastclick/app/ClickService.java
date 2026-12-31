@@ -592,6 +592,7 @@ public class ClickService extends AccessibilityService {
         try {
             Templates.save(this, Templates.LOADING, cut(shot, box), new Point(box.left, box.top));
             toast("تم. سيتوقف الضغط كلما ظهرت هذه الشاشة");
+            open(PlanActivity.class);
         } catch (java.io.IOException e) {
             toast("تعذر حفظ الصورة");
         }
@@ -621,17 +622,25 @@ public class ClickService extends AccessibilityService {
         for (List<TextView> views : Arrays.asList(targets, searchTargets, ruleViews)) {
             for (View v : views) v.setVisibility(View.GONE);
         }
-        CaptureService.takeFrame(); // drop the frame that still shows the panel
-        main.postDelayed(() -> {
-            Bitmap shot = CaptureService.takeFrame();
-            if (panel == null) return;
-            if (shot == null) {
-                refresh();
-                toast("تعذر التقاط الشاشة، حاول مرة أخرى");
-                return;
-            }
-            showCrop(shot, what, chosen);
-        }, 700);
+        // This one probably still shows the panel, but on a screen that never changes it may be the only one.
+        Bitmap before = CaptureService.takeFrame();
+        main.postDelayed(() -> cropWhenShot(before, what, chosen, 10), 700);
+    }
+
+    private void cropWhenShot(Bitmap before, String what, Chosen chosen, int tries) {
+        if (panel == null || crop != null) return;
+        Bitmap shot = CaptureService.takeFrame();
+        if (shot == null && tries > 0) {
+            main.postDelayed(() -> cropWhenShot(before, what, chosen, tries - 1), 100);
+            return;
+        }
+        if (shot == null) shot = before;
+        if (shot == null) {
+            refresh();
+            toast("تعذر التقاط الشاشة، حاول مرة أخرى");
+            return;
+        }
+        showCrop(shot, what, chosen);
     }
 
     private void showCrop(Bitmap shot, String what, Chosen chosen) {
@@ -661,6 +670,7 @@ public class ClickService extends AccessibilityService {
             if (prefs.mode() == Prefs.ANY_IMAGE) {
                 Templates.save(this, Templates.IMAGES, cut(shot, box));
                 toast("تم حفظ الصورة. اضغط تشغيل");
+                open(PlanActivity.class);
                 return;
             }
             Step s = Step.of(Step.IMAGE);
@@ -668,6 +678,7 @@ public class ClickService extends AccessibilityService {
             steps.add(s);
             prefs.steps(steps);
             toast("أضيفت الخطوة " + steps.size() + ": صورة");
+            open(PlanActivity.class); // seeing it in the list is the surest sign that it was saved
         } catch (java.io.IOException e) {
             toast("تعذر حفظ الصورة");
         }
@@ -908,17 +919,27 @@ public class ClickService extends AccessibilityService {
         SystemClock.sleep(80); // let the screen react to the press before
         long waited = 0, last = SystemClock.uptimeMillis();
         boolean unseen = true;
+        ImageMatcher.Match m = null;
+        Steady steady = new Steady(s.steady);
         while (id == run && (s.patience == 0 || waited < s.patience)) {
-            unseen |= look(id, unseen ? 10 : IDLE_MS);
+            unseen |= look(id, unseen || m != null ? 10 : IDLE_MS);
             long now = SystemClock.uptimeMillis();
             if (!loading) waited += now - last;
             last = now;
-            if (loading || !unseen || screen == null) continue;
-            unseen = false;
-            ImageMatcher.Match m = ImageMatcher.find(screen, picture, prefs.similarity() / 100.0, null);
-            scanNanos += (SystemClock.uptimeMillis() - now) * 1_000_000;
-            scans++;
-            if (m == null) continue;
+            if (loading) {
+                m = null;
+                unseen = true;
+                steady.ready(null, now);
+                continue;
+            }
+            if (screen == null) continue;
+            if (unseen) { // on an unchanged screen, whatever was found before is still there
+                unseen = false;
+                m = ImageMatcher.find(screen, picture, prefs.similarity() / 100.0, m);
+                scanNanos += (SystemClock.uptimeMillis() - now) * 1_000_000;
+                scans++;
+            }
+            if (!steady.ready(m, shotAt)) continue;
             Step at = new Step(m.x + picture.w / 2, m.y + picture.h / 2);
             at.count = s.count;
             at.interval = s.interval;
@@ -1072,6 +1093,8 @@ public class ClickService extends AccessibilityService {
         Point[] pressed = new Point[images.size()];
         long[] pressedAt = new long[images.size()];
         boolean[] checked = new boolean[images.size()]; // whether seen[i] is about the current screen
+        Steady[] steady = new Steady[images.size()];
+        Arrays.setAll(steady, i -> new Steady(prefs.steady()));
         long pause = IDLE_MS;
         while (id == run) {
             if (look(id, pause)) Arrays.fill(checked, false);
@@ -1079,6 +1102,7 @@ public class ClickService extends AccessibilityService {
             if (screen == null) continue;
             if (loading) {
                 pause = 50;
+                for (Steady s : steady) s.ready(null, current);
                 continue;
             }
             pause = IDLE_MS;
@@ -1094,7 +1118,12 @@ public class ClickService extends AccessibilityService {
                     scans++;
                 }
                 ImageMatcher.Match m = seen[i];
+                boolean ready = steady[i].ready(m, current);
                 if (m == null) continue;
+                if (!ready) {
+                    pause = Math.min(pause, 10);
+                    continue;
+                }
                 Point p = new Point(m.x + t.w / 2, m.y + t.h / 2);
                 // Compare with every image's press: two saved images may show the same button.
                 long left = 0;

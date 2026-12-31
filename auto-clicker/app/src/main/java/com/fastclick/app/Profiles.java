@@ -82,6 +82,15 @@ final class Profiles {
         prefs.profile(name);
     }
 
+    /** Whether the current plan has steps that opening a file would lose. */
+    static boolean unsaved(Context c) {
+        Prefs prefs = new Prefs(c);
+        List<Step> now = prefs.steps();
+        if (now.isEmpty()) return false;
+        Profile p = named(c, prefs.profile());
+        return p == null || !json(steps(p.data.optJSONArray("steps"))).toString().equals(json(now).toString());
+    }
+
     /** Makes a saved file the current plan. */
     static void use(Context c, Profile p) {
         Prefs prefs = new Prefs(c);
@@ -108,7 +117,7 @@ final class Profiles {
             for (Step s : steps) {
                 a.put(new JSONObject().put("x", s.x).put("y", s.y).put("count", s.count)
                         .put("interval", s.interval).put("wait", s.wait)
-                        .put("type", s.type).put("image", s.image).put("patience", s.patience));
+                        .put("type", s.type).put("image", s.image).put("patience", s.patience).put("steady", s.steady));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e); // only possible for non-finite numbers
@@ -129,6 +138,7 @@ final class Profiles {
             s.type = clamp(o.optInt("type"), Step.TAP, Step.LOADING);
             s.image = o.optString("image");
             s.patience = clamp(o.optInt("patience"), 0, Step.MAX_WAIT);
+            s.steady = clamp(o.optInt("steady", Steady.DEFAULT_MS), 0, Steady.MAX_MS);
             out.add(s);
         }
         return out;

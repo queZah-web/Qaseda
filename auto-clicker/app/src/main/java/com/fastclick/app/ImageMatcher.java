@@ -61,11 +61,14 @@ final class ImageMatcher {
     static final class Match {
         final int x, y;
         final double score;
+        /** Mean difference per colour channel, 0 to 255. Unlike the score, it notices fading. */
+        final double colorDiff;
 
-        Match(int x, int y, double score) {
+        Match(int x, int y, double score, double colorDiff) {
             this.x = x;
             this.y = y;
             this.score = score;
+            this.colorDiff = colorDiff;
         }
     }
 
@@ -155,7 +158,8 @@ final class ImageMatcher {
         int at = 0;
         for (int i = 1; i < v.length; i++) if (v[i] > v[at]) at = i;
         int x = left + at % n, y = top + at / n;
-        return colorDiff(s, t, x, y) <= MAX_COLOR_DIFF ? new Match(x, y, v[at]) : null;
+        double diff = colorDiff(s, t, x, y);
+        return diff <= MAX_COLOR_DIFF ? new Match(x, y, v[at], diff) : null;
     }
 
     private static double colorDiff(Picture s, Picture t, int x0, int y0) {
