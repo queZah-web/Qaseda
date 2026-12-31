@@ -22,6 +22,9 @@ final class Landing {
     private List<int[]> sent = Collections.emptyList();
     private boolean trying, restarted;
     private int next, misses, extraMisses;
+    /** After only some of a group landed: the ones still to tell apart, and how many of them are good. */
+    private final Deque<int[]> mixed = new ArrayDeque<>();
+    private int goodInMixed;
 
     /** ground is in the order to try; known are places that worked for the troop before; wanted is how many to use. */
     Landing(List<int[]> ground, List<int[]> known, int wanted) {
@@ -71,6 +74,10 @@ final class Landing {
     /** The places to press now, never more than are left. Empty when no place works. */
     List<int[]> next(long left) {
         int most = (int) Math.min(left, SEND);
+        if (!mixed.isEmpty()) {
+            trying = true;
+            return sent = Collections.singletonList(mixed.poll());
+        }
         // With one good place already, looking for more must not hold up the battle.
         trying = !untried.isEmpty() && good.size() < wanted && (good.isEmpty() || extraMisses < 3);
         if (trying) {
@@ -101,8 +108,23 @@ final class Landing {
         } else if (fewer <= 0) {
             if (!good.isEmpty()) extraMisses++;
         } else {
-            for (int i = sent.size() - 1; i >= 0; i--) untried.addFirst(Collections.singletonList(sent.get(i)));
+            mixed.addAll(sent);
+            goodInMixed = (int) fewer;
+            settle();
+            return;
         }
+        if (trying && goodInMixed > 0) {
+            if (fewer > 0) goodInMixed--;
+            settle();
+        }
+    }
+
+    /** Stops telling a group apart as soon as the count alone says what the rest are. */
+    private void settle() {
+        if (goodInMixed >= mixed.size()) good.addAll(mixed);
+        else if (goodInMixed > 0) return;
+        mixed.clear();
+        goodInMixed = 0;
     }
 
     /** Goes over all the ground once more; false when that was done already. */

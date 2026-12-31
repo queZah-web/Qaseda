@@ -63,6 +63,24 @@ public class LandingTest {
     }
 
     @Test
+    public void stopsTellingApartOnceTheCountIsEnough() {
+        List<int[]> g = Landing.ground(0, 0, 800, 800);
+        int[] second = g.get(1);
+        // Four together, then the first and the second alone; the count says that the other two are bad.
+        Landing l = new Landing(g, NONE, 1);
+        l.landed(l.next(30).stream().filter(p -> p == second).count());
+        for (int i = 0; i < 2; i++) l.landed(l.next(29).get(0) == second ? 1 : 0);
+        assertEquals(1, l.good().size());
+        assertEquals(Landing.SEND, l.next(28).size());
+        // Three of four: when the first turns out bad, the others must be good.
+        Landing m = new Landing(g, NONE, 3);
+        int[] first = g.get(0);
+        m.landed(m.next(30).stream().filter(p -> p != first).count());
+        m.landed(m.next(27).get(0) == first ? 0 : 1);
+        assertEquals(3, m.good().size());
+    }
+
+    @Test
     public void givesUpWhenNothingIsAllowed() {
         assertEquals(30, fight(new Landing(Landing.ground(0, 0, 800, 800), NONE, 3), 30, p -> false));
         assertTrue(groups <= 40);

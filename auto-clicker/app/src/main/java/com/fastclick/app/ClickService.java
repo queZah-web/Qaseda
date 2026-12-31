@@ -34,6 +34,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.fastclick.app.Sequence.Tap;
+import android.provider.Settings;
+import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -94,6 +96,7 @@ public class ClickService extends AccessibilityService {
     /** Waiting for the user to catch a loading screen. */
     private boolean armed;
     private boolean covered;
+    private boolean toldToRestart;
 
     /** Changes on every start and stop, so callbacks from an older run are ignored. */
     private volatile int run;
@@ -114,6 +117,8 @@ public class ClickService extends AccessibilityService {
     /** Where each loading screen's picture was cut from, or last seen. */
     private Point[] loadingAt = {};
     private long searchAgainAt;
+    /** What the number of troops looked like last, and when it was certain. */
+    private long lastLook, knownLook, knownCount;
     private volatile long[] lastRead;
     private int clicks;
     private String progress = "";
@@ -148,7 +153,7 @@ public class ClickService extends AccessibilityService {
         instance = null;
         closeCrop();
         clearTargets();
-        if (panel != null) wm.removeView(panel);
+        if (panel != null) take(panel);
         panel = null;
         if (scanThread != null) {
             scanner.post(() -> {
@@ -175,7 +180,7 @@ public class ClickService extends AccessibilityService {
         if (now != density) {
             density = now;
             ui = new Ui(this);
-            wm.removeView(panel);
+            take(panel);
             buildPanel();
         }
         Point s = CaptureService.screenSize(this);
@@ -203,6 +208,31 @@ public class ClickService extends AccessibilityService {
             return true;
         }
         return false;
+    }
+
+    // ---- Windows. A view that could not be shown has no parent and is left alone. ----
+
+    /**
+     * Shows a window. When Android restarts this service after its app was killed, by an update for example, it
+     * sometimes withholds the right to show any; only turning the service off and on again helps then.
+     */
+    private void put(View v, LayoutParams p) {
+        try {
+            wm.addView(v, p);
+        } catch (WindowManager.BadTokenException e) {
+            if (toldToRestart) return;
+            toldToRestart = true;
+            Toast.makeText(this, "أطفئ «كليك سريع» من إمكانية الوصول ثم شغّله من جديد", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+    }
+
+    private void take(View v) {
+        if (v.getParent() != null) wm.removeViewImmediate(v);
+    }
+
+    private void move(View v, LayoutParams p) {
+        if (v.getParent() != null) wm.updateViewLayout(v, p);
     }
 
     // ---- Floating panel ----
@@ -290,7 +320,7 @@ public class ClickService extends AccessibilityService {
                 });
             }
         });
-        wm.addView(panel, p);
+        put(panel, p);
         dock(false);
     }
 
@@ -299,7 +329,7 @@ public class ClickService extends AccessibilityService {
         if (panel == null) return;
         stop(null);
         if (gliding != null) gliding.cancel();
-        wm.removeView(panel);
+        take(panel);
         buildPanel();
         reload();
     }
@@ -390,7 +420,7 @@ public class ClickService extends AccessibilityService {
             if (x == to.left && y == to.top) return;
             p.x = to.left;
             p.y = to.top;
-            wm.updateViewLayout(panel, p);
+            move(panel, p);
             return;
         }
         View moving = panel;
@@ -401,7 +431,7 @@ public class ClickService extends AccessibilityService {
             float t = (float) v.getAnimatedValue();
             p.x = Math.round(x + (to.left - x) * t);
             p.y = Math.round(y + (to.top - y) * t);
-            wm.updateViewLayout(moving, p);
+            move(moving, p);
         });
         a.addListener(new AnimatorListenerAdapter() {
             @Override
@@ -545,7 +575,7 @@ public class ClickService extends AccessibilityService {
             // Circles must let touches through to the app below, or to the place picker.
             LayoutParams p = (LayoutParams) t.getLayoutParams();
             p.flags = running || pick != null ? p.flags | LayoutParams.FLAG_NOT_TOUCHABLE : p.flags & ~LayoutParams.FLAG_NOT_TOUCHABLE;
-            wm.updateViewLayout(t, p);
+            move(t, p);
         }
     }
 
@@ -586,13 +616,13 @@ public class ClickService extends AccessibilityService {
     /** Puts the panel above the circles, which would otherwise take the touches meant for its buttons. */
     private void raisePanel() {
         if (gliding != null) gliding.cancel();
-        wm.removeViewImmediate(panel);
-        wm.addView(panel, panel.getLayoutParams());
+        take(panel);
+        put(panel, (LayoutParams) panel.getLayoutParams());
     }
 
     private void clearTargets() {
         for (List<TextView> views : Arrays.asList(targets, searchTargets, ruleViews)) {
-            for (View v : views) wm.removeView(v);
+            for (View v : views) take(v);
             views.clear();
         }
         steps.clear();
@@ -654,7 +684,7 @@ public class ClickService extends AccessibilityService {
             p.x = Math.max(-w / 2, Math.min(screen.x - 1 - w / 2, p.x));
             p.y = Math.max(-h / 2, Math.min(screen.y - 1 - h / 2, p.y));
         }
-        wm.updateViewLayout(window, p);
+        move(window, p);
     }
 
     /**
@@ -695,7 +725,7 @@ public class ClickService extends AccessibilityService {
         v.setOnClickListener(x -> startActivity(new Intent(this, NumberActivity.class)
                 .putExtra(NumberActivity.INDEX, i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         ruleViews.add(v);
-        wm.addView(v, overlay(at.width(), at.height(), at.left, at.top));
+        put(v, overlay(at.width(), at.height(), at.left, at.top));
     }
 
     private void addTarget(List<Step> list, List<TextView> views, int i) {
@@ -722,7 +752,7 @@ public class ClickService extends AccessibilityService {
         }, () -> startActivity(new Intent(this, StepActivity.class)
                 .putExtra(StepActivity.SEARCH, searches).putExtra(StepActivity.INDEX, i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         views.add(t);
-        wm.addView(t, p);
+        put(t, p);
     }
 
     /** Shows a message for a moment. Android hides toasts of apps whose notifications are off, so this is our own. */
@@ -739,14 +769,14 @@ public class ClickService extends AccessibilityService {
         p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         p.flags |= LayoutParams.FLAG_NOT_TOUCHABLE;
         bubble = t;
-        wm.addView(t, p);
+        put(t, p);
         main.postDelayed(() -> {
             if (bubble == t) hideBubble();
         }, 3000 + 30L * s.length());
     }
 
     private void hideBubble() {
-        if (bubble != null) wm.removeView(bubble);
+        if (bubble != null) take(bubble);
         bubble = null;
     }
 
@@ -795,10 +825,10 @@ public class ClickService extends AccessibilityService {
                     withCapture(() -> beginCrop("الرقم وحده", this::addNumber));
                     break;
                 case ADD_TROOPS:
-                    withCapture(() -> beginCrop("سطر الجيوش كله", this::addTroops));
+                    withCapture(() -> beginCrop("سطر الجيوش كله", CropView.BAR_ON_TOP, this::addTroops));
                     break;
                 case ADD_ZONE:
-                    withCapture(() -> beginCrop("أرض المعركة", true, (shot, box) -> {
+                    withCapture(() -> beginCrop("أرض المعركة", CropView.PLAIN_TOO, (shot, box) -> {
                         if (box == null) return;
                         for (Step s : steps) if (s.type == Step.TROOPS) s.zone = edges(box);
                         prefs.steps(steps);
@@ -824,13 +854,14 @@ public class ClickService extends AccessibilityService {
     private void beginPick(String hint, PickView.Listener touched) {
         if (pick != null || crop != null) return;
         pick = new PickView(this, hint, touched, this::closePick);
-        wm.addView(pick, overlay(-1, -1, 0, 0));
+        put(pick, overlay(-1, -1, 0, 0));
+        if (pick.getParent() == null) pick = null;
         refresh();
     }
 
     private void closePick() {
         if (pick != null) {
-            wm.removeView(pick);
+            take(pick);
             raisePanel();
         }
         pick = null;
@@ -846,7 +877,7 @@ public class ClickService extends AccessibilityService {
             toast("تعذر التقاط الشاشة، حاول مرة أخرى");
             return;
         }
-        showCrop(shot, "جزء ثابت، مثل الشعار أو كلمة Loading", false, (whole, box) -> {
+        showCrop(shot, "جزء ثابت، مثل الشعار أو كلمة Loading", 0, (whole, box) -> {
             if (box != null) {
                 addLoading(whole, box);
                 return;
@@ -885,10 +916,10 @@ public class ClickService extends AccessibilityService {
     }
 
     private void beginCrop(String what, Chosen chosen) {
-        beginCrop(what, false, chosen);
+        beginCrop(what, 0, chosen);
     }
 
-    private void beginCrop(String what, boolean plainToo, Chosen chosen) {
+    private void beginCrop(String what, int options, Chosen chosen) {
         if (panel == null || crop != null) return;
         panel.setVisibility(View.GONE);
         for (List<TextView> views : Arrays.asList(targets, searchTargets, ruleViews)) {
@@ -897,14 +928,14 @@ public class ClickService extends AccessibilityService {
         hideBubble();
         // This one probably still shows the panel, but on a screen that never changes it may be the only one.
         Bitmap before = CaptureService.takeFrame();
-        main.postDelayed(() -> cropWhenShot(before, what, plainToo, chosen, 10), 700);
+        main.postDelayed(() -> cropWhenShot(before, what, options, chosen, 10), 700);
     }
 
-    private void cropWhenShot(Bitmap before, String what, boolean plainToo, Chosen chosen, int tries) {
+    private void cropWhenShot(Bitmap before, String what, int options, Chosen chosen, int tries) {
         if (panel == null || crop != null) return;
         Bitmap shot = CaptureService.takeFrame();
         if (shot == null && tries > 0) {
-            main.postDelayed(() -> cropWhenShot(before, what, plainToo, chosen, tries - 1), 100);
+            main.postDelayed(() -> cropWhenShot(before, what, options, chosen, tries - 1), 100);
             return;
         }
         if (shot == null) shot = before;
@@ -913,16 +944,17 @@ public class ClickService extends AccessibilityService {
             toast("تعذر التقاط الشاشة، حاول مرة أخرى");
             return;
         }
-        showCrop(shot, what, plainToo, chosen);
+        showCrop(shot, what, options, chosen);
     }
 
-    private void showCrop(Bitmap shot, String what, boolean plainToo, Chosen chosen) {
-        crop = new CropView(this, shot, what, plainToo, box -> {
+    private void showCrop(Bitmap shot, String what, int options, Chosen chosen) {
+        crop = new CropView(this, shot, what, options, box -> {
             closeCrop();
             refresh();
             chosen.at(shot, box);
         });
-        wm.addView(crop, overlay(-1, -1, 0, 0));
+        put(crop, overlay(-1, -1, 0, 0));
+        if (crop.getParent() == null) crop = null;
         refresh();
     }
 
@@ -953,20 +985,22 @@ public class ClickService extends AccessibilityService {
             if (reader == null) reader = new NumberReader();
             Bitmap part = cut(shot, row);
             List<Rect> found = reader.amounts(part);
-            if (found.isEmpty() && Numbers.count("" + reader.readSurely(part)) != Numbers.NONE) {
+            // A wide box holds several troops; taking it for one number would mix them up.
+            if (found.isEmpty() && row.width() < 4 * row.height() && row.height() < ui.dp(48)
+                    && Numbers.count("" + reader.readSurely(part)) != Numbers.NONE) {
                 found.add(new Rect(0, 0, row.width(), row.height()));
             }
             main.post(() -> {
                 if (panel == null || crop != null) return;
                 hideBubble();
                 if (found.isEmpty()) {
-                    showCrop(shot, "عدد الجيش وحده، لم أجد أرقاماً", false, this::addTroops);
+                    showCrop(shot, "عدد الجيش وحده، لم أجد أرقاماً", CropView.BAR_ON_TOP, this::addTroops);
                     return;
                 }
                 // The ground is the same for all troops, so it is asked for only once in a plan.
                 Step before = steps.stream().filter(s -> s.type == Step.TROOPS).findFirst().orElse(null);
                 if (before != null) keepTroops(shot, row, found, before.zone);
-                else showCrop(shot, "أرض المعركة", true, (same, zone) -> {
+                else showCrop(shot, "أرض المعركة", CropView.PLAIN_TOO, (same, zone) -> {
                     if (zone != null) keepTroops(shot, row, found, edges(zone));
                 });
             });
@@ -1019,9 +1053,9 @@ public class ClickService extends AccessibilityService {
     }
 
     private void closeCrop() {
-        if (crop != null) wm.removeView(crop);
+        if (crop != null) take(crop);
         crop = null;
-        if (pick != null) wm.removeView(pick);
+        if (pick != null) take(pick);
         pick = null;
     }
 
@@ -1518,6 +1552,7 @@ public class ClickService extends AccessibilityService {
     /** Chooses a troop and puts it down where the game allows, until none are left. */
     private void deploy(int id, Step s, List<Step> plan, List<int[]> landed, String note, int number) {
         if (reader == null) reader = new NumberReader();
+        knownCount = Numbers.NONE;
         long left = firstCount(id, s);
         if (id != run || left == 0) return;
         if (left == Numbers.NONE) {
@@ -1590,7 +1625,10 @@ public class ClickService extends AccessibilityService {
                 continue;
             }
             long v = readCount(s, reads);
-            if (v != Numbers.NONE && v == before) return v;
+            if (v != Numbers.NONE && v == before) {
+                remember(v);
+                return v;
+            }
             before = v;
             if (s.patience > 0 && waited > s.patience) break;
         }
@@ -1609,14 +1647,32 @@ public class ClickService extends AccessibilityService {
                 reads = 0;
                 continue;
             }
-            if (count.read(readCount(s, reads))) break;
-            long passed = SystemClock.uptimeMillis() - started;
-            if (reads >= 3 && passed > LANDING_MS && (count.value() != Numbers.NONE || passed > 3 * LANDING_MS)) break;
+            long v = readCount(s, reads);
+            boolean settled = count.read(v);
+            if (v != Numbers.NONE && v == count.value()) remember(v);
+            if (settled) break;
+            long passed = shotAt - started; // what matters is when the screen was seen, not when it was read
+            if (passed > LANDING_MS && (count.value() != Numbers.NONE || (reads >= 5 && passed > 3 * LANDING_MS))) break;
         }
         return count.value();
     }
 
+    /** The picture read last is certain to show this amount. */
+    private void remember(long v) {
+        knownLook = lastLook;
+        knownCount = v;
+    }
+
+    /** Reading takes time, so a picture that is exactly the same as a known one is not read again. */
     private long readCount(Step s, int way) {
+        long look = 17;
+        for (int y = Math.max(0, s.box[1]); y < Math.min(screen.h, s.box[3]); y++) {
+            for (int x = Math.max(0, s.box[0]); x < Math.min(screen.w, s.box[2]); x++) {
+                look = look * 1_000_003 + screen.argb[y * screen.w + x];
+            }
+        }
+        lastLook = look;
+        if (knownCount != Numbers.NONE && look == knownLook) return knownCount;
         long started = SystemClock.elapsedRealtimeNanos();
         long v = reader.count(screen, rect(s.box), way);
         scanNanos += SystemClock.elapsedRealtimeNanos() - started;

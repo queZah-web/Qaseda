@@ -126,9 +126,10 @@ final class NumberReader {
         return found == null ? "" : rows(found).replace(ANCHOR, "");
     }
 
+    /** The first time takes much longer than later ones, so this is patient. */
     private Text recognize(Bitmap page) {
         try {
-            return Tasks.await(recognizer.process(InputImage.fromBitmap(page, 0)), 5, TimeUnit.SECONDS);
+            return Tasks.await(recognizer.process(InputImage.fromBitmap(page, 0)), 30, TimeUnit.SECONDS);
         } catch (ExecutionException | TimeoutException e) {
             return null;
         } catch (InterruptedException e) {

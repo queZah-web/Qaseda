@@ -32,10 +32,12 @@ final class CropView extends FrameLayout {
     private Rect box;
     private final boolean plainToo;
 
-    /** plainToo: an area without any detail is fine as well. */
-    CropView(Context c, Bitmap shot, String what, boolean plainToo, Listener listener) {
+    /** An area without any detail is fine as well; what is wanted is probably at the bottom, so keep the bar away. */
+    static final int PLAIN_TOO = 1, BAR_ON_TOP = 2;
+
+    CropView(Context c, Bitmap shot, String what, int options, Listener listener) {
         super(c);
-        this.plainToo = plainToo;
+        plainToo = (options & PLAIN_TOO) != 0;
         this.shot = shot;
         setWillNotDraw(false);
         ui = new Ui(c);
@@ -59,7 +61,7 @@ final class CropView extends FrameLayout {
         save.setMinWidth(ui.dp(80));
         enable(false);
         bar.addView(save);
-        placeBar(Gravity.BOTTOM);
+        placeBar((options & BAR_ON_TOP) != 0 ? Gravity.TOP : Gravity.BOTTOM);
     }
 
     private void enable(boolean on) {
