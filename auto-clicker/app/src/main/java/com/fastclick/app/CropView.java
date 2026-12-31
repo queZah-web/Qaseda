@@ -30,9 +30,12 @@ final class CropView extends FrameLayout {
     private final Ui ui;
     private int x0, y0;
     private Rect box;
+    private final boolean plainToo;
 
-    CropView(Context c, Bitmap shot, String what, Listener listener) {
+    /** plainToo: an area without any detail is fine as well. */
+    CropView(Context c, Bitmap shot, String what, boolean plainToo, Listener listener) {
         super(c);
+        this.plainToo = plainToo;
         this.shot = shot;
         setWillNotDraw(false);
         ui = new Ui(c);
@@ -116,7 +119,7 @@ final class CropView extends FrameLayout {
         boolean ok = false;
         if (box.width() < ImageMatcher.MIN_SIDE || box.height() < ImageMatcher.MIN_SIDE) {
             hint.setText("المربع صغير جداً، حاول مرة أخرى");
-        } else if (ImageMatcher.isPlain(Templates.picture(
+        } else if (!plainToo && ImageMatcher.isPlain(Templates.picture(
                 Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height())))) {
             hint.setText("هذه المنطقة لون واحد، اختر جزءاً فيه تفاصيل");
         } else {

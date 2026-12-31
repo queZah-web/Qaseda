@@ -24,6 +24,7 @@ public class AddActivity extends DialogActivity {
         if (!prefs.rules().isEmpty()) {
             choice(R.drawable.ic_search, "زر بحث", "يُضغط إذا كان الرقم أقل", ClickService.ADD_SEARCH);
         }
+        choice(R.drawable.ic_troops, "جيش", "ينزله في المكان المسموح حتى ينتهي عدده", ClickService.ADD_TROOPS);
         page.addView(ui.quiet("إلغاء", v -> finish()), Ui.wide(ui.dp(8)));
     }
 

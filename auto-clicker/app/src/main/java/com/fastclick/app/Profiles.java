@@ -179,7 +179,8 @@ final class Profiles {
             for (Step s : steps) {
                 a.put(new JSONObject().put("x", s.x).put("y", s.y).put("count", s.count)
                         .put("interval", s.interval).put("wait", s.wait)
-                        .put("type", s.type).put("image", s.image).put("patience", s.patience).put("steady", s.steady));
+                        .put("type", s.type).put("image", s.image).put("patience", s.patience).put("steady", s.steady)
+                        .put("box", new JSONArray(s.box)).put("zone", new JSONArray(s.zone)));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e); // only possible for non-finite numbers
@@ -197,10 +198,14 @@ final class Profiles {
             int interval = o.optInt("interval");
             s.interval = interval <= 0 ? 0 : clamp(interval, Prefs.MIN_INTERVAL, Step.MAX_INTERVAL);
             s.wait = clamp(o.optInt("wait"), 0, Step.MAX_WAIT);
-            s.type = clamp(o.optInt("type"), Step.TAP, Step.LOADING);
+            s.type = clamp(o.optInt("type"), Step.TAP, Step.TROOPS);
             s.image = o.optString("image");
             s.patience = clamp(o.optInt("patience"), 0, Step.MAX_WAIT);
             s.steady = clamp(o.optInt("steady", Steady.DEFAULT_MS), 0, Steady.MAX_MS);
+            for (int k = 0; k < 4; k++) {
+                if (o.has("box")) s.box[k] = o.optJSONArray("box").optInt(k);
+                if (o.has("zone")) s.zone[k] = o.optJSONArray("zone").optInt(k);
+            }
             out.add(s);
         }
         return out;

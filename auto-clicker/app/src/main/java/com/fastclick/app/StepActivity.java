@@ -27,7 +27,8 @@ public class StepActivity extends DialogActivity {
         Point screen = CaptureService.screenSize(this);
         // The number comes first: after a Latin word it would jump to the wrong side of it.
         title(search ? "زر البحث " + (i + 1) : "الخطوة " + (i + 1) + " · " + PlanView.NAMES[s.type]);
-        if (s.type == Step.IMAGE) {
+        boolean troops = s.type == Step.TROOPS;
+        if (s.type == Step.IMAGE || troops) {
             page.addView(PlanView.picture(ui, Templates.file(this, Templates.STEPS, s.image)),
                     new LinearLayout.LayoutParams(-1, ui.dp(88)));
             ((LinearLayout.LayoutParams) page.getChildAt(1).getLayoutParams()).topMargin = ui.dp(16);
@@ -37,18 +38,20 @@ public class StepActivity extends DialogActivity {
         page.addView(f, Ui.wide(ui.dp(12)));
         boolean presses = s.type == Step.TAP || s.type == Step.IMAGE;
         EditText count = !presses ? null : ui.number(f, "عدد الضغطات", search ? "في كل بحث" : "في كل دورة", "" + s.count, null);
-        if (presses) f.addView(ui.divider());
-        EditText interval = !presses ? null : ui.number(f, "السرعة", "مللي ثانية بين الضغطات. الأقل أسرع، وفارغ = السرعة العامة",
+        EditText places = !troops ? null : ui.number(f, "أماكن الإنزال", "يوزع الجيش على هذا العدد من الأماكن", "" + s.count, null);
+        boolean fast = presses || troops;
+        if (fast) f.addView(ui.divider());
+        EditText interval = !fast ? null : ui.number(f, "السرعة", "مللي ثانية بين الضغطات. الأقل أسرع، وفارغ = السرعة العامة",
                 s.interval == 0 ? "" : "" + s.interval, null);
-        if (presses) {
+        if (fast) {
             interval.setHint("" + prefs.interval());
             f.addView(ui.divider());
         }
         EditText wait = ui.number(f, "الانتظار بعده", search ? "حتى تظهر الأرقام الجديدة. 1000 = ثانية"
                 : "قبل الخطوة التالية. 1000 = ثانية", "" + s.wait, null);
-        boolean appears = s.type == Step.IMAGE || s.type == Step.LOADING;
+        boolean appears = s.type == Step.IMAGE || s.type == Step.LOADING || troops;
         if (appears) f.addView(ui.divider());
-        EditText patience = !appears ? null : ui.number(f, "أقصى انتظار لظهورها",
+        EditText patience = !appears ? null : ui.number(f, troops ? "أقصى انتظار لظهور العدد" : "أقصى انتظار لظهورها",
                 "بعدها ينتقل للخطوة التالية. 0 = ينتظر دائماً", "" + s.patience, null);
         boolean image = s.type == Step.IMAGE;
         if (image) f.addView(ui.divider());
@@ -60,6 +63,14 @@ public class StepActivity extends DialogActivity {
         if (fixed) f.addView(ui.divider());
         EditText y = !fixed ? null : ui.number(f, "المكان العمودي", "من أعلى الشاشة", "" + s.y, null);
 
+        if (troops) {
+            f.addView(ui.divider());
+            ui.row(f, "أرض المعركة", "المنطقة التي يبحث فيها، لكل الجيوش", ui.secondary("تغيير", v -> {
+                finish();
+                if (ClickService.instance != null) ClickService.instance.add(ClickService.ADD_ZONE);
+            }), ui.dp(112));
+        }
+
         page.addView(ui.primary("حفظ", v -> {
             if (fixed) {
                 s.x = Profiles.clamp(Ui.value(x, s.x), 0, screen.x - 1);
@@ -67,6 +78,9 @@ public class StepActivity extends DialogActivity {
             }
             if (presses) {
                 s.count = Profiles.clamp(Ui.value(count, 1), 1, Step.MAX_COUNT);
+            }
+            if (troops) s.count = Profiles.clamp(Ui.value(places, 1), 1, 20);
+            if (fast) {
                 int speed = Ui.value(interval, 0);
                 s.interval = speed == 0 ? 0 : Profiles.clamp(speed, Prefs.MIN_INTERVAL, Step.MAX_INTERVAL);
             }

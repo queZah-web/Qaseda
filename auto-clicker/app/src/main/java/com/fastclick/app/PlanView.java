@@ -21,8 +21,9 @@ import java.util.List;
 /** The steps in order, and the loading screens that pause them. Shared by the app and the floating window. */
 final class PlanView extends LinearLayout {
     /** By step type. */
-    static final String[] NAMES = {"زر", "صورة", "بحث عن أرقام", "انتظار Loading"};
-    static final int[] ICONS = {R.drawable.ic_point, R.drawable.ic_image, R.drawable.ic_number, R.drawable.ic_loading};
+    static final String[] NAMES = {"زر", "صورة", "بحث عن أرقام", "انتظار Loading", "إنزال جيش"};
+    static final int[] ICONS = {R.drawable.ic_point, R.drawable.ic_image, R.drawable.ic_number, R.drawable.ic_loading,
+            R.drawable.ic_troops};
 
     private final Ui ui;
     private final Prefs prefs;
@@ -133,7 +134,7 @@ final class PlanView extends LinearLayout {
         TextView n = ui.text(String.valueOf(i + 1), 20, Ui.LIGHT, Ui.PEWTER);
         n.setTag("number");
         r.addView(n, new LayoutParams(ui.dp(28), -2));
-        if (s.type == Step.IMAGE) {
+        if (s.type == Step.IMAGE || s.type == Step.TROOPS) {
             r.addView(picture(ui, Templates.file(getContext(), Templates.STEPS, s.image)),
                     new LayoutParams(ui.dp(48), ui.dp(40)));
         } else {
@@ -304,6 +305,7 @@ final class PlanView extends LinearLayout {
         StringBuilder b = new StringBuilder();
         if (s.type == Step.TAP) b.append(s.count == 1 ? "ضغطة واحدة" : "الضغطات " + s.count);
         if (s.type == Step.IMAGE) b.append(s.count == 1 ? "ينتظرها ثم يضغطها" : "ينتظرها ثم يضغطها " + s.count);
+        if (s.type == Step.TROOPS) b.append("في المكان المسموح حتى ينتهي");
         if (s.type == Step.LOADING) b.append("حتى تظهر وتنتهي");
         if (s.type == Step.NUMBERS) {
             for (Rule r : prefs.rules()) b.append(b.length() == 0 ? "" : " · ").append(Numbers.show(r.min));

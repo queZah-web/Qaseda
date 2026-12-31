@@ -36,6 +36,30 @@ final class Numbers {
         return best;
     }
 
+    private static final Pattern MARKED = Pattern.compile("[xX×✕*]\\s?([0-9OoQDIl|iSsZzB]{1,5})(?![A-Za-z0-9])");
+
+    /** How many are left, as in "x30", or NONE. Unlike in parse, a single letter can be the whole number. */
+    static long count(String text) {
+        for (String line : text.split("\n")) {
+            Matcher m = MARKED.matcher(line);
+            String found = m.find() ? m.group(1) : line.trim();
+            if (found.length() > 1 && found.equals(line.trim())) continue;
+            StringBuilder b = new StringBuilder();
+            for (char c : found.toCharArray()) {
+                int at = "OoQDIl|iSsZzB".indexOf(c);
+                b.append(at < 0 ? c : "0000111155228".charAt(at));
+            }
+            if (b.toString().matches("\\d{1,5}")) return Long.parseLong(b.toString());
+        }
+        long v = parse(text);
+        return v > 99_999 ? NONE : v;
+    }
+
+    /** Whether a number is written like an amount. */
+    static boolean marked(String text) {
+        return MARKED.matcher(text).find();
+    }
+
     /** Letters that game fonts make look like digits, corrected only where they touch a digit. */
     private static String fix(String s) {
         char[] c = s.toCharArray();

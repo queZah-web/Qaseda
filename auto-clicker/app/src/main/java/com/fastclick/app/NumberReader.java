@@ -36,8 +36,19 @@ final class NumberReader {
 
     /** The number inside the box of a captured frame, or Numbers.NONE. */
     long read(ImageMatcher.Picture screen, Rect box, int way) {
+        Bitmap b = part(screen, box);
+        return b == null ? Numbers.NONE : read(b, way);
+    }
+
+    /** The amount inside the box of a captured frame, or Numbers.NONE. */
+    long count(ImageMatcher.Picture screen, Rect box, int way) {
+        Bitmap b = part(screen, box);
+        return b == null ? Numbers.NONE : Numbers.count(text(b, way));
+    }
+
+    private static Bitmap part(ImageMatcher.Picture screen, Rect box) {
         Rect b = new Rect(box);
-        if (!b.intersect(0, 0, screen.w, screen.h)) return Numbers.NONE;
+        if (!b.intersect(0, 0, screen.w, screen.h)) return null;
         int w = b.width(), h = b.height();
         int[] px = new int[w * h];
         for (int y = 0; y < h; y++) {
@@ -46,7 +57,7 @@ final class NumberReader {
                 px[y * w + x] = 0xFF000000 | (c & 0xFF00) | ((c & 255) << 16) | ((c >> 16) & 255);
             }
         }
-        return read(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888), way);
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
     /** The number two ways of reading agree on, or Numbers.NONE. */
@@ -59,6 +70,44 @@ final class NumberReader {
 
     /** Reads a picture of a number, prepared in one of the WAYS. */
     long read(Bitmap b, int way) {
+        return Numbers.parse(text(b, way));
+    }
+
+    /** The places of all amounts in a row of troops, from left to right. */
+    List<Rect> amounts(Bitmap row) {
+        float f = Math.max(1, Math.min(4, Math.min(320f / row.getHeight(), 4000f / row.getWidth())));
+        List<Rect> marked = new ArrayList<>(), plain = new ArrayList<>();
+        for (boolean invert : new boolean[] {false, true}) {
+            Bitmap page = Bitmap.createBitmap(Math.max(32, Math.round(row.getWidth() * f)),
+                    Math.max(32, Math.round(row.getHeight() * f)), Bitmap.Config.ARGB_8888);
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+            if (invert) p.setColorFilter(INVERTED_GRAY);
+            new Canvas(page).drawBitmap(row, null, new Rect(0, 0, page.getWidth(), page.getHeight()), p);
+            Text found = recognize(page);
+            if (found == null) continue;
+            for (Text.TextBlock block : found.getTextBlocks()) {
+                for (Text.Line l : block.getLines()) {
+                    for (Text.Element e : l.getElements()) {
+                        Rect b = e.getBoundingBox();
+                        if (b == null || Numbers.count(e.getText()) == Numbers.NONE) continue;
+                        int side = Math.round(b.height() * 0.35f), up = Math.round(b.height() * 0.2f);
+                        Rect r = new Rect(Math.round((b.left - side) / f), Math.round((b.top - up) / f),
+                                Math.round((b.right + side) / f), Math.round((b.bottom + up) / f));
+                        if (!r.intersect(0, 0, row.getWidth(), row.getHeight())) continue;
+                        List<Rect> to = Numbers.marked(e.getText()) ? marked : plain;
+                        if (to.stream().noneMatch(o -> Rect.intersects(o, r))) to.add(r);
+                    }
+                }
+            }
+        }
+        // Where amounts are written "x30", other numbers are levels or prices.
+        List<Rect> out = marked.isEmpty() ? plain : marked;
+        out.sort(Comparator.comparingInt(r -> r.left));
+        return out;
+    }
+
+    /** What is written in a small picture, prepared in one of the WAYS. */
+    private String text(Bitmap b, int way) {
         way %= WAYS;
         // Small game text is recognised far better when enlarged.
         float f = Math.max(1, (way == 1 ? 64f : 96f) / b.getHeight());
@@ -73,14 +122,18 @@ final class NumberReader {
         c.drawText(ANCHOR, pad, pad + h / 2f + p.getTextSize() * 0.36f, p);
         if (way == 2) p.setColorFilter(INVERTED_GRAY);
         c.drawBitmap(b, null, new Rect(x, pad, x + w, pad + h), p);
+        Text found = recognize(page);
+        return found == null ? "" : rows(found).replace(ANCHOR, "");
+    }
+
+    private Text recognize(Bitmap page) {
         try {
-            return Numbers.parse(rows(Tasks.await(recognizer.process(InputImage.fromBitmap(page, 0)),
-                    5, TimeUnit.SECONDS)));
+            return Tasks.await(recognizer.process(InputImage.fromBitmap(page, 0)), 5, TimeUnit.SECONDS);
         } catch (ExecutionException | TimeoutException e) {
-            return Numbers.NONE;
+            return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return Numbers.NONE;
+            return null;
         }
     }
 

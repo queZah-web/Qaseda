@@ -41,7 +41,9 @@ final class Templates {
 
     /** Returns the new file's name. */
     private static String save(Context c, String use, Bitmap b, String note) throws IOException {
-        File f = new File(dir(c, use), System.currentTimeMillis() + note + ".png");
+        long name = System.currentTimeMillis();
+        while (new File(dir(c, use), name + note + ".png").exists()) name++; // several can be saved at once
+        File f = new File(dir(c, use), name + note + ".png");
         try (OutputStream o = new FileOutputStream(f)) {
             if (!b.compress(Bitmap.CompressFormat.PNG, 100, o)) throw new IOException("compress");
         }

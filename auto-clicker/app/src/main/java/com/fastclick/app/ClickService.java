@@ -53,9 +53,10 @@ public class ClickService extends AccessibilityService {
     static Runnable onConnected;
 
     private static final int BATCH_MS = 100, IDLE_MS = 100, WATCHDOG_MS = 3000, CANCELLED = -1,
-            STEADY_MS = 150, LOADING_SETTLE_MS = 400;
+            STEADY_MS = 150, LOADING_SETTLE_MS = 400,
+            /* The longest a game takes to show that a troop landed. */ LANDING_MS = 700;
     /** What the user can add. */
-    static final int ADD_TAP = 0, ADD_IMAGE = 1, ADD_LOADING = 2, ADD_LOADING_STEP = 3, ADD_NUMBER = 4, ADD_SEARCH = 5;
+    static final int ADD_TAP = 0, ADD_IMAGE = 1, ADD_LOADING = 2, ADD_LOADING_STEP = 3, ADD_NUMBER = 4, ADD_SEARCH = 5, ADD_TROOPS = 6, ADD_ZONE = 7;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     /** The plan, and the circles of its buttons; each circle's tag is its step. */
@@ -116,6 +117,8 @@ public class ClickService extends AccessibilityService {
     private volatile long[] lastRead;
     private int clicks;
     private String progress = "";
+    /** Troops that could not be put down in this run, for the message at its end. Main thread only. */
+    private final List<String> trouble = new ArrayList<>();
     /** Time spent recognising images in this run, shown to the user when it stops. */
     private volatile long scanNanos;
     private volatile int scans;
@@ -760,7 +763,8 @@ public class ClickService extends AccessibilityService {
             if (panel == null) return;
             prefs.panelVisible(true);
             // Everything but images and loading screens only makes sense in a plan.
-            if (what == ADD_TAP || what == ADD_SEARCH || what == ADD_NUMBER || what == ADD_LOADING_STEP) {
+            if (what == ADD_TAP || what == ADD_SEARCH || what == ADD_NUMBER || what == ADD_LOADING_STEP
+                    || what == ADD_TROOPS) {
                 prefs.mode(Prefs.PLAN);
             }
             refresh();
@@ -789,6 +793,17 @@ public class ClickService extends AccessibilityService {
                     break;
                 case ADD_NUMBER:
                     withCapture(() -> beginCrop("الرقم وحده", this::addNumber));
+                    break;
+                case ADD_TROOPS:
+                    withCapture(() -> beginCrop("سطر الجيوش كله", this::addTroops));
+                    break;
+                case ADD_ZONE:
+                    withCapture(() -> beginCrop("أرض المعركة", true, (shot, box) -> {
+                        if (box == null) return;
+                        for (Step s : steps) if (s.type == Step.TROOPS) s.zone = edges(box);
+                        prefs.steps(steps);
+                        toast("تم تغيير أرض المعركة");
+                    }));
                     break;
                 case ADD_LOADING_STEP:
                     steps.add(Step.of(Step.LOADING));
@@ -831,7 +846,7 @@ public class ClickService extends AccessibilityService {
             toast("تعذر التقاط الشاشة، حاول مرة أخرى");
             return;
         }
-        showCrop(shot, "جزء ثابت، مثل الشعار أو كلمة Loading", (whole, box) -> {
+        showCrop(shot, "جزء ثابت، مثل الشعار أو كلمة Loading", false, (whole, box) -> {
             if (box != null) {
                 addLoading(whole, box);
                 return;
@@ -870,6 +885,10 @@ public class ClickService extends AccessibilityService {
     }
 
     private void beginCrop(String what, Chosen chosen) {
+        beginCrop(what, false, chosen);
+    }
+
+    private void beginCrop(String what, boolean plainToo, Chosen chosen) {
         if (panel == null || crop != null) return;
         panel.setVisibility(View.GONE);
         for (List<TextView> views : Arrays.asList(targets, searchTargets, ruleViews)) {
@@ -878,14 +897,14 @@ public class ClickService extends AccessibilityService {
         hideBubble();
         // This one probably still shows the panel, but on a screen that never changes it may be the only one.
         Bitmap before = CaptureService.takeFrame();
-        main.postDelayed(() -> cropWhenShot(before, what, chosen, 10), 700);
+        main.postDelayed(() -> cropWhenShot(before, what, plainToo, chosen, 10), 700);
     }
 
-    private void cropWhenShot(Bitmap before, String what, Chosen chosen, int tries) {
+    private void cropWhenShot(Bitmap before, String what, boolean plainToo, Chosen chosen, int tries) {
         if (panel == null || crop != null) return;
         Bitmap shot = CaptureService.takeFrame();
         if (shot == null && tries > 0) {
-            main.postDelayed(() -> cropWhenShot(before, what, chosen, tries - 1), 100);
+            main.postDelayed(() -> cropWhenShot(before, what, plainToo, chosen, tries - 1), 100);
             return;
         }
         if (shot == null) shot = before;
@@ -894,11 +913,11 @@ public class ClickService extends AccessibilityService {
             toast("تعذر التقاط الشاشة، حاول مرة أخرى");
             return;
         }
-        showCrop(shot, what, chosen);
+        showCrop(shot, what, plainToo, chosen);
     }
 
-    private void showCrop(Bitmap shot, String what, Chosen chosen) {
-        crop = new CropView(this, shot, what, box -> {
+    private void showCrop(Bitmap shot, String what, boolean plainToo, Chosen chosen) {
+        crop = new CropView(this, shot, what, plainToo, box -> {
             closeCrop();
             refresh();
             chosen.at(shot, box);
@@ -916,6 +935,67 @@ public class ClickService extends AccessibilityService {
                     .putExtra(NumberActivity.BOX, box).putExtra(NumberActivity.READ, read)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         });
+    }
+
+    private static int[] edges(Rect r) {
+        return new int[] {r.left, r.top, r.right, r.bottom};
+    }
+
+    private static Rect rect(int[] e) {
+        return new Rect(e[0], e[1], e[2], e[3]);
+    }
+
+    /** Makes a step for every amount in the row; around a single number it makes just one. */
+    private void addTroops(Bitmap shot, Rect row) {
+        if (row == null) return;
+        toast("أقرأ أعداد الجيوش…");
+        scanner.post(() -> {
+            if (reader == null) reader = new NumberReader();
+            Bitmap part = cut(shot, row);
+            List<Rect> found = reader.amounts(part);
+            if (found.isEmpty() && Numbers.count("" + reader.readSurely(part)) != Numbers.NONE) {
+                found.add(new Rect(0, 0, row.width(), row.height()));
+            }
+            main.post(() -> {
+                if (panel == null || crop != null) return;
+                hideBubble();
+                if (found.isEmpty()) {
+                    showCrop(shot, "عدد الجيش وحده، لم أجد أرقاماً", false, this::addTroops);
+                    return;
+                }
+                // The ground is the same for all troops, so it is asked for only once in a plan.
+                Step before = steps.stream().filter(s -> s.type == Step.TROOPS).findFirst().orElse(null);
+                if (before != null) keepTroops(shot, row, found, before.zone);
+                else showCrop(shot, "أرض المعركة", true, (same, zone) -> {
+                    if (zone != null) keepTroops(shot, row, found, edges(zone));
+                });
+            });
+        });
+    }
+
+    private void keepTroops(Bitmap shot, Rect row, List<Rect> found, int[] zone) {
+        try {
+            for (Rect r : found) {
+                Rect box = new Rect(r);
+                box.offset(row.left, row.top);
+                Step s = Step.of(Step.TROOPS);
+                s.box = edges(box);
+                s.zone = zone.clone();
+                s.x = box.centerX();
+                s.y = row.centerY();
+                // Its picture: as much of the row around the number as a card is likely to be wide.
+                int half = Math.max(box.width(), row.height()) / 2;
+                Rect card = new Rect(box.centerX() - half, row.top, box.centerX() + half, row.bottom);
+                if (!card.intersect(row)) card = box;
+                s.image = Templates.save(this, Templates.STEPS, cut(shot, card));
+                steps.add(s);
+            }
+            prefs.steps(steps);
+            toast("الجيوش المضافة: " + found.size());
+            open(PlanActivity.class);
+        } catch (java.io.IOException e) {
+            toast("تعذر حفظ الجيش");
+        }
     }
 
     private void addImage(Bitmap shot, Rect box) {
@@ -1000,7 +1080,8 @@ public class ClickService extends AccessibilityService {
             }
         }
         boolean reads = numbers;
-        if (!clear(p -> steps.stream().anyMatch(s -> s.type == Step.TAP && p.contains(s.x, s.y))
+        if (!clear(p -> steps.stream().anyMatch(s -> (s.type == Step.TAP || s.type == Step.TROOPS) && p.contains(s.x, s.y))
+                || steps.stream().anyMatch(s -> s.type == Step.TROOPS && Rect.intersects(p, rect(s.box)))
                 || (reads && (rules.stream().anyMatch(r -> Rect.intersects(p, r.box))
                 || search.stream().anyMatch(s -> p.contains(s.x, s.y)))))) {
             toast("اللوحة تغطي أحد الأماكن. اسحبها بعيداً ثم اضغط تشغيل");
@@ -1061,6 +1142,7 @@ public class ClickService extends AccessibilityService {
         }
         for (int round = 1; id == run && (rounds == 0 || round <= rounds); round++) {
             String note = round(round, rounds);
+            List<int[]> landed = new ArrayList<>(); // every battle has other ground
             for (int i = 0; i < plan.size() && id == run; i++) {
                 Step s = plan.get(i);
                 int number = i + 1;
@@ -1077,6 +1159,7 @@ public class ClickService extends AccessibilityService {
                 if (s.type == Step.IMAGE) pressImage(id, s, pictures.get(i));
                 if (s.type == Step.NUMBERS) hunt(id, wanted, next, note);
                 if (s.type == Step.LOADING) passLoading(id, s);
+                if (s.type == Step.TROOPS) deploy(id, s, plan, landed, note + "\nخطوة " + number, number);
                 if (round != rounds || i < plan.size() - 1) rest(id, s.wait);
             }
         }
@@ -1251,6 +1334,7 @@ public class ClickService extends AccessibilityService {
         loadingsPassed = 0;
         clicks = scans = 0;
         progress = "";
+        trouble.clear();
         lastRead = null;
         scanNanos = 0;
         startedAt = SystemClock.uptimeMillis();
@@ -1271,6 +1355,7 @@ public class ClickService extends AccessibilityService {
                 "سرعة التعرف على هاتفك: %.0f مللي ثانية", scanNanos / 1e6 / scans);
         String all = done;
         if (message != null) all = message + "\n" + all;
+        if (!trouble.isEmpty()) all += "\n" + String.join("\n", trouble.subList(0, Math.min(3, trouble.size())));
         if (speed != null) all += "\n" + speed;
         toast(all);
     }
@@ -1426,6 +1511,117 @@ public class ClickService extends AccessibilityService {
                 }
             }
         }
+    }
+
+    // ---- Troops ----
+
+    /** Chooses a troop and puts it down where the game allows, until none are left. */
+    private void deploy(int id, Step s, List<Step> plan, List<int[]> landed, String note, int number) {
+        if (reader == null) reader = new NumberReader();
+        long left = firstCount(id, s);
+        if (id != run || left == 0) return;
+        if (left == Numbers.NONE) {
+            fail(id, "الخطوة " + number + ": لم أجد عدد الجيش");
+            return;
+        }
+        List<int[]> ground = Landing.ground(s.zone[0], s.zone[1], s.zone[2], s.zone[3]);
+        // Never choose another troop by accident, or press the panel.
+        Rect ours = panelBounds();
+        ground.removeIf(p -> ours.contains(p[0], p[1])
+                || plan.stream().anyMatch(o -> o.type == Step.TROOPS && rect(o.box).contains(p[0], p[1])));
+        List<int[]> known = new ArrayList<>(landed);
+        known.removeIf(p -> !rect(s.zone).contains(p[0], p[1]));
+        Landing plans = new Landing(ground, known, s.count);
+        choose(id, s, note, left);
+        int unread = 0;
+        while (id == run && left > 0) {
+            List<int[]> places = plans.next(left);
+            if (places.isEmpty()) {
+                if (!plans.restart()) break;
+                choose(id, s, note, left); // perhaps it was not chosen
+                continue;
+            }
+            List<Step> taps = new ArrayList<>();
+            for (int[] p : places) {
+                Step t = new Step(p[0], p[1]);
+                t.interval = s.interval;
+                taps.add(t);
+            }
+            String now = note + "\nبقي " + left;
+            play(id, new Sequence(taps, 1, prefs.interval()), () -> now, true);
+            long after = recount(id, s, left, places.size());
+            if (after == Numbers.NONE) {
+                if (++unread >= 5) break;
+                plans.landed(0);
+                continue;
+            }
+            unread = 0;
+            plans.landed(left - after);
+            left = after;
+            status(id, note + "\nبقي " + left);
+        }
+        landed.removeIf(known::contains); // the ones that still work come back with the rest
+        landed.addAll(plans.good());
+        if (left > 0) fail(id, "الخطوة " + number + ": بقي " + left + " لم ينزل");
+    }
+
+    private void fail(int id, String what) {
+        main.post(() -> {
+            if (id == run && !trouble.contains(what)) trouble.add(what);
+        });
+    }
+
+    private void choose(int id, Step s, String note, long left) {
+        String now = note + "\nبقي " + left;
+        play(id, new Sequence(Collections.singletonList(new Step(s.x, s.y)), 1, prefs.interval()), () -> now, true);
+        rest(id, 150);
+    }
+
+    /** The number before anything is put down, as soon as two readings agree, or NONE when the patience ends. */
+    private long firstCount(int id, Step s) {
+        long before = Numbers.NONE, waited = 0, last = SystemClock.uptimeMillis();
+        for (int reads = 0; id == run; reads++) {
+            look(id, 60);
+            long now = SystemClock.uptimeMillis();
+            if (!loading) waited += now - last;
+            last = now;
+            if (loading || screen == null) {
+                before = Numbers.NONE;
+                continue;
+            }
+            long v = readCount(s, reads);
+            if (v != Numbers.NONE && v == before) return v;
+            before = v;
+            if (s.patience > 0 && waited > s.patience) break;
+        }
+        return Numbers.NONE;
+    }
+
+    /** The number after sending some, once it has settled; NONE when it can't be read. */
+    private long recount(int id, Step s, long left, int sent) {
+        Landing.Count count = new Landing.Count(left, sent);
+        long started = SystemClock.uptimeMillis();
+        for (int reads = 0; id == run; reads++) {
+            look(id, 40);
+            if (loading || screen == null) {
+                count = new Landing.Count(left, sent);
+                started = SystemClock.uptimeMillis();
+                reads = 0;
+                continue;
+            }
+            if (count.read(readCount(s, reads))) break;
+            long passed = SystemClock.uptimeMillis() - started;
+            if (reads >= 3 && passed > LANDING_MS && (count.value() != Numbers.NONE || passed > 3 * LANDING_MS)) break;
+        }
+        return count.value();
+    }
+
+    private long readCount(Step s, int way) {
+        long started = SystemClock.elapsedRealtimeNanos();
+        long v = reader.count(screen, rect(s.box), way);
+        scanNanos += SystemClock.elapsedRealtimeNanos() - started;
+        scans++;
+        return v;
     }
 
     // ---- Numbers ----
