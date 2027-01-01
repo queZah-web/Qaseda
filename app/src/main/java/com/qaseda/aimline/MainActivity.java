@@ -2,46 +2,66 @@ package com.qaseda.aimline;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
+
+/** Chooses a game, checks what Android still has to allow, and opens the game with the tools over it. */
 public class MainActivity extends Activity {
+    static final String PREFS = "app", GAME = "game";
+
+    private static final class App {
+        String name, id;
+        boolean game;
+        ResolveInfo info;
+    }
+
+    private SharedPreferences prefs;
+    private Button overlay, gestures, choose, open;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         box.setPadding(pad, 2 * pad, pad, pad);
 
-        TextView title = new TextView(this);
-        title.setText(R.string.app_name);
-        title.setTextSize(28);
-        box.addView(title);
-        TextView help = new TextView(this);
-        help.setText(R.string.help);
-        help.setTextSize(17);
-        help.setPadding(0, pad, 0, pad);
-        box.addView(help);
-
-        Button start = new Button(this);
-        start.setText(R.string.start);
-        start.setOnClickListener(v -> start());
-        box.addView(start);
-        Button stop = new Button(this);
-        stop.setText(R.string.stop);
-        stop.setOnClickListener(v -> stopService(new Intent(this, OverlayService.class)));
-        box.addView(stop);
+        text(box, R.string.app_name, 28);
+        text(box, R.string.step_allow, 18);
+        overlay = button(box, v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, self())));
+        gestures = button(box, v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        button(box, v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self())))
+                .setText(R.string.restricted);
+        text(box, R.string.step_game, 18);
+        choose = button(box, v -> chooseGame());
+        open = button(box, v -> openGame());
+        open.setText(R.string.open_game);
+        button(box, v -> startOverlay()).setText(R.string.start);
+        button(box, v -> stopService(new Intent(this, OverlayService.class))).setText(R.string.stop);
+        text(box, R.string.help, 16);
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
@@ -51,13 +71,103 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void start() {
+    private Uri self() {
+        return Uri.parse("package:" + getPackageName());
+    }
+
+    private void text(LinearLayout box, int text, int size) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(size);
+        t.setPadding(0, 24, 0, 12);
+        box.addView(t);
+    }
+
+    private Button button(LinearLayout box, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setOnClickListener(action);
+        box.addView(b);
+        return b;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        overlay.setText((Settings.canDrawOverlays(this) ? "✅ " : "❌ ") + getString(R.string.allow_overlay));
+        gestures.setText((GestureService.instance != null ? "✅ " : "❌ ") + getString(R.string.allow_gestures));
+        String name = nameOf(prefs.getString(GAME, null));
+        choose.setText(name == null ? getString(R.string.choose_game) : getString(R.string.chosen_game, name));
+        open.setEnabled(name != null);
+    }
+
+    private String nameOf(String id) {
+        if (id == null) return null;
+        try {
+            PackageManager pm = getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(id, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return null; // Uninstalled since it was chosen.
+        }
+    }
+
+    /** Everything with an icon in the launcher, games first. */
+    private List<App> apps() {
+        PackageManager pm = getPackageManager();
+        List<App> out = new ArrayList<>();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        for (ResolveInfo r : pm.queryIntentActivities(launcher, 0)) {
+            if (r.activityInfo.packageName.equals(getPackageName())) continue;
+            App a = new App();
+            a.info = r;
+            a.id = r.activityInfo.packageName;
+            a.name = r.loadLabel(pm).toString();
+            a.game = r.activityInfo.applicationInfo.category == ApplicationInfo.CATEGORY_GAME;
+            out.add(a);
+        }
+        out.sort((a, b) -> a.game != b.game ? a.game ? -1 : 1 : a.name.compareToIgnoreCase(b.name));
+        return out;
+    }
+
+    private void chooseGame() {
+        List<App> apps = apps();
+        int size = Math.round(36 * getResources().getDisplayMetrics().density);
+        ArrayAdapter<App> adapter = new ArrayAdapter<App>(this, android.R.layout.select_dialog_item, apps) {
+            @Override
+            public View getView(int i, View old, ViewGroup parent) {
+                TextView t = (TextView) super.getView(i, old, parent);
+                t.setText(apps.get(i).name);
+                Drawable icon = apps.get(i).info.loadIcon(getPackageManager());
+                icon.setBounds(0, 0, size, size);
+                t.setCompoundDrawablesRelative(icon, null, null, null);
+                t.setCompoundDrawablePadding(size / 3);
+                return t;
+            }
+        };
+        new AlertDialog.Builder(this).setTitle(R.string.choose_game).setAdapter(adapter, (d, i) -> {
+            prefs.edit().putString(GAME, apps.get(i).id).apply();
+            onResume();
+        }).show();
+    }
+
+    private boolean startOverlay() {
         if (Settings.canDrawOverlays(this)) {
             startForegroundService(new Intent(this, OverlayService.class));
-            return;
+            return true;
         }
         Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show();
-        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:" + getPackageName())));
+        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, self()));
+        return false;
+    }
+
+    private void openGame() {
+        for (App a : apps()) {
+            if (!a.id.equals(prefs.getString(GAME, null))) continue;
+            if (!startOverlay()) return;
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(new ComponentName(a.id, a.info.activityInfo.name))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            return;
+        }
     }
 }

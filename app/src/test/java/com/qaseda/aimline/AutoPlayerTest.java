@@ -165,6 +165,9 @@ public class AutoPlayerTest {
             safety = shot.safety;
         }
 
+        @Override public void doing(AutoPlayer.Step step) {
+        }
+
         @Override public long now() {
             return clock;
         }

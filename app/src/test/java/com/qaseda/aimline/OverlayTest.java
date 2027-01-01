@@ -121,6 +121,108 @@ public class OverlayTest {
         assertTrue(windows(s).isEmpty());
     }
 
+    private static void tap(View v, float x, float y) {
+        touch(v, MotionEvent.ACTION_DOWN, x, y);
+        touch(v, MotionEvent.ACTION_UP, x, y);
+    }
+
+    private static void drawTo(View v, String name) throws Exception {
+        Bitmap b = Bitmap.createBitmap(1870, 841, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        c.drawBitmap(drawMatch(48, true, 1), 0, 0, null);
+        v.draw(c);
+        new File("build").mkdirs();
+        try (FileOutputStream f = new FileOutputStream("build/preview-" + name + ".png")) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, f);
+        }
+    }
+
+    @Test public void learnsWhereTheControlsAre() throws Exception {
+        for (boolean popup : new boolean[] {true, false}) {
+            Model m = new Model();
+            int[] events = new int[3];
+            TeachView v = new TeachView(context, m, new TeachView.Listener() {
+                @Override public void openSpin() {
+                    events[0]++;
+                }
+
+                @Override public void done(boolean finished) {
+                    events[finished ? 1 : 2]++;
+                }
+            });
+            v.layout(0, 0, 1870, 841);
+            float[][] at = {{360, 203}, {1513, 739}, {147, 270}, {147, 685}, {1783, 60}, {935, 470}, {1100, 470}, {300, 800}};
+            for (int i = 0; i < at.length; i++) {
+                drawTo(v, "teach" + i);
+                assertEquals(i, v.step());
+                if (i > 1) {
+                    // Nothing shown yet, so there is nothing to confirm.
+                    tap(v, v.nextArea().centerX(), v.nextArea().centerY());
+                    assertEquals(i, v.step());
+                }
+                if (!popup && i == 7) {
+                    tap(v, v.skipArea().centerX(), v.skipArea().centerY());
+                    break;
+                }
+                tap(v, at[i][0], at[i][1]);
+                tap(v, v.nextArea().centerX(), v.nextArea().centerY());
+            }
+            assertArrayEquals(new int[] {1, 1, 0}, events);
+            assertTrue(m.taught);
+            assertEquals(popup ? AutoPlayer.SPIN_POPUP : AutoPlayer.SPIN_DIRECT, m.spinMode);
+            for (int i = 0; i < 7; i++) assertEquals(at[i][0], m.x[TeachView.STEPS[i]] * 1870, 0.01);
+            // What was shown by hand is not moved by a guess.
+            Bitmap b = drawMatch(48, true, 1);
+            int[] px = new int[1870 * 841];
+            b.getPixels(px, 0, 1870, 0, 0, 1870, 841);
+            m.move(Model.POWER_FULL, 0.2f, 0.9f);
+            m.fit(Layout.find(px, 1870, 841), 1870, 841);
+            assertEquals(0.9f, m.y[Model.POWER_FULL], 0);
+            Bitmap report = Report.draw(px, 1870, 841, m, "test");
+            try (FileOutputStream f = new FileOutputStream("build/preview-report.png")) {
+                report.compress(Bitmap.CompressFormat.PNG, 100, f);
+            }
+        }
+    }
+
+    @Test public void opensTheChosenGameAndKeepsItsOwnSettings() {
+        android.content.pm.ResolveInfo r = new android.content.pm.ResolveInfo();
+        r.activityInfo = new android.content.pm.ActivityInfo();
+        r.activityInfo.packageName = "some.pool";
+        r.activityInfo.name = "some.pool.Main";
+        r.activityInfo.applicationInfo = new android.content.pm.ApplicationInfo();
+        r.activityInfo.applicationInfo.packageName = "some.pool";
+        r.nonLocalizedLabel = "Pool";
+        android.content.pm.PackageInfo info = new android.content.pm.PackageInfo();
+        info.packageName = "some.pool";
+        info.applicationInfo = r.activityInfo.applicationInfo;
+        shadowOf(context.getPackageManager()).installPackage(info);
+        shadowOf(context.getPackageManager()).addResolveInfoForIntent(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), r);
+        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit()
+                .putString(MainActivity.GAME, "some.pool").commit();
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        click((ViewGroup) a.findViewById(android.R.id.content), R.string.open_game);
+        assertEquals("some.pool", shadowOf(a).getNextStartedActivity().getComponent().getPackageName());
+        assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());
+
+        ServiceController<OverlayService> c = Robolectric.buildService(OverlayService.class).create();
+        int others = windows(c.get()).size(); // the activity's own
+        c.startCommand(0, 1);
+        c.get().model.taught = true;
+        c.get().model.save(context.getSharedPreferences("aim2-some.pool", Context.MODE_PRIVATE));
+        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit()
+                .putString(MainActivity.GAME, "other.pool").commit();
+        c.startCommand(0, 2);
+        assertFalse(c.get().model.taught);
+        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit()
+                .putString(MainActivity.GAME, "some.pool").commit();
+        c.startCommand(0, 3);
+        assertTrue(c.get().model.taught);
+        c.destroy();
+        assertEquals(others, windows(c.get()).size());
+    }
+
     @Test public void withoutPermissionItStopsInsteadOfCrashing() {
         ShadowSettings.setCanDrawOverlays(false);
         OverlayService s = Robolectric.buildService(OverlayService.class).create().startCommand(0, 1).get();

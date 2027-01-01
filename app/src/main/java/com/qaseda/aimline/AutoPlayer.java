@@ -14,6 +14,8 @@ final class AutoPlayer {
 
     enum End { STOPPED, CLEARED, NO_PICTURE, NO_CUE_BALL, NOT_SHOOTING, CANNOT_AIM, TOUCHED, BLACK_LEFT, NO_BLACK, NO_TURN }
 
+    enum Step { LOOKING, WAITING, THINKING, AIMING, SHOOTING }
+
     static final int SPIN_OFF = 0, SPIN_DIRECT = 1, SPIN_POPUP = 2;
 
     /** Where the game's controls are on screen. */
@@ -37,6 +39,7 @@ final class AutoPlayer {
         /** The game's full-power speed, worked out from how the last shot ended. Also its spin strength. */
         void learned(double maxSpeed, double spin);
         long now();
+        void doing(Step step);
         void ended(End why);
     }
 
@@ -48,7 +51,7 @@ final class AutoPlayer {
     private static final double[] PACE = {1.7, 1, 0.45};
     /** Long enough to see the chosen lines before the cue moves. */
     private static final int SHOW_MS = 200;
-    private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 2, SETTLE_LOOKS = 60;
+    private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 4, SETTLE_LOOKS = 60;
     /** In a match, looks that must agree: the turn changes a moment after the balls stop. */
     private static final int MATCH_AGREE = 3, MAX_WAITS = 450;
 
@@ -78,6 +81,8 @@ final class AutoPlayer {
     /** Our group as worked out from our own shots, for when the display does not show it. */
     private int ownGroup;
     private boolean atBlack;
+    /** Whether an unchanged table has been looked at again after a pause. */
+    private boolean rechecked;
 
     AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
             double spin, Random random) {
@@ -116,6 +121,7 @@ final class AutoPlayer {
             if (over) return;
             if (now != null && now.match && !now.myTurn) {
                 opponentPlayed = true;
+                port.doing(Step.WAITING);
                 if (++waits > MAX_WAITS) end(End.NO_TURN);
                 else later(400, () -> settle(null, 0, 0));
                 return;
@@ -179,7 +185,16 @@ final class AutoPlayer {
             }
         }
         if (before != null) {
-            idleShots = same(before, now) && !opponentPlayed ? idleShots + 1 : 0;
+            boolean idle = same(before, now) && !opponentPlayed;
+            if (idle && !rechecked) {
+                // It may be an opponent's turn that could not be recognised: give them time.
+                rechecked = true;
+                port.doing(Step.WAITING);
+                later(2500, () -> settle(null, 0, 0));
+                return;
+            }
+            rechecked = false;
+            idleShots = idle ? idleShots + 1 : 0;
             if (idleShots >= MAX_IDLE_SHOTS) {
                 end(End.NOT_SHOOTING);
                 return;
@@ -194,6 +209,7 @@ final class AutoPlayer {
         now.spin = spin;
         if (speed > 0) now.maxSpeed = speed;
         long began = port.now();
+        port.doing(Step.THINKING);
         port.compute(() -> {
             if (last != null && idleShots == 0) {
                 double[] seen = Planner.learn(last, shotAngle, shotPower, shot.spinX, shot.spinY, now);
@@ -219,7 +235,10 @@ final class AutoPlayer {
             double angle = played[0], power = played[1];
             // Time spent working the shot out counts as thinking, so the rhythm stays even.
             double wait = THINK[level] * pace * (0.75 + 0.5 * random.nextDouble()) - (port.now() - began);
-            later(Math.max(SHOW_MS, wait), () -> spin(now, () -> aim(now, angle, power, 0, 0, 1, Double.NaN)));
+            later(Math.max(SHOW_MS, wait), () -> {
+                port.doing(Step.AIMING);
+                spin(now, () -> aim(now, angle, power, 0, 0, 1, Double.NaN));
+            });
         });
     }
 
@@ -361,6 +380,7 @@ final class AutoPlayer {
     }
 
     private void shoot(double angle, double power) {
+        port.doing(Step.SHOOTING);
         shotAngle = angle;
         shotPower = power;
         double[][] pull = new double[9][];

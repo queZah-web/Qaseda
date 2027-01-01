@@ -38,6 +38,10 @@ final class Model {
     boolean neverBlack = true;
     /** Whether the table and the power control were placed from a picture of the two-player game. */
     boolean fitted;
+    /** Whether the user has shown where everything is; then nothing is moved automatically. */
+    boolean taught;
+    /** More white than this makes a ball striped: a solid one's highlight is a few per cent. */
+    static final double STRIPE = 0.1;
     int level = AutoPlayer.PRO;
     int speed = 1;
 
@@ -89,6 +93,7 @@ final class Model {
         spinScale = p.getFloat("spinScale", spinScale);
         neverBlack = p.getBoolean("neverBlack", neverBlack);
         fitted = p.getBoolean("fitted", fitted);
+        taught = p.getBoolean("taught", taught);
     }
 
     void save(SharedPreferences p) {
@@ -101,7 +106,7 @@ final class Model {
                 .putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
-                .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).apply();
+                .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -149,6 +154,29 @@ final class Model {
         return simBall == 0 ? CUE : FIRST_BALL + simBall - 1;
     }
 
+    /** Takes over everything that is kept in the settings. */
+    void copy(Model m) {
+        for (int i = 0; i < COUNT; i++) {
+            set(i, m.x[i], m.y[i]);
+            color[i] = m.color[i];
+        }
+        balls = m.balls;
+        ball = m.ball;
+        power = m.power;
+        maxSpeed = m.maxSpeed;
+        spinX = m.spinX;
+        spinY = m.spinY;
+        table = m.table;
+        pad = m.pad;
+        level = m.level;
+        speed = m.speed;
+        spinMode = m.spinMode;
+        spinScale = m.spinScale;
+        neverBlack = m.neverBlack;
+        fitted = m.fitted;
+        taught = m.taught;
+    }
+
     /** Moves this model part of the way to another. Returns true once it has arrived. */
     boolean ease(Model to, float k) {
         float far = 0;
@@ -192,7 +220,7 @@ final class Model {
      * Done again only if the table has moved, so marks the user corrected stay.
      */
     void fit(Layout l, int w, int h) {
-        if (l == null || l.turn == Layout.UNKNOWN) return;
+        if (taught || l == null || l.turn == Layout.UNKNOWN) return;
         float nl = (float) l.left / w, nt = (float) l.top / h, nr = (float) l.right / w, nb = (float) l.bottom / h;
         float far = Math.max(Math.max(Math.abs(nl - left()), Math.abs(nr - right())),
                 Math.max(Math.abs(nt - top()), Math.abs(nb - bottom())));
@@ -204,6 +232,13 @@ final class Model {
         move(SPIN_OPEN, (float) l.x(1783) / w, (float) l.y(60) / h);
         ball = 0.018f;
         fitted = true;
+    }
+
+    /** Suggests the cloth's corners from a picture, for the user to confirm. */
+    void suggestCloth(Layout l, int w, int h) {
+        if (l == null) return;
+        set(TOP_LEFT, (float) l.left / w, (float) l.top / h);
+        set(BOTTOM_RIGHT, (float) l.right / w, (float) l.bottom / h);
     }
 
     /** Finds the balls in a picture, for the cloth as it is set. */
@@ -226,8 +261,7 @@ final class Model {
         s.group = l.group;
         s.stripe = new boolean[s.balls.size()];
         int first = d.cueFound ? 1 : 0;
-        // A solid ball's highlight is a few per cent white; a stripe shows more from any side.
-        for (int i = 0; i < s.stripe.length; i++) s.stripe[i] = d.balls.get(i + first).pale > 0.1;
+        for (int i = 0; i < s.stripe.length; i++) s.stripe[i] = d.balls.get(i + first).pale > STRIPE;
         return s;
     }
 

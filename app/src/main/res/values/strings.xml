@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">خط العصا</string>
-    <string name="start">تشغيل فوق الشاشة</string>
+    <string name="start">تشغيل الزر العائم فقط</string>
     <string name="stop">إيقاف</string>
     <string name="need_permission">فعّل «الظهور فوق التطبيقات» لـ«خط العصا»، ثم ارجع واضغط تشغيل</string>
     <string name="running">خط العصا شغّال</string>
-    <string name="help">١. اضغط «تشغيل» ثم افتح لعبتك.\n\n٢. اسحب المربعين إلى زاويتي القماش الداخليتين: أعلى اليسار وأسفل اليمين. مرة واحدة تكفي.\n\n٣. من الزر العائم اضغط «مسح الكرات» ووافق على مشاركة الشاشة كاملة، فتتحدد الكرات تلقائياً. الصورة تُحلّل داخل التلفون ولا تُحفظ. ويمكنك سحب أي دائرة لتصحيحها.\n\n٤. الدائرة الزرقاء تحدد اتجاه الضربة.\n\n٥. من لوحة القوة حدّد القوة، ومن الكرة البيضاء حدّد السبن. الدوائر الممتلئة هي أماكن وقوف الكرات، و✕ تعني أنها تسقط.\n\n٦. إذا توقفت الكرات في لعبتك أبعد أو أقرب من الخط، عدّل «السرعة» + أو −.\n\n٧. للعب التلقائي: اضغط «العلامات»، وضع «صفر» حيث يبدأ سحب القوة و«كامل» حيث تكون كاملة. ثم اختر المستوى واضغط «لعب تلقائي». للإيقاف اضغط ■.\n\n٨. للسبن التلقائي (Pro وشبه غش): إذا كرة السبن ظاهرة دائماً في لعبتك اختر «سبن: ظاهر»، وضع «وسط» على مركزها و«حافة» على طرفها الأيمن. وإذا تفتح بنافذة اختر «سبن: نافذة»، وضع أيضاً «فتح» على زرها و«غلق» حيث تضغط لإغلاقها.</string>
+    <string name="help">١. فعّل الإذنين فوق حتى يصير قدامهم ✅.\n\n٢. اختار لعبتك واضغط «افتح اللعبة»، وابدي جولة.\n\n٣. اضغط الزر العائم 🎱 ثم «✋ علّمني»، ووافق على مشاركة الشاشة كاملة. يسألك عن كل مكان: المسه واضغط «التالي». مرة وحدة لكل لعبة.\n\n٤. اضغط «▶ لعب تلقائي»، وللإيقاف اضغط ■.\n\n٥. إذا صار خطأ اضغط «📷 صورة المشكلة»، تنحفظ بالمعرض صورة تبيّن شنو شاف التطبيق.\n\n٦. للعب بنفسك: اضغط «مسح الكرات» وتطلع الخطوط. الدائرة الزرقاء تحدد الاتجاه، والدوائر الممتلئة أماكن وقوف الكرات، و✕ يعني تسقط.\n\nللتدريب واللعب ضد الكمبيوتر فقط.</string>
     <string name="lock">🔒 قفل</string>
     <string name="unlock">🔓 تعديل</string>
     <string name="table">▭ الطاولة</string>
@@ -47,6 +47,41 @@
     <string name="auto_black_left">خلصت الكرات 🎉 وباقي السوداء بس</string>
     <string name="auto_no_turn">توقف: طوّل دور الخصم هواية</string>
     <string name="auto_no_black">توقف للأمان: ما ميّزت الكرة السوداء. إذا ما موجودة غيّر الخيار إلى «آخر كرة»</string>
+    <string name="step_allow">١. الأذونات</string>
+    <string name="allow_overlay">الظهور فوق التطبيقات</string>
+    <string name="allow_gestures">إمكانية الوصول (حتى يلعب وحده)</string>
+    <string name="restricted">الإذن مقفول؟ اضغط هنا ← ⋮ ← السماح بالإعدادات المقيّدة</string>
+    <string name="step_game">٢. اللعبة</string>
+    <string name="choose_game">اختار اللعبة</string>
+    <string name="chosen_game">اللعبة: %s (اضغط للتغيير)</string>
+    <string name="open_game">▶ افتح اللعبة</string>
+    <string name="teach">✋ علّمني</string>
+    <string name="teach_next">✓ التالي</string>
+    <string name="teach_skip">ما موجود</string>
+    <string name="teach_cancel">✕ إلغاء</string>
+    <string name="teach_open_spin">افتح السبن باللعبة، وبعدين اضغط هنا</string>
+    <string name="teach_done">تعلمت الأماكن ✅ أغلق السبن إذا مفتوح، واضغط «لعب تلقائي»</string>
+    <string name="teach_first">ما أعرف هاي اللعبة بعد. اضغط «✋ علّمني» وراويني الأماكن</string>
+    <string name="report">📷 صورة المشكلة</string>
+    <string name="report_saved">انحفظت بالمعرض، بمجلد AimLine ✅</string>
+    <string name="report_none">ما كدرت أحفظ صورة. جرّب «مسح الكرات» أولاً</string>
+    <string-array name="teach">
+        <item>المس زاوية القماش: فوق يسار</item>
+        <item>المس زاوية القماش: جوه يمين</item>
+        <item>المس وين يبدأ سحب القوة</item>
+        <item>المس وين توصل القوة للآخر</item>
+        <item>المس زر السبن</item>
+        <item>المس وسط كرة السبن بالضبط</item>
+        <item>المس حافة كرة السبن اليمين</item>
+        <item>المس وين تضغط حتى ينغلق السبن</item>
+    </string-array>
+    <string-array name="steps">
+        <item>■ أشوف</item>
+        <item>■ أنتظر</item>
+        <item>■ أفكر</item>
+        <item>■ أوجّه</item>
+        <item>■ أضرب</item>
+    </string-array>
     <string-array name="mark_names">
         <item>صفر</item>
         <item>كامل</item>

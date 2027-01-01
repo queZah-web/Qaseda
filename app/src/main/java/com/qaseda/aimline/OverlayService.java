@@ -16,12 +16,14 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -64,7 +66,30 @@ public class OverlayService extends Service {
     private WindowManager.LayoutParams menuParams;
     private TextView lockItem, tableItem, padItem, levelItem, speedItem, marksItem, spinItem, blackItem;
     private AutoPlayer auto;
-    private boolean autoAfterConsent;
+    /** What to do once the screen may be seen. */
+    private Runnable afterConsent;
+    private TeachView teach;
+    private TextView banner;
+    private TextView messageItem;
+    private String settings;
+    /** The last picture taken, kept only in memory unless the user saves it. */
+    private int[] lastPicture;
+    private int lastW, lastH;
+    private String lastMessage = "";
+    private final DisplayManager.DisplayListener rotation = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int id) {
+        }
+
+        @Override
+        public void onDisplayRemoved(int id) {
+        }
+
+        @Override
+        public void onDisplayChanged(int id) {
+            if (id == Display.DEFAULT_DISPLAY) fitScreen();
+        }
+    };
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private int w, h;
     private float dp;
@@ -83,6 +108,7 @@ public class OverlayService extends Service {
             return START_NOT_STICKY;
         }
         if (lines == null) showOverlay();
+        else if (!consent) useSettings();
         if (consent) openScreen(intent);
         return START_STICKY;
     }
@@ -112,8 +138,7 @@ public class OverlayService extends Service {
 
     private void showOverlay() {
         wm = getSystemService(WindowManager.class);
-        prefs = getSharedPreferences("aim2", Context.MODE_PRIVATE);
-        model.load(prefs);
+        openSettings();
         dp = getResources().getDisplayMetrics().density;
         measureScreen();
 
@@ -142,19 +167,46 @@ public class OverlayService extends Service {
         buildPad();
         buildMenu();
         refresh();
+        getSystemService(DisplayManager.class).registerDisplayListener(rotation, main);
     }
 
+    /** Each game keeps its own settings, as its controls are in different places. */
+    private String settingsName() {
+        String game = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString(MainActivity.GAME, null);
+        return game == null ? "aim2" : "aim2-" + game;
+    }
+
+    private void openSettings() {
+        settings = settingsName();
+        prefs = getSharedPreferences(settings, Context.MODE_PRIVATE);
+        model.load(prefs);
+    }
+
+    /** Changes over if another game has been chosen since. */
+    private void useSettings() {
+        if (settingsName().equals(settings) || scanning || teach != null) return;
+        if (auto != null) auto.stop();
+        model.copy(new Model());
+        openSettings();
+        placeHandles();
+        pad.invalidate();
+        refresh();
+    }
+
+    private void placeHandles() {
+        for (int i = 0; i < Model.COUNT; i++) {
+            wm.updateViewLayout(handles[i], handleParams(i));
+            handles[i].invalidate();
+        }
+    }
+
+    /** From the display itself: a service's own window metrics can lag behind the game's rotation. */
     @SuppressWarnings("deprecation")
     private void measureScreen() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            w = wm.getMaximumWindowMetrics().getBounds().width();
-            h = wm.getMaximumWindowMetrics().getBounds().height();
-        } else {
-            Point size = new Point();
-            wm.getDefaultDisplay().getRealSize(size);
-            w = size.x;
-            h = size.y;
-        }
+        Point size = new Point();
+        getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(size);
+        w = size.x;
+        h = size.y;
     }
 
     /** All windows share the same origin: the physical top-left corner, ignoring bars and cutouts. */
@@ -216,25 +268,49 @@ public class OverlayService extends Service {
         Intent data = consent.getParcelableExtra("data");
         screen = new Screen(this, consent.getIntExtra("code", 0), data, w, h, () -> screen = null);
         // Give the consent dialog time to leave the screen.
-        main.postDelayed(autoAfterConsent ? this::startAuto : this::scan, 700);
-        autoAfterConsent = false;
+        main.postDelayed(afterConsent == null ? this::scan : afterConsent, 700);
+        afterConsent = null;
     }
 
     /** Hides the overlay for a moment, so the picture holds only the game. */
     private void scan() {
-        if (lines == null || scanning || auto != null) return;
+        picture(this::scan, this::scanned);
+    }
+
+    /** Takes one picture of the bare game, or asks for permission and then starts over with retry. */
+    private void picture(Runnable retry, Consumer<int[]> then) {
+        if (lines == null || scanning || auto != null || teach != null) return;
         if (screen == null) {
-            autoAfterConsent = false;
+            afterConsent = retry;
             askForScreen();
             return;
         }
         scanning = true;
         items.setVisibility(View.GONE);
         setShown(false);
-        main.postDelayed(() -> {
-            if (screen == null) scanned(null);
-            else screen.grab(w, h, this::scanned);
-        }, 250);
+        main.postDelayed(() -> grab(px -> {
+            scanning = false;
+            if (lines != null) then.accept(px);
+        }), 250);
+    }
+
+    private void grab(Consumer<int[]> then) {
+        fitScreen();
+        int gw = w, gh = h;
+        if (screen == null) {
+            then.accept(null);
+            return;
+        }
+        screen.grab(gw, gh, px -> {
+            // Turned meanwhile: a picture of the wrong shape is no use.
+            if (px != null && (gw != w || gh != h)) px = null;
+            if (px != null) {
+                lastPicture = px;
+                lastW = gw;
+                lastH = gh;
+            }
+            then.accept(px);
+        });
     }
 
     private void askForScreen() {
@@ -242,31 +318,86 @@ public class OverlayService extends Service {
     }
 
     private void startAuto() {
-        if (lines == null || scanning || auto != null) return;
+        if (lines == null || scanning || auto != null || teach != null) return;
         if (GestureService.instance == null) {
             Toast.makeText(this, R.string.need_gestures, Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return;
         }
-        if (screen == null) {
-            autoAfterConsent = true;
-            askForScreen();
+        // Find the table first, so nothing needs placing by hand.
+        picture(this::startAuto, this::beginAuto);
+    }
+
+    private void startTeaching() {
+        picture(this::startTeaching, px -> {
+            if (px != null && !model.taught) model.suggestCloth(Layout.find(px, w, h), w, h);
+            teach = new TeachView(this, model, new TeachView.Listener() {
+                @Override
+                public void openSpin() {
+                    teach.setVisibility(View.GONE);
+                    banner = item(getString(R.string.teach_open_spin), v -> {
+                        hideBanner();
+                        teach.setVisibility(View.VISIBLE);
+                    });
+                    WindowManager.LayoutParams p = params(WindowManager.LayoutParams.WRAP_CONTENT,
+                            WindowManager.LayoutParams.WRAP_CONTENT, 0);
+                    p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    wm.addView(banner, p);
+                }
+
+                @Override
+                public void done(boolean finished) {
+                    stopTeaching();
+                    if (finished) {
+                        model.save(prefs);
+                        message(getString(R.string.teach_done));
+                    } else {
+                        model.load(prefs);
+                    }
+                    placeHandles();
+                    refresh();
+                }
+            });
+            wm.addView(teach, params(w, h, 0));
+        });
+    }
+
+    private void hideBanner() {
+        if (banner != null) wm.removeView(banner);
+        banner = null;
+    }
+
+    private void stopTeaching() {
+        hideBanner();
+        if (teach != null) wm.removeView(teach);
+        teach = null;
+    }
+
+    /** Shows a message that stays in the menu, as a toast is easily missed during a game. */
+    private void message(String text) {
+        lastMessage = text;
+        messageItem.setText(text);
+        messageItem.setVisibility(View.VISIBLE);
+        items.setVisibility(View.VISIBLE);
+    }
+
+    private void saveReport() {
+        if (lastPicture == null || Build.VERSION.SDK_INT < 29) {
+            message(getString(R.string.report_none));
             return;
         }
-        // Find the table first, so nothing needs placing by hand.
-        scanning = true;
-        items.setVisibility(View.GONE);
-        setShown(false);
-        main.postDelayed(() -> {
-            if (screen == null) beginAuto(null);
-            else screen.grab(w, h, this::beginAuto);
-        }, 250);
+        boolean saved = Report.save(this, Report.draw(lastPicture, lastW, lastH, model, lastMessage));
+        message(getString(saved ? R.string.report_saved : R.string.report_none));
     }
 
     private void beginAuto(int[] px) {
-        scanning = false;
-        if (lines == null) return;
-        if (px != null && px.length == w * h) model.fit(Layout.find(px, w, h), w, h);
+        if (px != null) model.fit(Layout.find(px, w, h), w, h);
+        if (!model.taught && !model.fitted) {
+            // An unknown game: playing with guessed places would only tap at random.
+            refresh();
+            message(getString(R.string.teach_first));
+            return;
+        }
         model.marks = false;
         menuButton.setText("■");
         // The button stays visible as the way to stop, so keep it clear of the cloth being scanned.
@@ -300,13 +431,19 @@ public class OverlayService extends Service {
     }
 
     private final class GamePort implements AutoPlayer.Port {
+        private final String[] steps = getResources().getStringArray(R.array.steps);
+
+        @Override
+        public void doing(AutoPlayer.Step step) {
+            menuButton.setText(steps[step.ordinal()]);
+        }
+
         @Override
         public void look(Consumer<Planner.Scene> then) {
             showForAuto(false);
-            int gw = w, gh = h;
             main.postDelayed(() -> {
-                if (screen == null) then.accept(null);
-                else screen.grab(gw, gh, px -> {
+                grab(px -> {
+                    int gw = w, gh = h;
                     if (px == null || worker.isShutdown()) {
                         then.accept(null);
                         return;
@@ -372,32 +509,27 @@ public class OverlayService extends Service {
             if (lines == null) return;
             model.save(prefs);
             menuButton.setText("🎱");
-            for (int i = 0; i < Model.COUNT; i++) wm.updateViewLayout(handles[i], handleParams(i));
+            placeHandles();
             pad.invalidate();
             refresh();
             int[] text = {R.string.auto_stopped, R.string.auto_cleared, R.string.auto_no_picture,
                     R.string.auto_no_cue, R.string.auto_not_shooting, R.string.auto_cannot_aim, R.string.auto_touched,
                     R.string.auto_black_left, R.string.auto_no_black,
                     R.string.auto_no_turn};
-            Toast.makeText(OverlayService.this, text[why.ordinal()], Toast.LENGTH_LONG).show();
+            message(getString(text[why.ordinal()]));
         }
     }
 
     private void scanned(int[] px) {
-        scanning = false;
-        if (lines == null) return;
         setShown(true);
         int found = 0;
-        if (px != null && px.length == w * h) {
+        if (px != null) {
             model.fit(Layout.find(px, w, h), w, h);
             Detector d = model.detect(px, w, h, model.players(px, w, h).turn != Layout.UNKNOWN);
             found = d.balls.size();
             model.apply(d, w, h);
             model.save(prefs);
-            for (int i = 0; i < Model.COUNT; i++) {
-                wm.updateViewLayout(handles[i], handleParams(i));
-                handles[i].invalidate();
-            }
+            placeHandles();
         }
         refresh();
         Toast.makeText(this, found == 0 ? getString(R.string.scan_failed)
@@ -428,15 +560,21 @@ public class OverlayService extends Service {
         items.setOrientation(LinearLayout.VERTICAL);
         items.setVisibility(View.GONE);
         menu.addView(items);
-        TextView[] row = addPair(R.string.auto, v -> startAuto(), R.string.level,
-                v -> model.level = (model.level + 1) % 3);
-        levelItem = row[1];
-        row = addPair(R.string.speed, v -> model.speed = (model.speed + 1) % 3, R.string.marks, v -> {
+        messageItem = item("", v -> messageItem.setVisibility(View.GONE));
+        messageItem.setMaxWidth(Math.round(300 * dp));
+        messageItem.setTextColor(0xFFFFE04A);
+        messageItem.setVisibility(View.GONE);
+        items.addView(messageItem);
+        addPair(R.string.auto, v -> startAuto(), R.string.teach, v -> startTeaching());
+        TextView[] row = addPair(R.string.level, v -> model.level = (model.level + 1) % 3,
+                R.string.speed, v -> model.speed = (model.speed + 1) % 3);
+        levelItem = row[0];
+        speedItem = row[1];
+        row = addPair(R.string.marks, v -> {
             model.marks = !model.marks || model.locked;
             model.locked = false;
-        });
-        speedItem = row[0];
-        marksItem = row[1];
+        }, R.string.report, v -> saveReport());
+        marksItem = row[0];
         row = addPair(R.string.scan, v -> scan(), R.string.lock, v -> model.locked = !model.locked);
         lockItem = row[1];
         row = addPair(R.string.table, v -> {
@@ -490,7 +628,7 @@ public class OverlayService extends Service {
     private TextView action(View.OnClickListener action) {
         return item("", v -> {
             action.onClick(v);
-            if (!scanning && auto == null) refresh();
+            if (!scanning && auto == null && teach == null) refresh();
             model.save(prefs);
         });
     }
@@ -575,14 +713,26 @@ public class OverlayService extends Service {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        fitScreen();
+    }
+
+    /** Follows the screen when it turns. */
+    private void fitScreen() {
         if (lines == null) return;
-        if (auto != null) auto.stop();
+        int oldW = w, oldH = h;
         measureScreen();
+        if (w == oldW && h == oldH) return;
+        if (auto != null) auto.stop();
+        if (teach != null) {
+            stopTeaching();
+            model.load(prefs);
+            refresh();
+        }
         WindowManager.LayoutParams p = (WindowManager.LayoutParams) lines.getLayoutParams();
         p.width = w;
         p.height = h;
         wm.updateViewLayout(lines, p);
-        for (int i = 0; i < Model.COUNT; i++) wm.updateViewLayout(handles[i], handleParams(i));
+        placeHandles();
         placePad(padParams.x, padParams.y);
         placeMenu(menuParams.x, menuParams.y);
     }
@@ -594,6 +744,8 @@ public class OverlayService extends Service {
         main.removeCallbacksAndMessages(null);
         if (screen != null) screen.close();
         if (lines != null) {
+            getSystemService(DisplayManager.class).unregisterDisplayListener(rotation);
+            stopTeaching();
             lines.close();
             wm.removeView(lines);
             wm.removeView(pad);
