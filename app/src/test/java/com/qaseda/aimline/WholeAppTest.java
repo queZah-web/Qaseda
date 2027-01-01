@@ -43,6 +43,7 @@ public class WholeAppTest {
     private OverlayService service;
     private int looks, touches;
     private long lastLook;
+    private boolean drawnOver;
 
     /** Stands where Android would: pictures of the game go in, touches on it come out. */
     private final class Hands extends GestureService {
@@ -83,6 +84,17 @@ public class WholeAppTest {
     private int[] pixels() {
         Bitmap b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         game.view().draw(new Canvas(b));
+        if (drawnOver) {
+            // As Android lays our window over the game's.
+            LinesView v = lines();
+            if (v.getVisibility() == View.VISIBLE && v.getWidth() > 0) {
+                Bitmap ours = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+                v.draw(new Canvas(ours));
+                android.graphics.Paint p = new android.graphics.Paint();
+                p.setAlpha(Math.round(255 * 0.78f * v.getAlpha()));
+                new Canvas(b).drawBitmap(ours, 0, 0, p);
+            }
+        }
         int[] px = new int[W * H];
         b.getPixels(px, 0, W, 0, 0, W, H);
         return px;
@@ -220,8 +232,86 @@ public class WholeAppTest {
         assertTrue(service.model.known(W, H));
     }
 
+    private LinesView lines() {
+        for (View v : OverlayTest.windows(service)) if (v instanceof LinesView) return (LinesView) v;
+        throw new AssertionError("no lines");
+    }
+
+    private void touchGame(int action, double x, double y) {
+        game.view().onTouchEvent(MotionEvent.obtain(0, SystemClock.uptimeMillis(), action, (float) x, (float) y, 0));
+    }
+
+    private double drawnAngle() {
+        LinesView v = lines();
+        double[] a = v.cueTrack().points.get(0), b = v.cueTrack().points.get(1);
+        return Math.atan2(b[1] - a[1], b[0] - a[0]);
+    }
+
+    /** Our lines lie over the game in every picture, and still follow each move of the cue, the power and the spin. */
+    @Test public void linesFollowTheGameWhileLyingOverIt() throws Exception {
+        drawnOver = true;
+        press(R.string.live);
+        service.startLiveAsShared();
+        lines().layout(0, 0, W, H);
+        waitFor(() -> service.model.balls == 15 && looks > 3, 20);
+        double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2, worst = 0, sum = 0;
+        int n = 0;
+        java.util.Random r = new java.util.Random(5);
+        // A finger that wanders over the table, resting now and then.
+        double x = ox + k * 1100, y = oy + k * 400;
+        for (int i = 0; i < 14; i++) {
+            touchGame(MotionEvent.ACTION_DOWN, x, y);
+            double tx = ox + k * (600 + 700 * r.nextDouble()), ty = oy + k * (260 + 400 * r.nextDouble());
+            for (int s = 1; s <= 20; s++) {
+                touchGame(MotionEvent.ACTION_MOVE, x + (tx - x) * s / 20, y + (ty - y) * s / 20);
+                waitFor(() -> false, 0);
+                game.tick();
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));
+            }
+            touchGame(MotionEvent.ACTION_UP, tx, ty);
+            x = tx;
+            y = ty;
+            waitFor(() -> false, 2);
+            double off = Math.toDegrees(Math.abs(Math.atan2(Math.sin(drawnAngle() - game.angle()), Math.cos(drawnAngle() - game.angle()))));
+            System.out.printf("live: cue %.2f, line off by %.3f, alpha %.1f%n", Math.toDegrees(game.angle()), off, lines().getAlpha());
+            worst = Math.max(worst, off);
+            sum += off;
+            n++;
+        }
+        System.out.printf("live: off by %.3f degrees on average, %.3f at worst, %d looks%n", sum / n, worst, looks);
+        shot("live-over");
+        // Half pulled.
+        float idle = service.model.power;
+        touchGame(MotionEvent.ACTION_DOWN, ox + k * 147, oy + k * 270);
+        for (int s = 1; s <= 10; s++) touchGame(MotionEvent.ACTION_MOVE, ox + k * 147, oy + k * (270 + 30 * s));
+        waitFor(() -> false, 2);
+        System.out.printf("live: power read as %.2f, really %.2f%n", service.model.power, game.power());
+        assertEquals(game.power(), service.model.power, 0.05);
+        shot("live-power");
+        for (int s = 9; s >= -3; s--) touchGame(MotionEvent.ACTION_MOVE, ox + k * 147, oy + k * (270 + 30 * s));
+        touchGame(MotionEvent.ACTION_UP, ox + k * 147, oy + k * 180);
+        waitFor(() -> false, 2);
+        assertEquals(idle, service.model.power, 0.001);
+        game.spin(0.5, -0.6);
+        waitFor(() -> false, 2);
+        System.out.printf("live: spin read as %.2f %.2f%n", service.model.spinX, service.model.spinY);
+        assertEquals(0.5, service.model.spinX, 0.08);
+        assertEquals(-0.6, service.model.spinY, 0.08);
+        assertTrue("worst " + worst, worst < 0.6);
+        assertTrue("average " + sum / n, sum / n < 0.2);
+        assertEquals(15, service.model.balls);
+    }
+
+    private void shot(String name) throws Exception {
+        Bitmap b = Bitmap.createBitmap(pixels(), W, H, Bitmap.Config.ARGB_8888);
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream("build/preview-" + name + ".png")) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, out);
+        }
+    }
+
     @Test public void marksEveryBallByItself() throws Exception {
         press(R.string.live);
+        service.startLiveAsShared();
         waitFor(() -> service.model.balls == 15 && looks > 3, 20);
         assertEquals(15, service.model.balls);
         int before = looks;
@@ -240,7 +330,7 @@ public class WholeAppTest {
         for (int i = 0; i < 60; i++) {
             for (float r = 20; r < 32; r++) {
                 int px = (int) (x + r * Math.cos(i / 9.55)), py = (int) (y + r * Math.sin(i / 9.55));
-                if (b.getPixel(px, py) != bare[py * W + px] && Detector.isWhite(b.getPixel(px, py))) ring++;
+                if (android.graphics.Color.red(b.getPixel(px, py)) > android.graphics.Color.red(bare[py * W + px]) + 40) ring++;
             }
         }
         assertTrue("no ring: " + ring, ring > 60);

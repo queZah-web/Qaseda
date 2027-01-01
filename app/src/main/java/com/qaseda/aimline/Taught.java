@@ -79,7 +79,8 @@ final class Taught {
         if (x >= left && y >= top && x < right && y < bottom) empty[y * w + x] = near(x, y);
     }
 
-    private int near(int x, int y) {
+    /** The cloth's colour there, as it is with nothing on it. */
+    int near(int x, int y) {
         return around[(y - top) / cell * columns + (x - left) / cell];
     }
 
@@ -473,7 +474,7 @@ final class Taught {
         }
     }
 
-    private boolean inside(double x, double y) {
+    boolean inside(double x, double y) {
         return x >= left && y >= top && x < right && y < bottom;
     }
 

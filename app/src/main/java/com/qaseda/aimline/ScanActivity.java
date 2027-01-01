@@ -24,6 +24,8 @@ public class ScanActivity extends Activity {
         if (result == RESULT_OK && data != null) {
             startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.CONSENT)
                     .putExtra("code", result).putExtra("data", data));
+        } else {
+            startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.DECLINED));
         }
         finish();
     }

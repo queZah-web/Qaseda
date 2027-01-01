@@ -2,6 +2,7 @@ package com.qaseda.aimline;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -24,6 +25,8 @@ final class Screen {
     private VirtualDisplay display;
     private ImageReader reader;
     private Image latest;
+    /** The one handed over last. */
+    private Image given;
     private Consumer<int[]> waiting;
     private final Runnable timeout = this::timedOut, rest = this::shut;
 
@@ -83,6 +86,7 @@ final class Screen {
     }
 
     private void deliver(Consumer<int[]> then) {
+        given = latest;
         int[] px = pixels(latest, reader.getWidth(), reader.getHeight());
         // Stop capturing once nothing has asked for a while.
         main.postDelayed(rest, 15000);
@@ -121,17 +125,27 @@ final class Screen {
     private static int[] pixels(Image image, int w, int h) {
         Image.Plane plane = image.getPlanes()[0];
         ByteBuffer buf = plane.getBuffer();
-        int[] out = new int[w * h];
-        byte[] row = new byte[w * 4];
-        for (int y = 0; y < h; y++) {
-            buf.position(y * plane.getRowStride());
-            buf.get(row);
-            for (int x = 0; x < w; x++) {
-                out[y * w + x] = 0xFF000000 | (row[4 * x] & 255) << 16
-                        | (row[4 * x + 1] & 255) << 8 | (row[4 * x + 2] & 255);
-            }
+        buf.rewind();
+        int wide = plane.getRowStride() / 4;
+        Bitmap b = Bitmap.createBitmap(wide, h, Bitmap.Config.ARGB_8888);
+        // The last row may come without its padding, which the copy would insist on.
+        if (buf.remaining() < wide * h * 4) {
+            ByteBuffer whole = ByteBuffer.allocateDirect(wide * h * 4);
+            whole.put(buf);
+            whole.rewind();
+            buf = whole;
         }
+        b.copyPixelsFromBuffer(buf);
+        int[] out = new int[w * h];
+        b.getPixels(out, 0, w, 0, 0, w, h);
+        b.recycle();
+        for (int i = 0; i < out.length; i++) out[i] |= 0xFF000000;
         return out;
+    }
+
+    /** Whether the screen has changed since the last picture handed over. */
+    boolean fresh() {
+        return latest == null || latest != given;
     }
 
     private void release() {

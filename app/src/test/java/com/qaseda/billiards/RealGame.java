@@ -63,6 +63,16 @@ public final class RealGame {
         return v.state == GameView.State.AIM ? v.shownAngle : Double.NaN;
     }
 
+    public double power() {
+        return v.power;
+    }
+
+    public void spin(double x, double y) {
+        v.spinX = x;
+        v.spinY = y;
+        v.invalidate();
+    }
+
     public boolean over() {
         return v.state == GameView.State.OVER;
     }

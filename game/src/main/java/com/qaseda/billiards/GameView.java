@@ -77,7 +77,7 @@ final class GameView extends View {
     private double angle;
     double shownAngle;
     double power;
-    private double spinX, spinY;
+    double spinX, spinY;
     private Match.Played guidePlayed;
     private boolean guideStale = true;
 

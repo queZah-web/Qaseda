@@ -418,7 +418,7 @@ public class OverlayTest {
                 assertEquals(739 * k, m.bottom() * h, 2.5);
                 assertEquals(147 * k, m.x[Model.POWER_ZERO] * w, 3);
                 Layout l = m.players(px, w, h);
-                Planner.Scene s = m.scene(m.detect(px, w, h, true), l, w, h);
+                Planner.Scene s = m.scene(m.detect(px, w, h, true), l, px, w, h);
                 assertTrue(s.match && s.myTurn);
                 assertEquals(1, s.group);
                 assertEquals(Math.toRadians(angle), Math.atan2(s.aim[1], s.aim[0]) + (angle > 180 ? 2 * Math.PI : 0), 0.0035);
@@ -445,7 +445,7 @@ public class OverlayTest {
         Model m = new Model();
         m.fit(Layout.find(px, w, h), w, h);
         Detector d = m.detect(px, w, h, true);
-        Planner.Scene s = m.scene(d, m.players(px, w, h), w, h);
+        Planner.Scene s = m.scene(d, m.players(px, w, h), px, w, h);
         assertTrue(s.match && s.myTurn);
         assertEquals(12, s.balls.size());
         assertEquals(1333, s.balls.get(s.black)[0], 2);

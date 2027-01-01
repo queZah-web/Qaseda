@@ -51,7 +51,7 @@ public class RealGameTest {
         long clock;
         int shots, aimed, aiming, looks;
         double worst;
-        int drags, wrongCue, miscounted, kinds, kindsRight, groups, groupsRight;
+        int named, namedRight, drags, wrongCue, miscounted, kinds, kindsRight, groups, groupsRight;
         AutoPlayer.End end;
         double[] power;
 
@@ -100,6 +100,16 @@ public class RealGameTest {
             if (mine != com.qaseda.engine.Match.OPEN) {
                 groups++;
                 if (s.group == (mine == com.qaseda.engine.Match.SOLIDS ? 1 : 2)) groupsRight++;
+                for (int b = 1; b < 16; b++) {
+                    double[] p = game.match().pos[b];
+                    if (p == null || b == 8 || s.mine == null) continue;
+                    for (int i = 0; i < s.mine.length; i++) {
+                        double[] q = s.balls.get(i);
+                        if (Math.hypot(q[0] - ox - k * (360 + 1.153 * p[0]), q[1] - oy - k * (203 + 1.153 * p[1])) > 8) continue;
+                        named++;
+                        if (s.mine[i] == (b > 8 == (mine != com.qaseda.engine.Match.SOLIDS))) namedRight++;
+                    }
+                }
             }
             for (int b = 1; b < 16; b++) {
                 double[] p = game.match().pos[b];
@@ -259,8 +269,8 @@ public class RealGameTest {
             try (FileOutputStream f = new FileOutputStream("build/preview-real-" + name + ".png")) {
                 b.compress(Bitmap.CompressFormat.PNG, 100, f);
             }
-            System.out.printf("real %s: %d shots, %.1f touches each, wrong cue %d, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots, (double) drags / Math.max(1, shots), wrongCue,
-                    aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power), (clock - began) / 1000.0 / Math.max(1, shots));
+            System.out.printf("real %s: %d shots, %.1f touches each, wrong cue %d, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, own balls %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots, (double) drags / Math.max(1, shots), wrongCue,
+                    aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, namedRight, named, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power), (clock - began) / 1000.0 / Math.max(1, shots));
         }
     }
 
@@ -303,8 +313,12 @@ public class RealGameTest {
         p.game.start(false, 1);
         p.strange = true;
         p.teach();
+        // Roughly around the places of both players' balls.
+        p.model.ours = new float[] {350f / W, 90f / H, 745f / W, 136f / H};
+        p.model.theirs = new float[] {1206f / W, 92f / H, 1610f / W, 134f / H};
         p.play();
         assertTrue("ended " + p.end, p.game.over());
+        assertTrue("own balls " + p.namedRight + "/" + p.named, p.named > 20 && p.namedRight >= 0.95 * p.named);
     }
 
     @Test public void playsAMatch() throws Exception {

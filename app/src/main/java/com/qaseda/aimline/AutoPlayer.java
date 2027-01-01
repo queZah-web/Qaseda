@@ -637,10 +637,12 @@ final class AutoPlayer {
             ownGroup = 0;
         }
         int group = !rules ? 0 : controls.mine == MINE_AUTO ? ownGroup : controls.mine;
+        // All of ours are gone from the display: whatever looks like one of them is not.
+        boolean none = named == null && now.shown == 0 && displayed && rules && group != 0 && count(now, group == 2) <= 2;
         now.target = new boolean[all];
         int ours = 0, sure = 0;
         for (int i = 0; i < all; i++) {
-            now.target[i] = i != now.black && (named != null ? named[i] : group == 0 || now.stripe[i] == (group == 2));
+            now.target[i] = i != now.black && !none && (named != null ? named[i] : group == 0 || now.stripe[i] == (group == 2));
             if (!now.target[i]) continue;
             ours++;
             if (!isDoubted(now, i)) sure++;

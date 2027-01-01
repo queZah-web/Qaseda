@@ -30,8 +30,12 @@ final class Model {
     float spinX, spinY;
     /** The rest of the game's physics as learned, see {@link Planner.Scene}. */
     float curve = 1, rail = 1, along = 1, bounce = 1;
+    /** Where the user showed the places of our balls and the other player's: left, top, right, bottom; null if not shown. */
+    float[] ours, theirs;
     /** What each way of breaking has brought, see {@link Breaks}. */
     String breaks = "";
+    /** Which ball, numbered as in {@link Sim}, is the black one; 0 if unknown. */
+    int black;
     boolean table = true;
     boolean pad = true;
     boolean locked = false;
@@ -105,6 +109,8 @@ final class Model {
         along = p.getFloat("along", along);
         bounce = p.getFloat("bounce", bounce);
         breaks = p.getString("breaks", breaks);
+        ours = box(p.getString("ours", null));
+        theirs = box(p.getString("theirs", null));
         spinX = p.getFloat("spinX", spinX);
         spinY = p.getFloat("spinY", spinY);
         table = p.getBoolean("table", table);
@@ -134,11 +140,31 @@ final class Model {
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
                 .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("bounce", bounce)
-                .putString("breaks", breaks).putBoolean("table", table).putBoolean("pad", pad)
+                .putString("breaks", breaks).putString("ours", text(ours)).putString("theirs", text(theirs)).putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
                 .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught)
                 .putInt("mine", mine).putBoolean("fast", true).putBoolean("proven", proven).putBoolean("pull", pull).apply();
+    }
+
+    private static String text(float[] box) {
+        return box == null ? null : box[0] + " " + box[1] + " " + box[2] + " " + box[3];
+    }
+
+    private static float[] box(String text) {
+        if (text == null) return null;
+        String[] p = text.split(" ");
+        return new float[] {Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3])};
+    }
+
+    /** The balls in a player's row, or null if it is not known where that is. */
+    List<Detector.Ball> row(int[] px, int w, int h, Layout l, boolean mine) {
+        float[] box = mine ? ours : theirs;
+        if (box != null) return Badges.read(px, w, h, box[0] * w, box[1] * h, box[2] * w, box[3] * h);
+        // Shown by hand for one player only: the other's is then not where it usually is either.
+        if (ours != null || l.turn == Layout.UNKNOWN) return null;
+        double[] at = l.row(mine);
+        return Badges.read(px, w, h, at[0], at[1], at[2], at[3]);
     }
 
     void move(int i, float nx, float ny) {
@@ -216,6 +242,8 @@ final class Model {
         along = m.along;
         bounce = m.bounce;
         breaks = m.breaks;
+        ours = m.ours;
+        theirs = m.theirs;
         spinX = m.spinX;
         spinY = m.spinY;
         table = m.table;
@@ -250,6 +278,7 @@ final class Model {
         System.arraycopy(to.color, 0, color, 0, COUNT);
         balls = to.balls;
         ball = to.ball;
+        black = to.black;
         maxSpeed = to.maxSpeed;
         curve = to.curve;
         rail = to.rail;
@@ -348,7 +377,7 @@ final class Model {
     /** Everything the auto player needs from a picture. */
     Planner.Scene see(int[] px, int w, int h) {
         Layout l = players(px, w, h);
-        return scene(detect(px, w, h, l.turn != Layout.UNKNOWN), l, w, h);
+        return scene(detect(px, w, h, l.turn != Layout.UNKNOWN), l, px, w, h);
     }
 
     /** Suggests the cloth's corners from a picture, for the user to confirm. */
@@ -376,17 +405,18 @@ final class Model {
     }
 
     /** As below, with whose turn it is and which balls are whose. */
-    Planner.Scene scene(Detector d, Layout l, int w, int h) {
+    Planner.Scene scene(Detector d, Layout l, int[] px, int w, int h) {
         Planner.Scene s = scene(d, w, h);
         s.stripe = new boolean[s.balls.size()];
         int first = d.cueFound ? 1 : 0;
         boolean[] stripes = d.stripes();
         kinds.settle(d, stripes, d.whiteness());
         System.arraycopy(stripes, first, s.stripe, 0, s.stripe.length);
+        List<Detector.Ball> mine = row(px, w, h, l, true);
+        if (mine != null) Badges.apply(s, d, first, mine, row(px, w, h, l, false), kinds);
         if (l.turn == Layout.UNKNOWN) return s;
         s.match = true;
         s.myTurn = l.turn == Layout.MINE;
-        s.group = kinds.group(l.group);
         return s;
     }
 
@@ -446,6 +476,7 @@ final class Model {
     /** Takes over what a scan found. Returns the number of balls besides the cue ball. */
     int apply(Detector d, int w, int h) {
         int next = 0;
+        black = 0;
         for (int i = 0; i < d.balls.size(); i++) {
             Detector.Ball b = d.balls.get(i);
             int slot = i == 0 && d.cueFound ? CUE : FIRST_BALL + next;
@@ -454,6 +485,7 @@ final class Model {
             if (slot != CUE) {
                 color[slot] = b.color;
                 next++;
+                if (b.black) black = next;
             }
         }
         if (d.balls.isEmpty()) return 0;

@@ -44,7 +44,7 @@ import java.util.function.Supplier;
 /** Owns the overlay windows: the lines, one small window per handle, the power/spin pad and the menu. */
 public class OverlayService extends Service {
     static final String STOP = "com.qaseda.aimline.STOP";
-    static final String CONSENT = "com.qaseda.aimline.CONSENT";
+    static final String CONSENT = "com.qaseda.aimline.CONSENT", DECLINED = "com.qaseda.aimline.DECLINED";
     private static final String CHANNEL = "overlay";
     /**
      * Android 12+ discards touches that pass through another app's overlay when it is more than
@@ -80,8 +80,10 @@ public class OverlayService extends Service {
     private String lastMessage = "";
     /** Whether the balls are being found and marked all the time. */
     private boolean live;
-    /** The screen with our marks on it, thinly sampled; looked at anew only once it changes. */
-    private int[] liveSample;
+    private LiveReader reader;
+    /** The power to show lines for while the game's own control is at rest. */
+    private float restPower;
+    private boolean askedToShare;
     private TextView liveItem;
     /** What the auto player has met so far, told when it stops. */
     private String seen = "";
@@ -116,8 +118,15 @@ public class OverlayService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        boolean declined = intent != null && DECLINED.equals(intent.getAction());
         if (lines == null) showOverlay();
-        else if (!consent) useSettings();
+        else if (!consent && !declined) useSettings();
+        if (declined && afterConsent != null) {
+            Runnable next = afterConsent;
+            afterConsent = null;
+            // Where there is another way of looking it goes on without.
+            if (canLook()) main.postDelayed(next, 500);
+        }
         if (consent) openScreen(intent);
         return START_STICKY;
     }
@@ -261,6 +270,7 @@ public class OverlayService extends Service {
         pad = new PadView(this, model, new PadView.Listener() {
             @Override
             public void changed() {
+                restPower = model.power;
                 lines.changed();
             }
 
@@ -379,12 +389,16 @@ public class OverlayService extends Service {
     }
 
     private void stopLive() {
+        if (live && model.power != restPower) model.power = restPower;
         live = false;
-        liveSample = null;
+        reader = null;
         main.removeCallbacks(liveTick);
-        if (lines != null) lines.mark(null, 0);
+        if (lines == null) return;
+        lines.mark(null, 0);
+        lines.setFaded(false);
     }
 
+    /** Draws the lines for whatever happens on the table, as it happens. */
     private void startLive() {
         if (live) {
             stopLive();
@@ -394,95 +408,123 @@ public class OverlayService extends Service {
             if (!live) startLive();
         }, px -> {
             live = px != null;
+            refresh();
             if (!live) {
-                refresh();
                 message(getString(R.string.auto_no_picture));
-            } else {
-                showFound(px);
-            }
-        });
-    }
-
-    private final Runnable liveTick = this::lookAgain;
-
-    /** Looks with the marks still on. Only if something has moved are they taken off for a clean look. */
-    private void lookAgain() {
-        if (!live || lines == null) return;
-        grab(px -> {
-            if (!live || lines == null) return;
-            if (px == null) {
-                main.postDelayed(liveTick, 1000);
                 return;
             }
-            int[] now = sample(px);
-            boolean moved = liveSample != null && differs(liveSample, now);
-            if (liveSample == null) liveSample = now;
-            if (!moved) {
-                main.postDelayed(liveTick, 500);
-                return;
-            }
-            lines.setVisibility(View.GONE);
-            pad.setVisibility(View.GONE);
-            main.postDelayed(() -> {
-                if (live) grab(this::showFound);
-            }, 200);
-        });
-    }
-
-    /** Marks every ball in this picture and draws where the present aim would send them. */
-    private void showFound(int[] px) {
-        if (!live || lines == null) return;
-        liveSample = null;
-        if (px == null) {
-            main.postDelayed(liveTick, 1000);
-            return;
-        }
-        int gw = w, gh = h;
-        worker.execute(() -> {
-            Layout l = Layout.find(px, gw, gh);
-            main.post(() -> {
-                if (!live || lines == null) return;
-                model.fit(l, gw, gh);
-                if (!model.taught) model.suggestCloth(l, gw, gh);
-                worker.execute(() -> {
-                    Detector d = model.detect(px, gw, gh, model.players(px, gw, gh).turn != Layout.UNKNOWN);
-                    boolean[] stripes = d.stripes();
-                    main.post(() -> {
-                        if (!live || lines == null) return;
-                        model.apply(d, gw, gh);
-                        // Without a cue in sight a line would point anywhere.
-                        if (d.aim == null) model.move(Model.AIM, model.x[Model.CUE], model.y[Model.CUE]);
-                        double[][] marks = new double[d.balls.size()][];
-                        for (int i = 0; i < marks.length; i++) {
-                            Detector.Ball b = d.balls.get(i);
-                            marks[i] = new double[] {b.x, b.y, i == 0 && d.cueFound ? LinesView.WHITE
-                                    : b.black ? LinesView.BLACK : stripes[i] ? LinesView.STRIPE : LinesView.BALL};
-                        }
-                        refresh();
-                        lines.mark(marks, d.radius);
-                        lines.changed();
-                        // By then the lines have come to rest.
-                        main.postDelayed(liveTick, 700);
-                    });
+            restPower = model.power;
+            int gw = w, gh = h;
+            worker.execute(() -> {
+                java.util.List<double[][]> bars = model.prepare(px, gw, gh);
+                main.post(() -> {
+                    if (!live || lines == null) return;
+                    placeHandles();
+                    reader = new LiveReader(model, bars);
+                    follow(px, false);
                 });
             });
         });
     }
 
-    private int[] sample(int[] px) {
-        int[] out = new int[160 * 90];
-        for (int i = 0; i < out.length; i++) out[i] = px[(i / 160 * 2 + 1) * h / 180 * w + (i % 160 * 2 + 1) * w / 320];
-        return out;
+    /** Smoothest with the screen shared, which shows every change at once; asks for that once. */
+    private void liveByHand() {
+        if (!live && screen == null && !askedToShare && !scanning && auto == null && teach == null) {
+            askedToShare = true;
+            afterConsent = this::startLive;
+            askForScreen();
+            return;
+        }
+        startLive();
     }
 
-    private static boolean differs(int[] a, int[] b) {
-        int n = 0;
-        for (int i = 0; i < a.length; i++) {
-            int d = Math.abs((a[i] >> 16 & 255) - (b[i] >> 16 & 255)) + Math.abs((a[i] >> 8 & 255) - (b[i] >> 8 & 255))
-                    + Math.abs((a[i] & 255) - (b[i] & 255));
-            if (d > 60) n++;
+    /** As if sharing the screen had been declined; for tests, where nobody can answer. */
+    void startLiveAsShared() {
+        afterConsent = null;
+        startLive();
+    }
+
+    private final Runnable liveTick = this::lookAgain;
+
+    private void lookAgain() {
+        if (!live || lines == null || reader == null) return;
+        if (screen != null && !screen.fresh()) {
+            // Nothing on the screen has changed.
+            main.postDelayed(liveTick, 16);
+            return;
         }
-        return n > 6;
+        Consumer<int[]> then = px -> {
+            if (!live || lines == null) return;
+            if (px == null) main.postDelayed(liveTick, 600);
+            else follow(px, true);
+        };
+        if (screen == null) grab(then);
+        else grabShared(w, h, px -> {
+            if (px == null && live) grab(then);
+            else then.accept(px);
+        });
+    }
+
+    private void follow(int[] px, boolean drawnOver) {
+        int gw = w, gh = h;
+        LinesView over = lines;
+        LiveReader by = reader;
+        int[][] windows = {place(pad), place(menu)};
+        worker.execute(() -> {
+            LiveReader.Reading r = null;
+            try {
+                boolean[] covered = drawnOver ? over.covered(gw, gh) : null;
+                if (covered != null) for (int[] p : windows) cover(covered, p, gw, gh);
+                r = by.read(px, gw, gh, covered, LinesView.MASK_SCALE);
+            } catch (RuntimeException e) {
+                // One odd picture must not end everything; the next may go well.
+                android.util.Log.e("AimLine", "live", e);
+            }
+            LiveReader.Reading seen = r;
+            main.post(() -> {
+                if (!live || lines == null || by != reader) return;
+                if (seen != null) showLive(seen, gw, gh);
+                main.postDelayed(liveTick, screen != null ? 4 : 30);
+            });
+        });
+    }
+
+    /** Where one of our windows is on the screen, or null while it is not shown. */
+    private static int[] place(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return null;
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) v.getLayoutParams();
+        return new int[] {p.x, p.y, p.x + v.getWidth(), p.y + v.getHeight()};
+    }
+
+    private static void cover(boolean[] covered, int[] p, int w, int h) {
+        if (p == null) return;
+        int k = LinesView.MASK_SCALE, cw = (w + k - 1) / k;
+        for (int y = Math.max(0, p[1] / k); y <= Math.min(h - 1, p[3]) / k; y++) {
+            for (int x = Math.max(0, p[0] / k); x <= Math.min(w - 1, p[2]) / k; x++) covered[y * cw + x] = true;
+        }
+    }
+
+    private void showLive(LiveReader.Reading r, int gw, int gh) {
+        Detector d = r.seen;
+        // Without a cue in sight a line would point anywhere.
+        if (d == null || r.moving || !d.cueFound || d.aim == null) {
+            lines.setFaded(true);
+            return;
+        }
+        model.apply(d, gw, gh);
+        float power = r.power > 0.02 ? (float) r.power : restPower;
+        if (Math.abs(power - model.power) > 0.004f || r.spin != null) {
+            model.power = power;
+            if (r.spin != null) model.spin((float) r.spin[0], (float) r.spin[1]);
+            pad.invalidate();
+        }
+        double[][] marks = new double[d.balls.size()][];
+        for (int i = 0; i < marks.length; i++) {
+            marks[i] = new double[] {d.balls.get(i).x, d.balls.get(i).y, i < r.kinds.length ? r.kinds[i] : LinesView.BALL};
+        }
+        lines.mark(marks, d.radius);
+        lines.setFaded(false);
+        lines.changed();
     }
 
     private void askForScreen() {
@@ -883,7 +925,7 @@ public class OverlayService extends Service {
         levelItem = row[0];
         speedItem = row[1];
         mineItem = add(v -> model.mine = (model.mine + 1) % 4);
-        liveItem = addPair(R.string.live, v -> startLive(), R.string.report, v -> saveReport())[0];
+        liveItem = addPair(R.string.live, v -> liveByHand(), R.string.report, v -> saveReport())[0];
         row = addPair(R.string.marks, v -> {
             model.marks = !model.marks || model.locked;
             model.locked = false;
@@ -1039,7 +1081,6 @@ public class OverlayService extends Service {
         measureScreen();
         if (w == oldW && h == oldH) return;
         if (auto != null) auto.stop();
-        liveSample = null;
         lines.mark(null, 0);
         if (teach != null) {
             stopTeaching();

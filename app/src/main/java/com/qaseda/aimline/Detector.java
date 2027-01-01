@@ -63,6 +63,33 @@ final class Detector {
         return d;
     }
 
+    /** Another picture of the same balls lying still: only where the cue points is looked for. */
+    static Detector again(int[] px, Detector last) {
+        Detector d = new Detector(px, last.w, last.h, last.left, last.top, last.left + last.cw, last.top + last.ch, last.guideIsWhite);
+        d.taught = last.taught;
+        d.cloth = last.cloth;
+        d.radius = last.radius;
+        d.balls.addAll(last.balls);
+        d.cueFound = last.cueFound;
+        if (d.cueFound) d.findAim(d.balls.get(0));
+        return d;
+    }
+
+    int cloth() {
+        return cloth;
+    }
+
+    /** What is to be seen in one circle, wherever it is on the screen. */
+    static Ball look(int[] px, int w, int h, double x, double y, double r) {
+        Detector d = new Detector(px, w, h, 0, 0, w, h, false);
+        Ball b = new Ball();
+        b.x = x;
+        b.y = y;
+        b.r = r;
+        d.paint(b);
+        return b;
+    }
+
     /** Finds the balls of a game whose looks have been learned. */
     static Detector scan(int[] px, Taught t, boolean guideIsWhite) {
         Detector d = new Detector(px, t.w, t.h, t.left, t.top, t.right, t.bottom, guideIsWhite);

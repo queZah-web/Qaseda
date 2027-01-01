@@ -63,6 +63,12 @@ final class Layout {
         return l;
     }
 
+    /** Around our places in the display, or the other player's: {left, top, right, bottom}. */
+    double[] row(boolean ours) {
+        double first = ours ? MY_SLOTS : OTHER_SLOTS;
+        return new double[] {x(first - 26), y(SLOT_Y - 26), x(first + 6 * SLOT_STEP - 39), y(SLOT_Y + 26)};
+    }
+
     double x(double ref) {
         return left + (ref - REF_LEFT) * (right - left) / REF_WIDTH;
     }
