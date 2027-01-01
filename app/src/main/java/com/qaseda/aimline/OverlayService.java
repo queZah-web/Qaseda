@@ -1,6 +1,8 @@
 package com.qaseda.aimline;
 
+import com.qaseda.engine.Learner;
 import com.qaseda.engine.Planner;
+import com.qaseda.engine.Sim;
 import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -36,6 +38,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.util.Random;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -397,6 +400,7 @@ public class OverlayService extends Service {
         if (live && model.power != restPower) model.power = restPower;
         live = false;
         reader = null;
+        if (screen != null) screen.follow(w, h, null);
         main.removeCallbacks(liveTick);
         if (lines == null) return;
         lines.mark(null, 0);
@@ -425,8 +429,19 @@ public class OverlayService extends Service {
                 main.post(() -> {
                     if (!live || lines == null) return;
                     placeHandles();
-                    reader = new LiveReader(model, bars);
-                    follow(px, false);
+                    LiveReader by = new LiveReader(model, bars);
+                    reader = by;
+                    lead = new Lead();
+                    delay = 0;
+                    ringsUntil = SystemClock.uptimeMillis() + 2500;
+                    // Until the first picture is read, nothing old is to be seen.
+                    lines.setFaded(true);
+                    if (screen == null) Toast.makeText(OverlayService.this, R.string.live_slow, Toast.LENGTH_LONG).show();
+                    spots = new int[][] {place(pad), place(menu)};
+                    worker.execute(() -> {
+                        look(by, px, gw, gh, false, SystemClock.uptimeMillis());
+                        main.post(() -> watch(by, gw, gh));
+                    });
                 });
             });
         });
@@ -450,47 +465,112 @@ public class OverlayService extends Service {
     }
 
     private final Runnable liveTick = this::lookAgain;
+    private final Learner learner = new Learner();
+    private Lead lead = new Lead();
+    /** From the screen showing something to our lines being drawn for it, in milliseconds, smoothed. */
+    private double delay;
+    /** Rings around all balls show at first that they were found, and then only get in the way. */
+    long ringsUntil;
+    /** Where our other windows lie. */
+    private volatile int[][] spots = new int[2][];
 
-    private void lookAgain() {
-        if (!live || lines == null || reader == null) return;
-        if (screen != null && !screen.fresh()) {
-            // Nothing on the screen has changed.
-            main.postDelayed(liveTick, 16);
+    /** With the screen shared every picture comes by itself; otherwise they are asked for one by one. */
+    private void watch(LiveReader by, int gw, int gh) {
+        if (!live || lines == null || by != reader) return;
+        if (screen == null) {
+            main.postDelayed(liveTick, 30);
             return;
         }
-        Consumer<int[]> then = px -> {
-            if (!live || lines == null) return;
-            if (px == null) main.postDelayed(liveTick, 600);
-            else follow(px, true);
-        };
-        if (screen == null) grab(then);
-        else grabShared(w, h, px -> {
-            if (px == null && live) grab(then);
-            else then.accept(px);
+        screen.follow(gw, gh, new Screen.Eye() {
+            @Override
+            public int[] buffer(int size) {
+                synchronized (by) {
+                    return by.buffer(size);
+                }
+            }
+
+            @Override
+            public void see(int[] px, long at) {
+                if (px.length == gw * gh) look(by, px, gw, gh, true, at);
+            }
         });
     }
 
-    private void follow(int[] px, boolean drawnOver) {
-        int gw = w, gh = h;
-        LinesView over = lines;
+    private void lookAgain() {
+        if (!live || lines == null || reader == null) return;
         LiveReader by = reader;
-        int[][] windows = {place(pad), place(menu)};
-        worker.execute(() -> {
-            LiveReader.Reading r = null;
-            try {
-                boolean[] covered = drawnOver ? over.covered(gw, gh) : null;
-                if (covered != null) for (int[] p : windows) cover(covered, p, gw, gh);
-                r = by.read(px, gw, gh, covered, LinesView.MASK_SCALE);
-            } catch (RuntimeException e) {
-                // One odd picture must not end everything; the next may go well.
-                android.util.Log.e("AimLine", "live", e);
+        if (screen != null) {
+            watch(by, w, h);
+            return;
+        }
+        grab(px -> {
+            if (!live || lines == null || by != reader) return;
+            if (px == null) {
+                main.postDelayed(liveTick, 600);
+                return;
             }
-            LiveReader.Reading seen = r;
-            main.post(() -> {
-                if (!live || lines == null || by != reader) return;
-                if (seen != null) showLive(seen, gw, gh);
-                main.postDelayed(liveTick, screen != null ? 4 : 30);
+            int gw = w, gh = h;
+            long at = SystemClock.uptimeMillis();
+            worker.execute(() -> {
+                look(by, px, gw, gh, true, at);
+                main.postDelayed(liveTick, 30);
             });
+        });
+    }
+
+    /** Reads a picture and works out the lines for it; on any thread but the main one. */
+    private void look(LiveReader by, int[] px, int gw, int gh, boolean drawnOver, long at) {
+        LinesView over = lines;
+        if (over == null || by != reader) return;
+        LiveReader.Reading r;
+        Model m = new Model();
+        List<Sim.Track> way = null;
+        try {
+            synchronized (by) {
+                boolean[] covered = drawnOver ? over.covered(gw, gh, at) : null;
+                if (covered != null) for (int[] p : spots) cover(covered, p, gw, gh);
+                r = by.read(px, gw, gh, covered, LinesView.MASK_SCALE, at);
+            }
+            Detector d = r.seen;
+            // Without a cue in sight a line would point anywhere.
+            if (d != null && !r.moving && d.cueFound && d.aim != null) {
+                m.copy(model);
+                m.apply(d, gw, gh);
+                m.power = r.veiled ? model.power : r.power > 0.02 ? (float) r.power : restPower;
+                if (r.spin != null) m.spin((float) r.spin[0], (float) r.spin[1]);
+                double read = Math.atan2(d.aim[1], d.aim[0]);
+                double a = screen == null || r.veiled ? read : lead.next(read, at, SystemClock.uptimeMillis() + 20);
+                if (a != read) m.aim(a, gw, gh);
+                way = m.shot(gw, gh).get();
+            }
+        } catch (RuntimeException e) {
+            // One odd picture must not end everything; the next may go well.
+            android.util.Log.e("AimLine", "live", e);
+            return;
+        }
+        List<Sim.Track> tracks = way;
+        main.post(() -> {
+            if (!live || lines == null || by != reader) return;
+            lastPicture = px;
+            lastW = gw;
+            lastH = gh;
+            spots = new int[][] {place(pad), place(menu)};
+            showLive(r, tracks == null ? null : m, tracks);
+            delay = delay == 0 ? SystemClock.uptimeMillis() - at : 0.9 * delay + 0.1 * (SystemClock.uptimeMillis() - at);
+            if (r.played != null && screen != null) worker.execute(() -> learnFrom(r));
+        });
+    }
+
+    /** Every shot played by hand shows how this game's balls run, and how its spin works. */
+    private void learnFrom(LiveReader.Reading r) {
+        learner.add(r.before, r.played[0], r.played[1], r.played[2], r.played[3], r.after);
+        com.qaseda.engine.Planner.Scene game = model.game();
+        learner.fit(game, 250);
+        main.post(() -> {
+            if (!live || lines == null) return;
+            model.learn(game);
+            model.spinScale = (float) game.spin;
+            model.save(prefs);
         });
     }
 
@@ -509,27 +589,27 @@ public class OverlayService extends Service {
         }
     }
 
-    private void showLive(LiveReader.Reading r, int gw, int gh) {
-        Detector d = r.seen;
-        // Without a cue in sight a line would point anywhere.
-        if (d == null || r.moving || !d.cueFound || d.aim == null) {
+    private void showLive(LiveReader.Reading r, Model m, List<Sim.Track> way) {
+        if (m == null) {
             lines.setFaded(true);
             return;
         }
-        model.apply(d, gw, gh);
-        float power = r.power > 0.02 ? (float) r.power : restPower;
-        if (Math.abs(power - model.power) > 0.004f || r.spin != null) {
-            model.power = power;
-            if (r.spin != null) model.spin((float) r.spin[0], (float) r.spin[1]);
-            pad.invalidate();
-        }
-        double[][] marks = new double[d.balls.size()][];
+        boolean other = m.power != model.power || m.spinX != model.spinX || m.spinY != model.spinY;
+        // Drawing the same again would only be seen as a change in the next picture.
+        boolean same = !other && !lines.faded() && m.looksLike(model);
+        model.follow(m);
+        if (other) pad.invalidate();
+        lines.keepOff(r.over);
+        Detector d = r.seen;
+        boolean rings = SystemClock.uptimeMillis() < ringsUntil;
+        if (same && lines.marked() == rings) return;
+        double[][] marks = new double[rings ? d.balls.size() : 0][];
         for (int i = 0; i < marks.length; i++) {
             marks[i] = new double[] {d.balls.get(i).x, d.balls.get(i).y, i < r.kinds.length ? r.kinds[i] : LinesView.BALL};
         }
         lines.mark(marks, d.radius);
+        lines.present(m, way);
         lines.setFaded(false);
-        lines.changed();
     }
 
     private void askForScreen() {
@@ -1144,7 +1224,7 @@ public class OverlayService extends Service {
 
     private void refresh() {
         Ui ui = new Ui(this);
-        liveItem.setText(live ? R.string.live_off : R.string.live);
+        liveItem.setText(live ? getString(R.string.live_off) + (delay > 0 ? " · " + Math.round(delay) + " ms" : "") : getString(R.string.live));
         liveItem.setBackground(live ? ui.pressable(Ui.BLUE, Ui.BLUE_2, 12, 0) : ui.pressable(Ui.FIELD, Ui.FIELD, 12, Ui.LINE));
         lockItem.show(model.locked);
         tableItem.show(model.table);

@@ -73,6 +73,11 @@ public final class RealGame {
         v.invalidate();
     }
 
+    /** A finger on the game's own view. */
+    public void touch(int action, double x, double y) {
+        v.onTouchEvent(android.view.MotionEvent.obtain(0, 0, action, (float) x, (float) y, 0));
+    }
+
     public boolean over() {
         return v.state == GameView.State.OVER;
     }

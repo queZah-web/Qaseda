@@ -17,9 +17,9 @@ public final class Learner {
     }
 
     private static final int KEEP = 10;
-    /** Speed, curve, cushion across and along, ball, spin: how far each usually strays, and its limits. */
-    private static final double[] SPREAD = {0.35, 0.35, 0.2, 0.15, 0.06, 0.6};
-    private static final double[] LOW = {0.5, 0.4, 0.55, 0.6, 0.85, 0}, HIGH = {10, 2.5, 1.25, 1, 1.04, 2};
+    /** Speed, curve, cushion across and along, ball, spin, side spin: how far each usually strays, and its limits. */
+    private static final double[] SPREAD = {0.35, 0.35, 0.2, 0.15, 0.06, 0.6, 0.5};
+    private static final double[] LOW = {0.5, 0.4, 0.55, 0.6, 0.85, 0, 0.2}, HIGH = {10, 2.5, 1.25, 1, 1.04, 2, 2.5};
 
     private final List<Lesson> lessons = new ArrayList<>();
     /** What was believed before the first lesson. */
@@ -61,7 +61,7 @@ public final class Learner {
     public void fit(Planner.Scene s, int budgetMs) {
         if (lessons.isEmpty()) return;
         long deadline = System.nanoTime() + budgetMs * 1000000L;
-        double[] at = {s.maxSpeed, s.curve, s.physics.rail, s.physics.along, s.physics.ball, s.spin};
+        double[] at = {s.maxSpeed, s.curve, s.physics.rail, s.physics.along, s.physics.ball, s.spin, s.physics.side};
         if (first == null) first = at.clone();
         double best = misfit(at);
         boolean spun = false;
@@ -76,11 +76,27 @@ public final class Learner {
                 at = t;
             }
         }
+        // So does how spin works: what is a little off may fit worse than what is far off.
+        for (int i = 0; spun && i <= 10; i++) {
+            for (double side : new double[] {0.25, 0.5, 0.75, 1, 1.5}) {
+                for (double hard = -0.1; hard < 0.15 && System.nanoTime() < deadline; hard += 0.1) {
+                    double[] t = at.clone();
+                    t[0] *= Math.exp(hard);
+                    t[5] = 0.2 * i;
+                    t[6] = side;
+                    double m = misfit(t);
+                    if (m < best) {
+                        best = m;
+                        at = t;
+                    }
+                }
+            }
+        }
         for (double step = 0.16; step > 0.008; step /= 2) {
             for (int round = 0; round < 2; round++) {
                 boolean better = false;
                 for (int k = 0; k < at.length; k++) {
-                    if (k == 5 && !spun) continue;
+                    if (k >= 5 && !spun) continue;
                     for (int way = -1; way <= 1; way += 2) {
                         if (System.nanoTime() > deadline) break;
                         double[] t = at.clone();
@@ -110,6 +126,7 @@ public final class Learner {
         p.rail = at[2];
         p.along = at[3];
         p.ball = at[4];
+        p.side = at[6];
         return p;
     }
 

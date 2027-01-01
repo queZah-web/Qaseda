@@ -46,6 +46,7 @@ final class LinesView extends View {
         List<Sim.Track> tracks;
         double[][] found;
         float r, ring;
+        double[] off;
         long until;
     }
 
@@ -80,6 +81,32 @@ final class LinesView extends View {
         invalidate();
     }
 
+    private double[] off;
+
+    /** Draws nothing within this circle {x, y, radius}; null for anywhere. */
+    void keepOff(double[] circle) {
+        if (circle == off) return;
+        off = circle;
+        invalidate();
+    }
+
+    /** Shows lines already worked out, in the very next frame and without gliding. */
+    void present(Model m, List<Sim.Track> way) {
+        shown.ease(target, 1);
+        shown.follow(m);
+        tracks = way;
+        invalidate();
+    }
+
+    boolean faded() {
+        return faded;
+    }
+
+    /** Whether any balls are ringed. */
+    boolean marked() {
+        return found != null && found.length > 0;
+    }
+
     void fadeIn() {
         faded = false;
         fadedSince = 0;
@@ -94,7 +121,7 @@ final class LinesView extends View {
         fadedSince = out ? SystemClock.uptimeMillis() : 0;
         // Lines for a new position appear where they belong instead of gliding in from the old one.
         if (!out) shown.ease(target, 1);
-        animate().alpha(out ? 0 : 1).setDuration(out ? 90 : 140).start();
+        animate().alpha(out ? 0 : 1).setDuration(out ? 90 : 60).start();
     }
 
     void close() {
@@ -161,6 +188,7 @@ final class LinesView extends View {
         f.tracks = tracks;
         f.found = found;
         f.r = shown.radius(w, h);
+        f.off = off;
         f.ring = ring;
         remember(f);
         draw(canvas, f, paint, path, 0);
@@ -180,12 +208,19 @@ final class LinesView extends View {
 
     /** For each block of {@link #MASK_SCALE} pixels, whether anything was drawn there lately. Any thread. */
     boolean[] covered(int w, int h) {
+        return covered(w, h, SystemClock.uptimeMillis() - LINGER_MS);
+    }
+
+    /** As above, for a picture of the screen as it was at the given time or later. */
+    boolean[] covered(int w, int h, long at) {
         List<Frame> all;
         long now = SystemClock.uptimeMillis(), since = fadedSince;
         if (since > 0 && now - since > 90 + LINGER_MS) return new boolean[((w + MASK_SCALE - 1) / MASK_SCALE) * ((h + MASK_SCALE - 1) / MASK_SCALE)];
         synchronized (frames) {
             while (frames.size() > 1 && frames.peekFirst().until < now) frames.removeFirst();
             all = new ArrayList<>(frames);
+            // A frame stays on the screen for a moment after the next one is drawn.
+            all.removeIf(f -> f.until != Long.MAX_VALUE && f.until - LINGER_MS + 70 < at);
         }
         int cw = (w + MASK_SCALE - 1) / MASK_SCALE, ch = (h + MASK_SCALE - 1) / MASK_SCALE;
         Bitmap b = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888);
@@ -217,6 +252,12 @@ final class LinesView extends View {
                 canvas.drawCircle((float) b[0], (float) b[1], f.ring, paint);
             }
         }
+        canvas.save();
+        if (f.off != null) {
+            path.rewind();
+            path.addCircle((float) f.off[0], (float) f.off[1], (float) f.off[2], Path.Direction.CW);
+            canvas.clipOutPath(path);
+        }
         // Cue ball last, so its path stays on top.
         for (int i = f.tracks.size() - 1; i >= 0; i--) {
             Sim.Track t = f.tracks.get(i);
@@ -224,6 +265,7 @@ final class LinesView extends View {
             way(canvas, t, f.r, paint, path, wider);
         }
         ghost(canvas, f, paint, wider);
+        canvas.restore();
     }
 
     /** A ball's path from its edge to where it stops. */

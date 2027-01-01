@@ -483,12 +483,13 @@ final class Taught {
         return stick[shade(p)] && !(inside(x, y) && alike(p, near((int) x, (int) y)));
     }
 
-    /** The direction from the cue ball in which the cue lies, or NaN. */
-    double stick(int[] px, double[] c) {
+    /** The direction from the cue ball in which the cue lies, or NaN. Looks only near the hint unless that is NaN. */
+    double stick(int[] px, double[] c, double hint) {
         int steps = 1440, best = -1;
         double[] length = new double[steps];
         for (int i = 0; i < steps; i++) {
             double a = 2 * Math.PI * i / steps, dx = Math.cos(a), dy = Math.sin(a);
+            if (Math.abs(Math.sin(a - hint)) > 0.2) continue;
             int misses = 0;
             for (double t = 1.3; t < 30 && misses < 25; t += 0.15) {
                 double x = c[0] + t * radius * dx, y = c[1] + t * radius * dy, side = 1.05 * radius;

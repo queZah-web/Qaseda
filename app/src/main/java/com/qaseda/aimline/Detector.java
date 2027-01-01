@@ -64,15 +64,34 @@ final class Detector {
     }
 
     /** Another picture of the same balls lying still: only where the cue points is looked for. */
-    static Detector again(int[] px, Detector last) {
+    static Detector again(int[] px, Detector last, double[] aim) {
         Detector d = new Detector(px, last.w, last.h, last.left, last.top, last.left + last.cw, last.top + last.ch, last.guideIsWhite);
         d.taught = last.taught;
         d.cloth = last.cloth;
         d.radius = last.radius;
         d.balls.addAll(last.balls);
         d.cueFound = last.cueFound;
-        if (d.cueFound) d.findAim(d.balls.get(0));
+        if (!d.cueFound) return d;
+        // The cue is seldom far from where it was a picture ago.
+        if (aim != null) {
+            d.hint = Math.atan2(-aim[1], -aim[0]);
+            d.findAim(d.balls.get(0));
+            if (d.stickSeen) return d;
+            d.hint = Double.NaN;
+            d.aim = null;
+        }
+        d.findAim(d.balls.get(0));
         return d;
+    }
+
+    /** Where the stick is to be expected, as seen from the cue ball, or NaN. */
+    private double hint = Double.NaN;
+    private boolean stickSeen;
+
+    private boolean expected(double a) {
+        if (Double.isNaN(hint)) return true;
+        // Also the opposite way, to tell a stick from a line that passes through.
+        return Math.abs(Math.sin(a - hint)) < 0.2;
     }
 
     int cloth() {
@@ -208,7 +227,7 @@ final class Detector {
     /** How far from the ball the cue that points at it ends, in ball radii; 50 if none does. */
     private double stickGap(Ball b) {
         boolean learned = taught != null && taught.knowsStick();
-        double a = learned ? taught.stick(px, new double[] {b.x, b.y}) : Double.NaN;
+        double a = learned ? taught.stick(px, new double[] {b.x, b.y}, Double.NaN) : Double.NaN;
         learned &= !Double.isNaN(a);
         if (!learned) a = findStick(b);
         if (Double.isNaN(a)) return 50;
@@ -440,8 +459,11 @@ final class Detector {
     }
 
     private void findAim(Ball cue) {
-        double stick = taught != null && taught.knowsStick() ? taught.stick(px, new double[] {cue.x, cue.y}) : Double.NaN;
+        double stick = taught != null && taught.knowsStick() ? taught.stick(px, new double[] {cue.x, cue.y}, hint) : Double.NaN;
         if (Double.isNaN(stick)) stick = findStick(cue);
+        stickSeen = !Double.isNaN(stick);
+        // Another look all around follows.
+        if (!stickSeen && !Double.isNaN(hint)) return;
         if (Double.isNaN(stick)) {
             findWhite(cue, 0, Math.PI, false);
             // The thicker of two opposite white strokes is the cue itself, or the gap to its tip; one
@@ -535,6 +557,7 @@ final class Detector {
         int[] runs = new int[steps];
         for (int i = 0; i < steps; i++) {
             double a = 2 * Math.PI * i / steps, dx = Math.cos(a), dy = Math.sin(a);
+            if (!expected(a)) continue;
             int run = 0, longest = 0;
             for (double t = 1.2; t <= 22; t += 0.15) {
                 // All of a cue's width, as a drawn line can be this colour too.

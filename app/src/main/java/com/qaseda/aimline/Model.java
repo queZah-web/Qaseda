@@ -29,7 +29,7 @@ final class Model {
     float maxSpeed = 3.2f;
     float spinX, spinY;
     /** The rest of the game's physics as learned, see {@link Planner.Scene}. */
-    float curve = 1, rail = 1, along = 1, bounce = 1;
+    float curve = 1, rail = 1, along = 1, bounce = 1, side = 1;
     /** Where the user showed the places of our balls and the other player's: left, top, right, bottom; null if not shown. */
     float[] ours, theirs;
     /** What each way of breaking has brought, see {@link Breaks}. */
@@ -107,6 +107,7 @@ final class Model {
         curve = p.getFloat("curve", curve);
         rail = p.getFloat("rail", rail);
         along = p.getFloat("along", along);
+        side = p.getFloat("side", side);
         bounce = p.getFloat("bounce", bounce);
         breaks = p.getString("breaks", breaks);
         ours = box(p.getString("ours", null));
@@ -139,7 +140,7 @@ final class Model {
         }
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
-                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("bounce", bounce)
+                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("side", side).putFloat("bounce", bounce)
                 .putString("breaks", breaks).putString("ours", text(ours)).putString("theirs", text(theirs)).putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
@@ -240,6 +241,7 @@ final class Model {
         curve = m.curve;
         rail = m.rail;
         along = m.along;
+        side = m.side;
         bounce = m.bounce;
         breaks = m.breaks;
         ours = m.ours;
@@ -283,10 +285,39 @@ final class Model {
         curve = to.curve;
         rail = to.rail;
         along = to.along;
+        side = to.side;
+        spinScale = to.spinScale;
         bounce = to.bounce;
         table = to.table;
         locked = to.locked;
         return done;
+    }
+
+    /** Takes over what changes from one picture to the next, and nothing else. */
+    void follow(Model m) {
+        for (int i = 0; i < COUNT; i++) {
+            if (i != CUE && i != AIM && (i < FIRST_BALL || i >= FIRST_BALL + MAX_BALLS)) continue;
+            set(i, m.x[i], m.y[i]);
+            color[i] = m.color[i];
+        }
+        balls = m.balls;
+        ball = m.ball;
+        black = m.black;
+        power = m.power;
+        spinX = m.spinX;
+        spinY = m.spinY;
+    }
+
+    /** Points the cue this way. */
+    void aim(double angle, int w, int h) {
+        move(AIM, x[CUE] + (float) Math.cos(angle) * 0.15f * h / w, y[CUE] + (float) Math.sin(angle) * 0.15f);
+    }
+
+    /** Whether cue, aim and balls lie exactly alike in both. */
+    boolean looksLike(Model m) {
+        if (balls != m.balls || x[AIM] != m.x[AIM] || y[AIM] != m.y[AIM]) return false;
+        for (int i = 0; i <= balls; i++) if (x[slot(i)] != m.x[slot(i)] || y[slot(i)] != m.y[slot(i)]) return false;
+        return true;
     }
 
     private static float mix(float a, float b, float k) {
@@ -299,7 +330,7 @@ final class Model {
         for (int i = 0; i <= balls; i++) at[i] = new double[] {x[slot(i)] * w, y[slot(i)] * h};
         double dx = (x[AIM] - x[CUE]) * w, dy = (y[AIM] - y[CUE]) * h;
         double l = left() * w, t = top() * h, r = right() * w, b = bottom() * h;
-        double radius = radius(w, h), speed = game().speed(power), sx = spinX, sy = spinY;
+        double radius = radius(w, h), speed = game().speed(power), sx = spinX * spinScale, sy = spinY * spinScale;
         Sim.Physics physics = game().physics;
         if (speed <= 0) return Collections::emptyList;
         if (upright(w, h)) {
@@ -428,6 +459,7 @@ final class Model {
         s.spin = spinScale;
         s.physics.rail = rail;
         s.physics.along = along;
+        s.physics.side = side;
         s.physics.ball = bounce;
         return s;
     }
@@ -438,6 +470,7 @@ final class Model {
         curve = (float) game.curve;
         rail = (float) game.physics.rail;
         along = (float) game.physics.along;
+        side = (float) game.physics.side;
         bounce = (float) game.physics.ball;
     }
 

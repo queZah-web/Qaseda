@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import com.qaseda.billiards.RealGame;
+import com.qaseda.engine.Sim;
 
 import org.junit.After;
 import org.junit.Before;
@@ -29,6 +30,7 @@ import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowSettings;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -312,6 +314,71 @@ public class WholeAppTest {
         assertEquals(15, service.model.balls);
     }
 
+    /** Where the cue ball's drawn path bends and ends. */
+    private double[] drawnEnd() {
+        List<Sim.Track> t = lines().tracks();
+        return t.isEmpty() || t.get(0).ball != 0 ? null : t.get(0).end();
+    }
+
+    /** With spin set and nothing touched, the lines must not stir, neither beside nor within the spin popup. */
+    @Test public void linesRestWhileTheGameRests() throws Exception {
+        drawnOver = true;
+        press(R.string.live);
+        service.startLiveAsShared();
+        lines().layout(0, 0, W, H);
+        waitFor(() -> service.model.balls == 15 && looks > 3, 20);
+        double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+        java.util.Random r = new java.util.Random(3);
+        double worst = 0;
+        int hidden = 0, all = 0;
+        for (int round = 0; round < 6; round++) {
+            boolean popup = round % 2 == 1;
+            touchGame(MotionEvent.ACTION_DOWN, ox + k * 1100, oy + k * 400);
+            touchGame(MotionEvent.ACTION_MOVE, ox + k * (600 + 600 * r.nextDouble()), oy + k * (300 + 300 * r.nextDouble()));
+            touchGame(MotionEvent.ACTION_UP, ox + k * 900, oy + k * 400);
+            double sx = 1.2 * r.nextDouble() - 0.6, sy = 1.2 * r.nextDouble() - 0.6;
+            waitFor(() -> false, 2);
+            if (popup) {
+                touchGame(MotionEvent.ACTION_DOWN, ox + k * 1783, oy + k * 84);
+                touchGame(MotionEvent.ACTION_UP, ox + k * 1783, oy + k * 84);
+                touchGame(MotionEvent.ACTION_DOWN, ox + k * (936 + 150 * sx), oy + k * (440 - 150 * sy));
+                touchGame(MotionEvent.ACTION_UP, ox + k * (936 + 150 * sx), oy + k * (440 - 150 * sy));
+            } else {
+                game.spin(sx, sy);
+            }
+            waitFor(() -> false, 2);
+            double[] first = null;
+            double stir = 0;
+            for (int i = 0; i < 60; i++) {
+                game.tick();
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32));
+                Thread.sleep(2);
+                double[] e = drawnEnd();
+                all++;
+                if (e == null || lines().getAlpha() < 0.5) {
+                    hidden++;
+                    continue;
+                }
+                if (first == null) first = e;
+                stir = Math.max(stir, Math.hypot(e[0] - first[0], e[1] - first[1]));
+            }
+            System.out.printf("rest: popup %s, spin %.2f %.2f read %.2f %.2f, off %.3f, stirs %.1f px%n", popup, sx, sy,
+                    service.model.spinX, service.model.spinY, Math.toDegrees(Math.sin(drawnAngle() - game.angle())), stir);
+            if (popup) {
+                shot("live-popup");
+                touchGame(MotionEvent.ACTION_DOWN, ox + k * 500, oy + k * 700);
+                touchGame(MotionEvent.ACTION_UP, ox + k * 500, oy + k * 700);
+            }
+            worst = Math.max(worst, stir);
+            // The first popup's size is only learned once it closes.
+            assertEquals(sx, service.model.spinX, round == 1 ? 0.15 : 0.06);
+            assertEquals(sy, service.model.spinY, round == 1 ? 0.15 : 0.06);
+        }
+        System.out.printf("rest: worst %.1f px, hidden %d/%d%n", worst, hidden, all);
+        assertTrue("stirs " + worst, worst < 0.5);
+        assertTrue("hidden " + hidden, hidden < 0.05 * all);
+    }
+
     private void shot(String name) throws Exception {
         Bitmap b = Bitmap.createBitmap(pixels(), W, H, Bitmap.Config.ARGB_8888);
         try (java.io.FileOutputStream out = new java.io.FileOutputStream("build/preview-" + name + ".png")) {
@@ -324,6 +391,7 @@ public class WholeAppTest {
         service.startLiveAsShared();
         waitFor(() -> service.model.balls == 15 && looks > 3, 20);
         assertEquals(15, service.model.balls);
+        service.ringsUntil = Long.MAX_VALUE;
         int before = looks;
         waitFor(() -> looks > before + 3, 20);
         assertTrue("keeps looking", looks > before + 3);

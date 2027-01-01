@@ -20,6 +20,13 @@ final class LiveReader {
         double power = -1;
         /** Where the dot on the spin ball is, each -1..1 with up as positive, or null. */
         double[] spin;
+        /** Whether something lies over the table, such as the spin control. */
+        boolean veiled;
+        /** The spin ball lying over the table, {x, y, radius}, or null. */
+        double[] over;
+        /** Once the balls rest after a shot: how they lay, {angle, power, side, top}, and how they lie. */
+        com.qaseda.engine.Planner.Scene before, after;
+        double[] played;
     }
 
     private static final int STEPS = 96;
@@ -41,47 +48,95 @@ final class LiveReader {
         rest = new double[bars.size()][][];
     }
 
+    /** A picture this size to fill and read next; not the one still needed for comparing. */
+    int[] buffer(int size) {
+        for (int i = 0; i < 2; i++) {
+            if (buffers[i] == null || buffers[i].length != size) buffers[i] = new int[size];
+            if (buffers[i] != clean) return buffers[i];
+        }
+        return new int[size];
+    }
+
     /**
      * Reads a picture, which is changed in the process. Covered tells for every block of scale by scale
-     * pixels whether we have drawn there; null if nothing was.
+     * pixels whether we have drawn there; null if nothing was. At is when it was taken, in milliseconds.
      */
-    Reading read(int[] px, int pw, int ph, boolean[] covered, int scale) {
+    Reading read(int[] px, int pw, int ph, boolean[] covered, int scale, long at) {
         if (clean == null || pw != w || ph != h) {
             w = pw;
             h = ph;
             clean = null;
             last = null;
+            popupAt = null;
+            held = null;
             Arrays.fill(rest, null);
         }
-        boolean[] still = last == null ? null : still(px, covered, scale);
-        uncover(px, covered, scale);
         Reading r = new Reading();
+        if (last != null && !moving && veiled(px, covered, scale)) {
+            if (veiledSince == 0) veiledSince = at;
+            double[] dot = popup(px);
+            if (dot != null) {
+                popupSpin = steady(popupSpin, new double[] {dot[0] * popupScale, dot[1] * popupScale});
+                popupRaw = Math.hypot(dot[0], dot[1]);
+                veiledSince = at;
+            }
+            if (at - veiledSince < 6000) {
+                // Something lies over the table, such as the spin control: the balls wait beneath it.
+                r.seen = last;
+                r.kinds = kinds;
+                r.spin = popupSpin;
+                r.veiled = true;
+                r.over = popupBall;
+                return r;
+            }
+            // It stays, so this is how the table looks now.
+            last = null;
+            held = null;
+        }
+        veiledSince = 0;
+        boolean[] still = last == null ? null : still(px, covered, scale);
         boolean allStill = still != null;
         if (still != null) for (boolean s : still) allStill &= s;
+        boolean same = allStill && !moving && lastAim != null && unchanged(px, covered, scale);
+        uncover(px, covered, scale);
         Detector d;
-        if (allStill) {
-            d = Detector.again(px, last);
+        if (same) {
+            d = last;
+        } else if (allStill) {
+            d = Detector.again(px, last, lastAim);
         } else {
             Layout l = model.players(px, w, h);
             d = model.detect(px, w, h, l.turn != Layout.UNKNOWN);
             if (last != null) keepHidden(px, d, still);
+            // Balls do not come out of nothing: words lie over the table, and are soon gone.
+            if (last != null && !moving && last.cueFound && d.balls.size() > last.balls.size()) {
+                if (strangeSince == 0) strangeSince = at;
+                if (at - strangeSince < 4000) {
+                    r.seen = last;
+                    r.kinds = kinds;
+                    r.spin = spin != null ? spin : popupSpin;
+                    r.veiled = true;
+                    return r;
+                }
+            }
+            strangeSince = 0;
             kinds = kinds(d, model.scene(d, l, px, w, h));
         }
+        boolean rolled = moving;
         moving = last != null && !allStill && moved(last, d);
         // Balls that lie still are not to tremble with every reading.
         if (last != null && !allStill && !moving) settle(last, d);
-        if (d.aim != null && lastAim != null && !moving) {
+        if (d.aim != null && lastAim != null && !moving && !same) {
             double turn = Math.abs(d.aim[0] * lastAim[1] - d.aim[1] * lastAim[0]);
-            if (turn < 0.0012 && d.aim[0] * lastAim[0] + d.aim[1] * lastAim[1] > 0) {
-                double x = 0.7 * lastAim[0] + 0.3 * d.aim[0], y = 0.7 * lastAim[1] + 0.3 * d.aim[1], n = Math.hypot(x, y);
-                d.aim = new double[] {x / n, y / n};
-            }
+            if (turn < 0.0004 && d.aim[0] * lastAim[0] + d.aim[1] * lastAim[1] > 0) d.aim = lastAim;
         }
         // The game's own line may be just what ours covers: then it still points the same way.
         if (d.aim == null && !moving && lastAim != null && covered != null) d.aim = lastAim;
         lastAim = moving ? null : d.aim;
         last = d.balls.isEmpty() ? null : d;
         clean = px;
+        if (moving || d.aim == null || last == null) held = null;
+        else if (!same) hold(px, covered, scale);
         r.seen = last;
         r.moving = moving;
         r.kinds = kinds;
@@ -92,8 +147,147 @@ final class LiveReader {
         }
         if (spinAt == null && !searched) findSpin(px);
         searched = true;
-        if (spinAt != null) r.spin = readSpin(px, spinAt[0], spinAt[1]);
+        if (spinAt != null) {
+            double[] dot = readSpin(px, spinAt[0], spinAt[1], (int) (0.06 * w));
+            if (dot != null) {
+                spin = steady(spin, dot);
+                // Both show the same spin, so the small ball tells how far the big one's dot can go.
+                double size = Math.hypot(dot[0], dot[1]);
+                if (popupSpin != null && popupRaw > 0.3 && popupRaw < 0.97 && size > 0.2 && size < 0.97) {
+                    popupScale = Math.max(0.6, Math.min(1.4, size / popupRaw));
+                }
+                popupSpin = null;
+            }
+            r.spin = dot == null ? null : spin;
+        }
+        // Without a dot beside the table, what was set in the popup holds for one shot.
+        if (r.spin == null && popupSpin != null) {
+            if (moving) popupSpin = new double[2];
+            r.spin = popupSpin;
+        }
+        learn(r, rolled, at);
         return r;
+    }
+
+    private final int[][] buffers = new int[2][];
+    private double[] spin, popupSpin;
+    private int[] popupAt;
+    private double[] popupBall, disc;
+    private long veiledSince, strangeSince;
+    private double popupScale = 1, popupRaw;
+
+    /** The same value as before unless the dot has really moved. */
+    private static double[] steady(double[] was, double[] now) {
+        return was != null && Math.hypot(was[0] - now[0], was[1] - now[1]) < 0.008 ? was : now;
+    }
+
+    /** Whether much of the table looks different all at once: more than any cue or rolling balls could hide. */
+    private boolean veiled(int[] px, boolean[] covered, int scale) {
+        int l = (int) (model.left() * w), t = (int) (model.top() * h), r = (int) (model.right() * w), b = (int) (model.bottom() * h);
+        int cw = (w + scale - 1) / scale, all = 0, changed = 0, step = Math.max(4, (r - l) / 60);
+        for (int y = t + step / 2; y < b; y += step) {
+            for (int x = l + step / 2; x < r; x += step) {
+                if (x < 0 || y < 0 || x >= w || y >= h || covered != null && covered[y / scale * cw + x / scale]) continue;
+                all++;
+                if (differ(px[y * w + x], clean[y * w + x]) > 45) changed++;
+            }
+        }
+        return changed > 0.1 * all;
+    }
+
+    /** The dot on a big spin ball lying over the table, or null. */
+    private double[] popup(int[] px) {
+        int reach = (int) (0.15 * w);
+        double[] dot = popupAt == null ? null : readSpin(px, popupAt[0], popupAt[1], reach);
+        if (dot != null) return dot;
+        popupAt = null;
+        popupBall = null;
+        int step = w / 40, tries = 0;
+        for (int y = step; y < h; y += step) {
+            for (int x = step; x < w; x += step) {
+                if (!pale(px, x, y) || !pale(px, x + step / 2, y + step / 2) || ++tries > 25) continue;
+                // To the middle of whatever is pale here.
+                long sx = 0, sy = 0;
+                int n = 0;
+                for (int v = -2 * reach; v <= 2 * reach; v += 6) {
+                    for (int u = -2 * reach; u <= 2 * reach; u += 6) {
+                        if (!pale(px, x + u, y + v)) continue;
+                        sx += u;
+                        sy += v;
+                        n++;
+                    }
+                }
+                int cx = x + (int) (sx / n), cy = y + (int) (sy / n);
+                dot = readSpin(px, cx, cy, reach);
+                if (dot == null) continue;
+                popupAt = new int[] {cx, cy};
+                popupBall = disc;
+                return dot;
+            }
+        }
+        return null;
+    }
+
+    /** Places around the cue and the game's own line, {x, y}, and what was to be seen there when the aim was read. */
+    private int[] heldAt, held;
+
+    private void hold(int[] px, boolean[] covered, int scale) {
+        Detector.Ball c = last.balls.get(0);
+        int cw = (w + scale - 1) / scale, n = 0;
+        int[] where = new int[2 * 110 * 25], value = new int[where.length];
+        for (int way = -1; way <= 1; way += 2) {
+            for (int i = 0; i < 110; i++) {
+                double t = way * (1.5 + 0.15 * i) * c.r;
+                for (int o = -12; o <= 12; o++) {
+                    double s = 0.1 * o * c.r;
+                    int x = (int) Math.round(c.x + t * lastAim[0] - s * lastAim[1]), y = (int) Math.round(c.y + t * lastAim[1] + s * lastAim[0]);
+                    if (x < 0 || y < 0 || x >= w || y >= h || covered != null && covered[y / scale * cw + x / scale]) continue;
+                    where[n] = y * w + x;
+                    value[n++] = px[y * w + x];
+                }
+            }
+        }
+        heldAt = Arrays.copyOf(where, n);
+        held = Arrays.copyOf(value, n);
+    }
+
+    /** Whether nothing around the cue has changed since the aim was last read. What we cover says nothing. */
+    private boolean unchanged(int[] px, boolean[] covered, int scale) {
+        if (held == null) return false;
+        int cw = (w + scale - 1) / scale, seen = 0, changed = 0;
+        for (int i = 0; i < held.length; i++) {
+            int at = heldAt[i];
+            if (covered != null && covered[at / w / scale * cw + at % w / scale]) continue;
+            seen++;
+            if (differ(px[at], held[i]) > 36) changed++;
+        }
+        return seen > 0.25 * held.length && changed < 3;
+    }
+
+    private com.qaseda.engine.Planner.Scene before;
+    private double[] beforeSpin;
+    private double beforePower;
+    private long beforeAt;
+    private boolean shot;
+
+    /** Remembers how things lay when the power was let go, and compares once the balls lie still again. */
+    private void learn(Reading r, boolean rolled, long at) {
+        if (!moving && last != null && last.aim != null && r.power > 0.04 && (r.power >= beforePower || at - beforeAt > 200)) {
+            before = model.scene(last, w, h);
+            beforeSpin = r.spin == null ? new double[2] : r.spin;
+            beforePower = r.power;
+            beforeAt = at;
+        }
+        if (moving && !rolled) shot = before != null && at - beforeAt < 700;
+        if (moving || !rolled || last == null) return;
+        if (shot) {
+            r.before = before;
+            r.played = new double[] {Math.atan2(before.aim[1], before.aim[0]), beforePower, beforeSpin[0], beforeSpin[1]};
+            r.after = model.scene(last, w, h);
+        }
+        shot = false;
+        before = null;
+        beforePower = 0;
     }
 
     /** The whole scene at once, for the auto player, which looks only now and then. */
@@ -129,19 +323,28 @@ final class LiveReader {
         int cw = (w + scale - 1) / scale;
         double reach = last == null ? 0 : 1.08 * last.radius;
         double l = model.left() * w, t = model.top() * h, r = model.right() * w, b = model.bottom() * h;
+        int known = last == null ? 0 : last.balls.size(), close;
+        Detector.Ball[] around = new Detector.Ball[known];
+        boolean looks = model.looks != null && model.known(w, h);
         for (int by = 0; by * scale < h; by++) {
             for (int bx = 0; bx < cw; bx++) {
                 if (!covered[by * cw + bx]) continue;
+                // Only balls near this block matter to it.
+                close = 0;
+                for (int k = 0; k < known; k++) {
+                    Detector.Ball o = last.balls.get(k);
+                    if (Math.abs(o.x - bx * scale) < reach + scale && Math.abs(o.y - by * scale) < reach + scale) around[close++] = o;
+                }
                 for (int y = by * scale; y < Math.min(h, (by + 1) * scale); y++) {
                     for (int x = bx * scale; x < Math.min(w, (bx + 1) * scale); x++) {
                         int i = y * w + x;
                         boolean cloth = last != null && x > l && x < r && y > t && y < b;
-                        for (int k = 0; cloth && k < last.balls.size(); k++) {
-                            Detector.Ball o = last.balls.get(k);
+                        for (int k = 0; cloth && k < close; k++) {
+                            Detector.Ball o = around[k];
                             cloth = Math.abs(o.x - x) > reach || Math.abs(o.y - y) > reach || Math.hypot(o.x - x, o.y - y) > reach;
                         }
                         // On the bare cloth an old aiming line may have been, so that is not trusted.
-                        if (cloth) px[i] = 0xFF000000 | (model.looks != null && model.known(w, h) && model.looks.inside(x, y) ? model.looks.near(x, y) : last.cloth());
+                        if (cloth) px[i] = 0xFF000000 | (looks && model.looks.inside(x, y) ? model.looks.near(x, y) : last.cloth());
                         else if (clean != null) px[i] = clean[i];
                     }
                 }
@@ -286,7 +489,7 @@ final class LiveReader {
     /** Looks where the spin control was shown to be, then all around the table. */
     private void findSpin(int[] px) {
         int x = Math.round(model.x[Model.SPIN_OPEN] * w), y = Math.round(model.y[Model.SPIN_OPEN] * h);
-        if (readSpin(px, x, y) != null) {
+        if (readSpin(px, x, y, (int) (0.06 * w)) != null) {
             spinAt = new int[] {x, y};
             return;
         }
@@ -294,7 +497,7 @@ final class LiveReader {
         for (y = step; y < h && spinAt == null; y += step) {
             for (x = step; x < w; x += step) {
                 boolean table = x > model.left() * w && x < model.right() * w && y > model.top() * h && y < model.bottom() * h;
-                if (table || !pale(px, x, y) || readSpin(px, x, y) == null) continue;
+                if (table || !pale(px, x, y) || readSpin(px, x, y, (int) (0.06 * w)) == null) continue;
                 spinAt = new int[] {x, y};
                 break;
             }
@@ -302,8 +505,7 @@ final class LiveReader {
     }
 
     /** The dot on a white ball beside the table, if the game shows one where its spin control is. */
-    private double[] readSpin(int[] px, int cx, int cy) {
-        int reach = (int) (0.06 * w);
+    private double[] readSpin(int[] px, int cx, int cy, int reach) {
         // The ball's extent, from the rows and columns of white around the mark.
         int[] across = new int[2 * reach + 1], down = new int[2 * reach + 1];
         for (int y = -reach; y <= reach; y++) {
@@ -338,6 +540,7 @@ final class LiveReader {
         }
         // One dot on a white ball, and nothing else.
         if (white < 0.6 * all || n < 0.006 * all || n > 0.25 * all) return null;
+        disc = new double[] {mx, my, r};
         double x = sx / n / (0.7 * r), y = -sy / n / (0.7 * r), size = Math.hypot(x, y);
         if (size < 0.07) return new double[2];
         return new double[] {x / Math.max(1, size), y / Math.max(1, size)};
@@ -350,13 +553,13 @@ final class LiveReader {
     }
 
     private static int[] span(int[] count, int middle) {
-        int most = Arrays.stream(count).max().orElse(0), lo = -1, hi = -1;
-        if (most < 8) return null;
-        for (int i = 0; i < count.length; i++) {
-            if (count[i] < 0.2 * most) continue;
-            if (lo < 0) lo = i;
-            hi = i;
-        }
+        int top = 0;
+        for (int i = 0; i < count.length; i++) if (count[i] > count[top]) top = i;
+        if (count[top] < 8) return null;
+        // From the widest row outwards, so that words nearby do not count.
+        int lo = top, hi = top;
+        while (lo > 0 && Math.max(count[lo - 1], count[Math.max(0, lo - 2)]) >= 0.2 * count[top]) lo--;
+        while (hi < count.length - 1 && Math.max(count[hi + 1], count[Math.min(count.length - 1, hi + 2)]) >= 0.2 * count[top]) hi++;
         // All within reach, or it is something else.
         return lo <= 1 || hi >= count.length - 2 ? null : new int[] {lo, hi};
     }

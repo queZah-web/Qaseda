@@ -43,12 +43,15 @@ public final class Sim {
         public double rail = 1, along = 1;
         /** How bouncy balls are with each other. */
         public double ball = 1;
+        /** How much side spin does, beside what the same amount of top or back spin does. */
+        public double side = 1;
 
         public Physics copy() {
             Physics p = new Physics();
             p.rail = rail;
             p.along = along;
             p.ball = ball;
+            p.side = side;
             return p;
         }
     }
@@ -141,7 +144,7 @@ public final class Sim {
         s.vy[0] = dirY / len * speed;
         s.wx[0] = s.vx[0] * spinY * MAX_SPIN;
         s.wy[0] = s.vy[0] * spinY * MAX_SPIN;
-        s.side = spinX * MAX_SPIN * speed;
+        s.side = spinX * MAX_SPIN * speed * physics.side;
         s.record(0, true);
         s.play();
         for (Track t : s.tracks) {
