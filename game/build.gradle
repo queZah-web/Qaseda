@@ -1,0 +1,33 @@
+import java.time.Duration
+
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.qaseda.billiards'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.qaseda.billiards'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    buildTypes {
+        // Debuggable builds run the physics and the computer player several times slower.
+        release { signingConfig signingConfigs.debug }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all { timeout = Duration.ofMinutes(2) }
+    }
+}
+
+dependencies {
+    implementation project(':engine')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.13'
+}

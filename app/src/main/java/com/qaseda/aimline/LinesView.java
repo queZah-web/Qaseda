@@ -1,5 +1,6 @@
 package com.qaseda.aimline;
 
+import com.qaseda.engine.Sim;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;

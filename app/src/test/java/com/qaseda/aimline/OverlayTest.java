@@ -1,5 +1,6 @@
 package com.qaseda.aimline;
 
+import com.qaseda.engine.Planner;
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 import static org.robolectric.Shadows.shadowOf;

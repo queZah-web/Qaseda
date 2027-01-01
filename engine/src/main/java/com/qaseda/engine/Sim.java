@@ -1,4 +1,4 @@
-package com.qaseda.aimline;
+package com.qaseda.engine;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -7,20 +7,46 @@ import java.util.List;
  * Plays a whole shot forward until every ball stops. No Android types, so it runs in unit tests.
  * Internally lengths are in table widths and time in seconds; results are in the caller's units.
  */
-final class Sim {
-    /** One ball's journey: x,y pairs from its start to where it stops or drops. */
-    static final class Track {
-        final int ball;
-        final List<double[]> points = new ArrayList<>();
-        boolean pocketed;
+public final class Sim {
+    /** One ball's journey: x, y, seconds from its start to where it stops or drops. */
+    public static final class Track {
+        public final int ball;
+        public final List<double[]> points = new ArrayList<>();
+        public boolean pocketed;
 
         Track(int ball) {
             this.ball = ball;
         }
 
-        double[] end() {
+        public double[] end() {
             return points.get(points.size() - 1);
         }
+    }
+
+    /** Something to hear: a ball meeting another ball, a rail or a pocket. */
+    public static final class Event {
+        public static final int BALL = 0, RAIL = 1, POCKET = 2;
+        public final int type;
+        /** Seconds into the shot, and impact speed in table widths per second. */
+        public final double time, strength;
+
+        Event(int type, double time, double strength) {
+            this.type = type;
+            this.time = time;
+            this.strength = strength;
+        }
+    }
+
+    public static final class Result {
+        /** The balls that moved, cue ball first. */
+        public final List<Track> tracks = new ArrayList<>();
+        /** Filled only for detailed runs. */
+        public final List<Event> events = new ArrayList<>();
+        /** The first ball the cue ball touched, or -1. */
+        public int firstHit = -1;
+        /** Whether any ball reached a rail after that. */
+        public boolean railAfterHit;
+        public double seconds;
     }
 
     private static final double SLIDE = 1.0, ROLL = 0.35;
@@ -30,7 +56,7 @@ final class Sim {
     private static final double SIDE_GRIP = 0.35, SIDE_KEPT = 0.6;
     /** Pocket capture distances from the cloth corner / rail middle, in ball radii. */
     private static final double CORNER_POCKET = 2.0, SIDE_POCKET = 1.7;
-    private static final double MAX_TIME = 25, RECORD_EVERY = 0.006;
+    private static final double MAX_TIME = 25, RECORD_EVERY = 0.006, RECORD_FINE = 0.0015;
 
     private final int n;
     private final double r, height;
@@ -40,8 +66,12 @@ final class Sim {
     private double side;
     private final boolean[] gone, active;
     private final Track[] tracks;
+    private final Result result = new Result();
+    private final boolean detailed;
+    private double time;
 
-    private Sim(int n, double r, double height) {
+    private Sim(int n, double r, double height, boolean detailed) {
+        this.detailed = detailed;
         this.n = n;
         this.r = r;
         this.height = height;
@@ -63,13 +93,19 @@ final class Sim {
      * @param spinY -1 (draw) to 1 (follow)
      * @return the balls that moved, cue ball first
      */
-    static List<Track> run(double left, double top, double right, double bottom, double radius,
+    public static List<Track> run(double left, double top, double right, double bottom, double radius,
             double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY) {
-        List<Track> out = new ArrayList<>();
-        double w = right - left, len = Math.hypot(dirX, dirY);
-        if (len < 1e-6 || speed <= 0 || radius <= 0 || w <= 4 * radius || bottom - top <= 4 * radius) return out;
+        return play(left, top, right, bottom, radius, balls, dirX, dirY, speed, spinX, spinY, false).tracks;
+    }
 
-        Sim s = new Sim(balls.length, radius / w, (bottom - top) / w);
+    /** Like {@link #run}, with everything needed to judge the shot; detailed also to replay it. */
+    public static Result play(double left, double top, double right, double bottom, double radius,
+            double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY,
+            boolean detailed) {
+        double w = right - left, len = Math.hypot(dirX, dirY);
+        if (len < 1e-6 || speed <= 0 || radius <= 0 || w <= 4 * radius || bottom - top <= 4 * radius) return new Result();
+
+        Sim s = new Sim(balls.length, radius / w, (bottom - top) / w, detailed);
         for (int i = 0; i < s.n; i++) {
             s.x[i] = Math.max(s.r, Math.min(1 - s.r, (balls[i][0] - left) / w));
             s.y[i] = Math.max(s.r, Math.min(s.height - s.r, (balls[i][1] - top) / w));
@@ -89,13 +125,14 @@ final class Sim {
                 p[0] = left + p[0] * w;
                 p[1] = top + p[1] * w;
             }
-            out.add(t);
+            s.result.tracks.add(t);
         }
-        return out;
+        s.result.seconds = s.time;
+        return s.result;
     }
 
     private void play() {
-        for (double time = 0; time < MAX_TIME; ) {
+        while (time < MAX_TIME) {
             double fastest = 0;
             boolean any = false;
             for (int i = 0; i < n; i++) {
@@ -119,9 +156,15 @@ final class Sim {
                 }
             }
             for (int i = 0; i < n; i++) {
-                if (gone[i] || (vx[i] == 0 && vy[i] == 0)) continue;
+                if (gone[i]) continue;
+                if (vx[i] == 0 && vy[i] == 0) {
+                    // Note when it stopped, so a replay does not creep.
+                    if (active[i]) record(i, true);
+                    continue;
+                }
                 if (inPocket(i)) {
                     gone[i] = true;
+                    note(Event.POCKET, length(vx[i], vy[i]));
                     record(i, true);
                     continue;
                 }
@@ -173,6 +216,8 @@ final class Sim {
         if (d < 1e-9) return;
         double nx = dx / d, ny = dy / d;
         double push = -(1 + BALL_BOUNCE) / 2 * (ux * nx + uy * ny);
+        if (a == 0 && result.firstHit < 0) result.firstHit = b;
+        note(Event.BALL, push);
         record(a, true);
         record(b, true);
         vx[a] -= push * nx;
@@ -216,6 +261,8 @@ final class Sim {
                 : (my > 0 ? y[i] - (height - r) : r - y[i]) / Math.abs(vy[i]);
         shift(i, -over);
         record(i, true);
+        if (result.firstHit >= 0) result.railAfterHit = true;
+        note(Event.RAIL, Math.abs(mx != 0 ? vx[i] : vy[i]));
         if (mx != 0) {
             vx[i] *= -RAIL_BOUNCE;
             wx[i] *= -RAIL_BOUNCE;
@@ -238,6 +285,10 @@ final class Sim {
         return length(px, py) < CORNER_POCKET * r || length(x[i] - 0.5, py) < SIDE_POCKET * r;
     }
 
+    private void note(int type, double strength) {
+        if (detailed) result.events.add(new Event(type, time, strength));
+    }
+
     private void record(int i, boolean force) {
         if (tracks[i] == null) tracks[i] = new Track(i);
         List<double[]> pts = tracks[i].points;
@@ -245,9 +296,9 @@ final class Sim {
         double px = Math.max(r, Math.min(1 - r, x[i])), py = Math.max(r, Math.min(height - r, y[i]));
         if (!pts.isEmpty()) {
             double d = length(tracks[i].end()[0] - px, tracks[i].end()[1] - py);
-            if (d < (force ? 1e-9 : RECORD_EVERY)) return;
+            if (force ? d < 1e-9 && time <= tracks[i].end()[2] : d < (detailed ? RECORD_FINE : RECORD_EVERY)) return;
         }
-        pts.add(new double[] {px, py});
+        pts.add(new double[] {px, py, time});
     }
 
     /** Math.hypot guards against overflow that cannot happen here, and is many times slower. */

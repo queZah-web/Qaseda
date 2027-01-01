@@ -1,5 +1,7 @@
 package com.qaseda.aimline;
 
+import com.qaseda.engine.Planner;
+import com.qaseda.engine.Sim;
 import static org.junit.Assert.*;
 
 import org.junit.Test;

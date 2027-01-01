@@ -1,32 +1,37 @@
-package com.qaseda.aimline;
+package com.qaseda.engine;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
 /** Chooses the shot most certain to pot a ball, by trying candidates in {@link Sim}. */
-final class Planner {
+public final class Planner {
     /** What is on the table, in pixels. */
-    static final class Scene {
-        double left, top, right, bottom, r, maxSpeed;
-        double[] cue;
-        final List<double[]> balls = new ArrayList<>();
+    public static final class Scene {
+        public double left, top, right, bottom, r, maxSpeed;
+        public double[] cue;
+        public final List<double[]> balls = new ArrayList<>();
         /** Index in balls of the black ball; -1 if none. It is never potted while others remain. */
-        int black = -1;
+        public int black = -1;
+        /**
+         * Which balls may be hit first and potted, by index in balls; null means all but the black.
+         * Once none of them is left, the black is the target.
+         */
+        public boolean[] target;
         /** Do not pot the black even when it is the only ball left. */
-        boolean neverBlack;
+        public boolean neverBlack;
         /** Strength of the game's spin relative to {@link Sim}; 0 when spin cannot be used. */
-        double spin;
+        public double spin;
         /** Current cue direction, or null if it could not be seen. */
-        double[] aim;
+        public double[] aim;
     }
 
-    static final class Shot {
-        double angle, power, spinX, spinY, score;
+    public static final class Shot {
+        public double angle, power, spinX, spinY, score;
         /** Where everything would come to rest. */
         private Scene after;
         /** Share of slightly-off versions of this shot that still pot cleanly, 0..1. */
-        double safety;
+        public double safety;
     }
 
     private static final double[] POWERS = {0.15, 0.2, 0.27, 0.35, 0.45, 0.6, 0.8};
@@ -79,7 +84,7 @@ final class Planner {
      * @param depth 0: just pot something; 1: also leave an easy next shot;
      *              2: play out the best shots and compare the real next shots they leave
      */
-    static Shot best(Scene s, int depth) {
+    public static Shot best(Scene s, int depth) {
         return new Planner(s).search(depth);
     }
 
@@ -179,7 +184,7 @@ final class Planner {
      * best explain where the balls of a finished shot came to rest. Returns {speed, spin},
      * or null if nothing explains it.
      */
-    static double[] learn(Scene before, double angle, double power, double spinX, double spinY, Scene after) {
+    public static double[] learn(Scene before, double angle, double power, double spinX, double spinY, Scene after) {
         Planner p = new Planner(before);
         double cap = 4 * before.r;
         boolean spun = before.spin > 0 && Math.hypot(spinX, spinY) > 0.1;
@@ -218,31 +223,48 @@ final class Planner {
     }
 
     private boolean skip(int ball) {
+        if (s.target != null) return !(ball == s.black + 1 ? blackNext() : s.target[ball - 1]);
         return s.black >= 0 && ball == s.black + 1 && (s.neverBlack || s.balls.size() > 1);
     }
 
-    private List<Sim.Track> play(double[][] balls, double angle, double power, double spinX, double spinY) {
-        return Sim.run(s.left, s.top, s.right, s.bottom, s.r, balls, Math.cos(angle), Math.sin(angle),
-                Math.min(1, power) * s.maxSpeed, spinX * s.spin, spinY * s.spin);
+    /** With set targets: whether they are all gone, so the black is on. */
+    private boolean blackNext() {
+        for (int i = 0; i < s.target.length; i++) if (s.target[i] && i != s.black) return false;
+        return true;
     }
 
-    /** Balls potted; -1 if the cue ball goes down, -2 if the black does when it must not. */
-    private int pots(List<Sim.Track> tracks) {
+    private boolean isBlack(int ball) {
+        return s.black >= 0 && ball == s.black + 1;
+    }
+
+    private Sim.Result play(double[][] balls, double angle, double power, double spinX, double spinY) {
+        return Sim.play(s.left, s.top, s.right, s.bottom, s.r, balls, Math.cos(angle), Math.sin(angle),
+                Math.min(1, power) * s.maxSpeed, spinX * s.spin, spinY * s.spin, false);
+    }
+
+    /** Balls usefully potted; -1 for a foul, -2 if the black goes down in a way that loses. */
+    private int pots(Sim.Result result) {
         int n = 0;
-        boolean scratch = false;
-        for (Sim.Track t : tracks) {
+        boolean foul = s.target != null && (result.firstHit < 0 || skip(result.firstHit)), black = false;
+        for (Sim.Track t : result.tracks) {
             if (!t.pocketed) continue;
-            if (skip(t.ball)) return -2;
-            scratch |= t.ball == 0;
-            n++;
+            if (t.ball == 0) {
+                foul = true;
+            } else if (isBlack(t.ball)) {
+                if (skip(t.ball)) return -2;
+                black = s.target != null;
+                n++;
+            } else if (!skip(t.ball)) {
+                n++;
+            }
         }
-        return scratch ? -1 : n;
+        return foul ? black ? -2 : -1 : n;
     }
 
     /** Returns null for a shot that does not pot, or cannot make the list. */
     private Shot rate(double[] t, boolean lookAhead) {
         double angle = t[0], power = t[1], sx = t[2], sy = t[3];
-        List<Sim.Track> tracks = play(all, angle, power, sx, sy);
+        Sim.Result tracks = play(all, angle, power, sx, sy);
         int pots = pots(tracks);
         if (pots <= 0) return null;
         boolean spun = sx != 0 || sy != 0;
@@ -252,7 +274,7 @@ final class Planner {
         double most = extras + (lookAhead ? 3 : 1);
         boolean nearBlack = touchesBlack(tracks);
         for (int i = 0; i < trials; i++) {
-            List<Sim.Track> varied;
+            Sim.Result varied;
             if (i < ERRORS.length) {
                 varied = play(all, angle + Math.toRadians(ERRORS[i][0]), power * (1 + ERRORS[i][1]), sx, sy);
             } else if (i < ERRORS.length + NUDGED) {
@@ -281,14 +303,14 @@ final class Planner {
         }
         if (shot.score + (lookAhead ? 2 : 0) <= floor || sinksBlack(t, nearBlack ? BLACK_CHECKS : 10)) return null;
         if (lookAhead) {
-            shot.score += 2 * nextEase(tracks);
-            shot.after = after(tracks);
+            shot.score += 2 * nextEase(tracks.tracks, false);
+            shot.after = after(tracks.tracks);
         }
         return shot;
     }
 
     /** Whether this shot, played roughly like this, could lose the game by sinking the black. */
-    static boolean risksBlack(Scene s, double angle, double power, double spinX, double spinY) {
+    public static boolean risksBlack(Scene s, double angle, double power, double spinX, double spinY) {
         return new Planner(s).sinksBlack(new double[] {angle, power, spinX, spinY}, 25);
     }
 
@@ -307,11 +329,11 @@ final class Planner {
                         all[i][1] + 0.02 * s.r * random.nextGaussian()};
             }
             double spin = 1 + 0.3 * random.nextGaussian();
-            List<Sim.Track> tracks = play(balls, t[0] + Math.toRadians(0.3 * random.nextGaussian()),
+            Sim.Result tracks = play(balls, t[0] + Math.toRadians(0.3 * random.nextGaussian()),
                     t[1] * (1 + 0.12 * random.nextGaussian()), t[2] * spin, t[3] * spin);
             if (pots(tracks) == -2) return true;
             // The black was never reached: a few variations are enough to trust that.
-            for (Sim.Track track : tracks) {
+            for (Sim.Track track : tracks.tracks) {
                 if (track.ball != s.black + 1) continue;
                 touched = true;
                 // Passing close by a pocket is too close: the real game will differ a little.
@@ -322,8 +344,8 @@ final class Planner {
         return false;
     }
 
-    private boolean touchesBlack(List<Sim.Track> tracks) {
-        for (Sim.Track t : tracks) if (t.ball == s.black + 1 && s.black >= 0) return true;
+    private boolean touchesBlack(Sim.Result result) {
+        for (Sim.Track t : result.tracks) if (t.ball == s.black + 1 && s.black >= 0) return true;
         return false;
     }
 
@@ -342,6 +364,7 @@ final class Planner {
         a.r = s.r;
         a.maxSpeed = s.maxSpeed;
         a.neverBlack = s.neverBlack;
+        if (s.target != null) a.target = new boolean[0];
         double[][] at = all.clone();
         for (Sim.Track t : tracks) at[t.ball] = t.pocketed ? null : t.end();
         a.cue = at[0];
@@ -349,12 +372,16 @@ final class Planner {
             if (at[i] == null) continue;
             if (i == s.black + 1) a.black = a.balls.size();
             a.balls.add(at[i]);
+            if (s.target != null) {
+                a.target = java.util.Arrays.copyOf(a.target, a.target.length + 1);
+                a.target[a.target.length - 1] = s.target[i - 1];
+            }
         }
         return a;
     }
 
-    /** How easy the best following shot is, 0..1. */
-    private double nextEase(List<Sim.Track> tracks) {
+    /** How easy the best following shot is, 0..1, for this player or for the opponent. */
+    private double nextEase(List<Sim.Track> tracks, boolean opponent) {
         double[][] after = all.clone();
         boolean[] gone = new boolean[all.length];
         for (Sim.Track t : tracks) {
@@ -364,11 +391,15 @@ final class Planner {
         double best = 0;
         boolean any = false;
         for (int b = 1; b < after.length; b++) {
-            if (gone[b] || skip(b)) continue;
+            if (gone[b] || isBlack(b) || (opponent ? !skip(b) : skip(b))) continue;
             any = true;
             for (double[] pocket : pockets) best = Math.max(best, ease(after[0], after, b, pocket, gone));
         }
-        return any ? best : 1;
+        if (any) return best;
+        int black = s.black + 1;
+        if (s.black < 0 || gone[black] || s.neverBlack) return 1;
+        for (double[] pocket : pockets) best = Math.max(best, ease(after[0], after, black, pocket, gone));
+        return best;
     }
 
     private double[] ghost(double[] ball, double[] pocket) {
@@ -410,22 +441,30 @@ final class Planner {
         return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
     }
 
-    /** No pot exists: hit something without losing the cue ball, leaving a good next shot. */
+    /** Chance, 0..1, that the easiest pot from here offers; quick enough to compare many places. */
+    public static double ease(Scene s) {
+        List<double[]> direct = new Planner(s).direct();
+        return direct.isEmpty() ? 0 : direct.get(0)[1];
+    }
+
+    /** No pot exists: play legally, leaving the opponent (or, alone, the next shot) as it suits us. */
     private Shot safe() {
         Shot best = new Shot();
-        best.score = -1;
+        best.score = -10;
         best.power = 0.5;
-        double[] first = all[all.length > 1 ? 1 : 0];
+        double[] first = s.cue;
+        for (int b = 1; b < all.length; b++) if (first == s.cue || !skip(b)) first = all[b];
         best.angle = Math.atan2(first[1] - s.cue[1], first[0] - s.cue[0]);
-        for (int i = 0; i < 180; i++) {
-            double angle = Math.PI * i / 90;
-            List<Sim.Track> tracks = play(all, angle, 0.5, 0, 0);
-            if (tracks.size() < 2 || pots(tracks) < 0) continue;
-            if (sinksBlack(new double[] {angle, 0.5, 0, 0}, 25)) continue;
-            double score = nextEase(tracks);
-            if (score > best.score) {
+        for (int i = 0; i < 720; i++) {
+            double angle = Math.PI * i / 360;
+            for (double power : new double[] {0.25, 0.5, 0.8}) {
+                Sim.Result result = play(all, angle, power, 0, 0);
+                if (result.firstHit < 0 || pots(result) < 0 || s.target != null && !result.railAfterHit) continue;
+                double score = s.target == null ? nextEase(result.tracks, false) : -nextEase(result.tracks, true);
+                if (score <= best.score || sinksBlack(new double[] {angle, power, 0, 0}, 25)) continue;
                 best.score = score;
                 best.angle = angle;
+                best.power = power;
             }
         }
         return best;

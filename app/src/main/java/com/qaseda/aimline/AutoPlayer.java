@@ -1,5 +1,6 @@
 package com.qaseda.aimline;
 
+import com.qaseda.engine.Planner;
 import java.util.Random;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
