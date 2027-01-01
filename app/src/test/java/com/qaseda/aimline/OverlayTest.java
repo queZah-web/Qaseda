@@ -301,6 +301,8 @@ public class OverlayTest {
             System.out.printf("%.0f,%.0f r%.1f w%.2f %08x%n", b.x, b.y, b.r, b.white, b.color);
         }
         assertEquals(16, d.balls.size());
+        // Up and to the right, along the thick white stroke, whatever other lines cross the cue ball.
+        assertEquals(Math.toRadians(-42.3), Math.atan2(d.aim[1], d.aim[0]), 0.01);
         Planner.Scene scene = m.scene(d, w, h);
         assertEquals(869, scene.balls.get(scene.black)[0], 2);
         t = System.nanoTime();

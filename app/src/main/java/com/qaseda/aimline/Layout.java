@@ -84,13 +84,14 @@ final class Layout {
     /** Walks out from the middle until whole lines stop being cloth. */
     private int edge(int from, int step, int a, int b, boolean columns) {
         int misses = 0, limit = columns ? w : h, last = from;
-        for (int i = from; i >= 0 && i < limit && misses < 4; i += step) {
+        for (int i = from; i >= 0 && i < limit && misses <= w / 250; i += step) {
             int hit = 0, all = 0;
             for (int j = a; j < b; j += 3) {
                 all++;
                 if (Detector.likeCloth(pixel(i, j, columns), cloth)) hit++;
             }
-            if (hit > 0.45 * all) {
+            // A full rack and the cue together can hide well over half of a line.
+            if (hit > 0.3 * all) {
                 misses = 0;
                 last = i;
             } else {
@@ -126,8 +127,16 @@ final class Layout {
         if (mine > 0.5 && other < 0.5) turn = MINE;
         else if (other > 0.5 || mineRed > 0.5 && otherRed > 0.5) turn = OTHER;
         if (turn == UNKNOWN) return;
-        int vote = kinds(MY_SLOTS) - kinds(OTHER_SLOTS);
-        group = vote == 0 ? 0 : vote > 0 ? 2 : 1;
+        double mineWhite = whiteShare(MY_SLOTS), otherWhite = whiteShare(OTHER_SLOTS);
+        if (mineWhite >= 0 && otherWhite >= 0) {
+            // Numbers are white too, so compare the two sides.
+            if (mineWhite > 1.25 * otherWhite) group = 2;
+            else if (otherWhite > 1.25 * mineWhite) group = 1;
+        } else if (mineWhite >= 0) {
+            group = mineWhite > 0.2 ? 2 : 1;
+        } else if (otherWhite >= 0) {
+            group = otherWhite > 0.2 ? 1 : 2;
+        }
     }
 
     private double green(double[] border) {
@@ -156,24 +165,19 @@ final class Layout {
         return (double) hit / all;
     }
 
-    /** Stripes minus solids among the small balls shown beside a player. */
-    private int kinds(double first) {
-        int vote = 0;
-        for (int i = 0; i < 6; i++) {
-            int white = 0, colored = 0, all = 0;
-            for (int dy = -15; dy <= 15; dy += 2) {
-                for (int dx = -15; dx <= 15; dx += 2) {
-                    if (dx * dx + dy * dy > 225) continue;
-                    int c = pixel((int) Math.round(x(first + SLOT_STEP * i + dx)), (int) Math.round(y(SLOT_Y + dy)), true);
-                    int max = Math.max(c >> 16 & 255, Math.max(c >> 8 & 255, c & 255));
-                    all++;
-                    if (Detector.isWhite(c)) white++;
-                    else if (max > 80) colored++;
-                }
+    /** How white the small balls in a player's row are; -1 if there are none. */
+    private double whiteShare(double first) {
+        int white = 0, colored = 0, all = 0;
+        for (double rx = first - 20; rx <= first + 5.4 * SLOT_STEP; rx += 2) {
+            for (double dy = -15; dy <= 15; dy += 2) {
+                int c = pixel((int) Math.round(x(rx)), (int) Math.round(y(SLOT_Y + dy)), true);
+                int max = Math.max(c >> 16 & 255, Math.max(c >> 8 & 255, c & 255));
+                int min = Math.min(c >> 16 & 255, Math.min(c >> 8 & 255, c & 255));
+                all++;
+                if (max > 125 && max - min < 0.3 * max) white++;
+                else if (max > 80 && max - min > 0.4 * max) colored++;
             }
-            if (white + colored < 0.6 * all) continue;
-            vote += white > 0.13 * all ? 1 : -1;
         }
-        return Integer.signum(vote);
+        return white + colored < 0.05 * all || colored == 0 ? -1 : (double) white / (white + colored);
     }
 }

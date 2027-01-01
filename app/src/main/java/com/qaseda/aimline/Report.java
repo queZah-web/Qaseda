@@ -29,9 +29,10 @@ final class Report {
         c.drawRect(m.left() * w, m.top() * h, m.right() * w, m.bottom() * h, p);
         Layout l = m.players(px, w, h);
         Detector d = m.detect(px, w, h, l.turn != Layout.UNKNOWN);
+        boolean[] stripes = d.stripes();
         for (int i = 0; i < d.balls.size(); i++) {
             Detector.Ball b = d.balls.get(i);
-            p.setColor(i == 0 && d.cueFound ? 0xFFFFFFFF : b.black ? 0xFFFF0000 : b.pale > Model.STRIPE ? 0xFF00FFFF : 0xFFFFFF00);
+            p.setColor(i == 0 && d.cueFound ? 0xFFFFFFFF : b.black ? 0xFFFF0000 : stripes[i] ? 0xFF00FFFF : 0xFFFFFF00);
             c.drawCircle((float) b.x, (float) b.y, (float) d.radius * 1.3f, p);
         }
         if (d.aim != null) {

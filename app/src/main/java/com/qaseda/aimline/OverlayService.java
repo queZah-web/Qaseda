@@ -391,19 +391,24 @@ public class OverlayService extends Service {
     }
 
     private void beginAuto(int[] px) {
-        if (px != null) model.fit(Layout.find(px, w, h), w, h);
-        if (!model.taught && !model.fitted) {
+        java.util.List<double[][]> power = px == null ? new java.util.ArrayList<>() : model.prepare(px, w, h);
+        if (power.isEmpty()) {
             // An unknown game: playing with guessed places would only tap at random.
             refresh();
-            message(getString(R.string.teach_first));
+            message(getString(px == null ? R.string.auto_no_picture : R.string.teach_first));
             return;
         }
+        placeHandles();
         model.marks = false;
         menuButton.setText("■");
         // The button stays visible as the way to stop, so keep it clear of the cloth being scanned.
         placeMenu(0, 0);
+        AutoPlayer.Controls controls = controls();
+        controls.zero = power.get(0)[0];
+        controls.full = power.get(0)[1];
+        controls.others.addAll(power.subList(1, power.size()));
         auto = new AutoPlayer(new GamePort(), model.level, model.speed,
-                controls(), model.neverBlack, Math.max(0.3, model.spinScale), new Random());
+                controls, model.neverBlack, Math.max(0.3, model.spinScale), new Random());
         showForAuto(false);
         auto.start();
     }
@@ -439,6 +444,14 @@ public class OverlayService extends Service {
         }
 
         @Override
+        public void powerWorks(double[] zero, double[] full) {
+            if (model.proven) return;
+            model.move(Model.POWER_ZERO, (float) zero[0] / w, (float) zero[1] / h);
+            model.move(Model.POWER_FULL, (float) full[0] / w, (float) full[1] / h);
+            model.proven = true;
+        }
+
+        @Override
         public void look(Consumer<Planner.Scene> then) {
             showForAuto(false);
             main.postDelayed(() -> {
@@ -449,12 +462,11 @@ public class OverlayService extends Service {
                         return;
                     }
                     worker.execute(() -> {
-                        Layout l = model.players(px, gw, gh);
-                        Planner.Scene scene = model.scene(model.detect(px, gw, gh, l.turn != Layout.UNKNOWN), l, gw, gh);
+                        Planner.Scene scene = model.see(px, gw, gh);
                         main.post(() -> then.accept(scene));
                     });
                 });
-            }, 80);
+            }, 130);
         }
 
         @Override

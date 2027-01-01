@@ -40,8 +40,8 @@ final class Model {
     boolean fitted;
     /** Whether the user has shown where everything is; then nothing is moved automatically. */
     boolean taught;
-    /** More white than this makes a ball striped: a solid one's highlight is a few per cent. */
-    static final double STRIPE = 0.1;
+    /** Whether the power marks are known to shoot, from having done so. */
+    boolean proven;
     int level = AutoPlayer.PRO;
     int speed = 1;
 
@@ -94,6 +94,7 @@ final class Model {
         neverBlack = p.getBoolean("neverBlack", neverBlack);
         fitted = p.getBoolean("fitted", fitted);
         taught = p.getBoolean("taught", taught);
+        proven = p.getBoolean("proven", proven);
     }
 
     void save(SharedPreferences p) {
@@ -106,7 +107,8 @@ final class Model {
                 .putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
-                .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught).apply();
+                .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught)
+                .putBoolean("proven", proven).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -175,6 +177,7 @@ final class Model {
         neverBlack = m.neverBlack;
         fitted = m.fitted;
         taught = m.taught;
+        proven = m.proven;
     }
 
     /** Moves this model part of the way to another. Returns true once it has arrived. */
@@ -234,6 +237,37 @@ final class Model {
         fitted = true;
     }
 
+    /**
+     * Gets ready to play from a picture: puts the corners on the cloth, and lists places where the
+     * power control may be, likeliest first, each as {start, full}. Empty if there is no table.
+     */
+    List<double[][]> prepare(int[] px, int w, int h) {
+        List<double[][]> power = new java.util.ArrayList<>();
+        Layout l = Layout.find(px, w, h);
+        if (l == null && !taught && !proven) return power;
+        fit(l, w, h);
+        // Corners placed by hand are still put exactly on the edge, unless the table seen is another one.
+        if (l != null && (!taught || Math.abs(l.left / w - left()) + Math.abs(l.right / w - right())
+                + Math.abs(l.top / h - top()) + Math.abs(l.bottom / h - bottom()) < 0.15)) suggestCloth(l, w, h);
+        if (taught || fitted || proven) {
+            power.add(new double[][] {{x[POWER_ZERO] * w, y[POWER_ZERO] * h}, {x[POWER_FULL] * w, y[POWER_FULL] * h}});
+        }
+        List<double[]> bars = PowerBar.find(px, w, h, left() * w, right() * w);
+        for (double[] b : bars) {
+            double inset = 0.03 * (b[2] - b[1]);
+            power.add(new double[][] {{b[0], b[1] + inset}, {b[0], b[2] - inset}});
+        }
+        // A few games pull upwards.
+        for (double[] b : bars) power.add(new double[][] {{b[0], b[2] - 0.05 * (b[2] - b[1])}, {b[0], b[1]}});
+        return power;
+    }
+
+    /** Everything the auto player needs from a picture. */
+    Planner.Scene see(int[] px, int w, int h) {
+        Layout l = players(px, w, h);
+        return scene(detect(px, w, h, l.turn != Layout.UNKNOWN), l, w, h);
+    }
+
     /** Suggests the cloth's corners from a picture, for the user to confirm. */
     void suggestCloth(Layout l, int w, int h) {
         if (l == null) return;
@@ -261,7 +295,7 @@ final class Model {
         s.group = l.group;
         s.stripe = new boolean[s.balls.size()];
         int first = d.cueFound ? 1 : 0;
-        for (int i = 0; i < s.stripe.length; i++) s.stripe[i] = d.balls.get(i + first).pale > STRIPE;
+        System.arraycopy(d.stripes(), first, s.stripe, 0, s.stripe.length);
         return s;
     }
 

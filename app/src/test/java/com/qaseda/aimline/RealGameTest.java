@@ -1,0 +1,250 @@
+package com.qaseda.aimline;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Path;
+import android.graphics.PathMeasure;
+import android.os.Looper;
+import android.view.MotionEvent;
+import android.view.View;
+
+import com.qaseda.billiards.RealGame;
+import com.qaseda.engine.Planner;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Random;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/** Plays a whole real game knowing only what the phone would give: its pixels, and touches on it. */
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 34, qualifiers = "w1000dp-h450dp-land-xhdpi")
+public class RealGameTest {
+    private static final int W = 2000, H = 900;
+
+    private static final class Phone implements AutoPlayer.Port {
+        final RealGame game = new RealGame(RuntimeEnvironment.getApplication());
+        final View v = game.view();
+        final Bitmap shot = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        final Model model = new Model();
+        final ArrayDeque<Runnable> queue = new ArrayDeque<>();
+        final String name;
+        long clock;
+        int shots, aimed, aiming, looks;
+        double worst;
+        int miscounted, kinds, kindsRight, groups, groupsRight;
+        AutoPlayer.End end;
+        double[] power;
+
+        Phone(String name) {
+            this.name = name;
+            Robolectric.buildActivity(android.app.Activity.class).setup().get().setContentView(v);
+            shadowOf(Looper.getMainLooper()).idle();
+            v.layout(0, 0, W, H);
+        }
+
+        int[] pixels() {
+            v.draw(new Canvas(shot));
+            int[] px = new int[W * H];
+            shot.getPixels(px, 0, W, 0, 0, W, H);
+            return px;
+        }
+
+        static double turn(double a) {
+            return Math.atan2(Math.sin(a), Math.cos(a));
+        }
+
+        /** Compares what was seen with where the balls really are. */
+        void checkBalls(Planner.Scene s) {
+            double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+            int real = 0;
+            for (int b = 1; b < 16; b++) {
+                double[] p = game.match().pos[b];
+                if (p == null) continue;
+                real++;
+                double x = ox + k * (360 + 1.153 * p[0]), y = oy + k * (203 + 1.153 * p[1]), near = 1e9;
+                for (double[] q : s.balls) near = Math.min(near, Math.hypot(q[0] - x, q[1] - y));
+                if (near < 20) worst = Math.max(worst, near);
+            }
+            if (real != s.balls.size()) miscounted++;
+            if (s.stripe == null) return;
+            int mine = game.match().group[0];
+            if (mine != com.qaseda.engine.Match.OPEN) {
+                groups++;
+                if (s.group == (mine == com.qaseda.engine.Match.SOLIDS ? 1 : 2)) groupsRight++;
+            }
+            for (int b = 1; b < 16; b++) {
+                double[] p = game.match().pos[b];
+                if (p == null || b == 8) continue;
+                for (int i = 0; i < s.stripe.length; i++) {
+                    double[] q = s.balls.get(i);
+                    if (Math.hypot(q[0] - ox - k * (360 + 1.153 * p[0]), q[1] - oy - k * (203 + 1.153 * p[1])) > 8) continue;
+                    kinds++;
+                    if (s.stripe[i] == b > 8) kindsRight++;
+                }
+            }
+        }
+
+        void run(long ms) {
+            for (long t = 0; t < ms; t += 16) {
+                clock += 16;
+                game.tick();
+                if (game.thinking()) {
+                    try {
+                        Thread.sleep(2);
+                    } catch (InterruptedException e) {
+                        throw new AssertionError(e);
+                    }
+                }
+                shadowOf(Looper.getMainLooper()).idle();
+            }
+        }
+
+        void touch(int action, float x, float y) {
+            MotionEvent e = MotionEvent.obtain(0, clock, action, x, y, 0);
+            v.onTouchEvent(e);
+            e.recycle();
+        }
+
+        @Override public void look(Consumer<Planner.Scene> then) {
+            queue.add(() -> {
+                run(130);
+                Planner.Scene s = model.see(pixels(), W, H);
+                looks++;
+                double truth = game.angle();
+                if (!Double.isNaN(truth)) {
+                    aiming++;
+                    double off = s.aim == null ? 9 : Math.abs(turn(Math.atan2(s.aim[1], s.aim[0]) - truth));
+                    if (off < 0.006) aimed++;
+                    checkBalls(s);
+                }
+                then.accept(s);
+            });
+        }
+
+        /** Moves the finger the way Android plays a gesture: at an even speed along the path. */
+        @Override public void drag(double[][] p, int ms, Consumer<Boolean> then) {
+            queue.add(() -> {
+                Path path = GestureService.path(p, ms);
+                PathMeasure m = new PathMeasure(path, false);
+                float[] at = new float[2];
+                int all = ms + 120;
+                touch(MotionEvent.ACTION_DOWN, (float) p[0][0], (float) p[0][1]);
+                for (int t = 16; t <= all; t += 16) {
+                    m.getPosTan(m.getLength() * t / all, at, null);
+                    touch(MotionEvent.ACTION_MOVE, at[0], at[1]);
+                    run(16);
+                }
+                m.getPosTan(m.getLength(), at, null);
+                touch(MotionEvent.ACTION_UP, at[0], at[1]);
+                run(16);
+                then.accept(true);
+            });
+        }
+
+        @Override public void later(long ms, Runnable then) {
+            queue.add(() -> {
+                run(ms);
+                then.run();
+            });
+        }
+
+        @Override public void compute(Supplier<Planner.Shot> work, Consumer<Planner.Shot> then) {
+            queue.add(() -> then.accept(work.get()));
+        }
+
+        @Override public void show(Planner.Scene scene, Planner.Shot shot) {
+        }
+
+        @Override public void learned(double maxSpeed, double spin) {
+            model.maxSpeed = (float) maxSpeed;
+        }
+
+        @Override public long now() {
+            return clock;
+        }
+
+        @Override public void doing(AutoPlayer.Step step) {
+            if (step == AutoPlayer.Step.SHOOTING) shots++;
+        }
+
+        @Override public void powerWorks(double[] zero, double[] full) {
+            power = zero;
+        }
+
+        @Override public void ended(AutoPlayer.End why) {
+            end = why;
+        }
+
+        void play() throws Exception {
+            run(3000);
+            List<double[][]> places = model.prepare(pixels(), W, H);
+            assertFalse("no table or power control", places.isEmpty());
+            AutoPlayer.Controls c = new AutoPlayer.Controls();
+            c.zero = places.get(0)[0];
+            c.full = places.get(0)[1];
+            c.others.addAll(places.subList(1, places.size()));
+            new AutoPlayer(this, AutoPlayer.PERFECT, 2, c, false, 0, new Random(1)).start();
+            while (end == null && !game.over() && shots < 60 && !queue.isEmpty()) queue.poll().run();
+            Bitmap b = Report.draw(pixels(), W, H, model, name);
+            new File("build").mkdirs();
+            try (FileOutputStream f = new FileOutputStream("build/preview-real-" + name + ".png")) {
+                b.compress(Bitmap.CompressFormat.PNG, 100, f);
+            }
+            System.out.printf("real %s: %d shots, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s%n", name, shots,
+                    aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power));
+        }
+    }
+
+    private static void clear(int guide, String name) throws Exception {
+        Phone p = new Phone(name);
+        p.game.start(true, guide);
+        p.play();
+        assertTrue("ended " + p.end, p.game.over());
+        assertTrue("shots " + p.shots, p.shots <= 30);
+        assertTrue("aim " + p.aimed + "/" + p.aiming, p.aimed > 0.5 * p.aiming);
+    }
+
+    @Test public void clearsATableWithFullLines() throws Exception {
+        clear(0, "full");
+    }
+
+    @Test public void clearsATableWithNoLinesAtAll() throws Exception {
+        clear(2, "none");
+    }
+
+    @Test public void playsAMatch() throws Exception {
+        Phone p = new Phone("match");
+        p.game.start(false, 1);
+        p.play();
+        assertTrue("ended " + p.end, p.game.over());
+        assertTrue("kinds " + p.kindsRight + "/" + p.kinds, p.kindsRight >= 0.7 * p.kinds);
+    }
+
+    @Test public void dragsAreOneStrokeThatRestsAtItsEnd() {
+        double[][] pts = {{300.3, 200.7}, {411.1, 333.3}, {500.9, 300.123}};
+        PathMeasure m = new PathMeasure(GestureService.path(pts, 250), false);
+        float[] at = new float[2];
+        for (double k = 251.0 / 370; k <= 1; k += 0.01) {
+            m.getPosTan((float) (m.getLength() * k), at, null);
+            assertEquals(500.9, at[0], 2);
+            assertEquals(300.123, at[1], 0.1);
+        }
+        assertFalse(m.nextContour());
+    }
+}

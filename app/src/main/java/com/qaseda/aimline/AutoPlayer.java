@@ -1,6 +1,9 @@
 package com.qaseda.aimline;
 
 import com.qaseda.engine.Planner;
+import com.qaseda.engine.Sim;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -22,6 +25,8 @@ final class AutoPlayer {
     static final class Controls {
         /** Where the power drag begins, and where it means full power. */
         double[] zero, full;
+        /** Other places the power control may be, each {zero, full}; tried when a shot does nothing. */
+        List<double[][]> others = new ArrayList<>();
         int spinMode = SPIN_OFF;
         /** The spin ball's centre and right edge; in a popup, also what opens and closes it. */
         double[] spinCenter, spinEdge, spinOpen, spinClose;
@@ -40,6 +45,8 @@ final class AutoPlayer {
         void learned(double maxSpeed, double spin);
         long now();
         void doing(Step step);
+        /** A drag between these two places did shoot. */
+        void powerWorks(double[] zero, double[] full);
         void ended(End why);
     }
 
@@ -51,7 +58,7 @@ final class AutoPlayer {
     private static final double[] PACE = {1.7, 1, 0.45};
     /** Long enough to see the chosen lines before the cue moves. */
     private static final int SHOW_MS = 200;
-    private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 4, SETTLE_LOOKS = 60;
+    private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 3, MAX_CANCELS = 3, MAX_LOST_AIMS = 4, SETTLE_LOOKS = 60;
     /** In a match, looks that must agree: the turn changes a moment after the balls stop. */
     private static final int MATCH_AGREE = 3, MAX_WAITS = 450;
 
@@ -74,6 +81,7 @@ final class AutoPlayer {
     private double spin;
     private boolean spinSet;
     private int blackLooks;
+    private boolean blackSeen;
     private int lessons;
     /** Looks spent waiting for the opponent, and whether they have played since our last shot. */
     private int waits;
@@ -83,6 +91,13 @@ final class AutoPlayer {
     private boolean atBlack;
     /** Whether an unchanged table has been looked at again after a pause. */
     private boolean rechecked;
+    /** Drags in a row that were cut off, and shots in a row whose aim could not be confirmed. */
+    private int cancels, lostAims;
+    /** Whether the cue has turned out to point the other way from how it is read. */
+    private boolean reversed;
+    private boolean aimSeen;
+    /** Power places tried since a shot last worked. */
+    private int tried;
 
     AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
             double spin, Random random) {
@@ -115,10 +130,17 @@ final class AutoPlayer {
         });
     }
 
+    private void look(Consumer<Planner.Scene> then) {
+        port.look(s -> {
+            if (over) return;
+            if (s != null && s.aim != null && reversed) s.aim = new double[] {-s.aim[0], -s.aim[1]};
+            then.accept(s);
+        });
+    }
+
     /** Two looks in a row that agree mean everything has stopped. */
     private void settle(Planner.Scene last, int looks, int agreed) {
-        port.look(now -> {
-            if (over) return;
+        look(now -> {
             if (now != null && now.match && !now.myTurn) {
                 opponentPlayed = true;
                 port.doing(Step.WAITING);
@@ -126,7 +148,8 @@ final class AutoPlayer {
                 else later(400, () -> settle(null, 0, 0));
                 return;
             }
-            if (now != null && now.cue != null && last != null && last.cue != null && same(last, now)) {
+            if (now != null && now.cue != null && last != null && last.cue != null
+                    && (same(last, now) || looks > 12 && nearly(last, now))) {
                 if (now.match && agreed + 1 < MATCH_AGREE) {
                     later(220, () -> settle(now, looks + 1, agreed + 1));
                 } else {
@@ -153,6 +176,21 @@ final class AutoPlayer {
         return true;
     }
 
+    /** For games where something on the table never stops moving: most balls are where they were. */
+    private static boolean nearly(Planner.Scene a, Planner.Scene b) {
+        if (Math.hypot(a.cue[0] - b.cue[0], a.cue[1] - b.cue[1]) > 0.25 * b.r) return false;
+        int still = 0;
+        for (double[] p : b.balls) {
+            for (double[] q : a.balls) {
+                if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= 0.25 * b.r) {
+                    still++;
+                    break;
+                }
+            }
+        }
+        return still >= 0.75 * Math.max(a.balls.size(), b.balls.size());
+    }
+
     private void resting(Planner.Scene now) {
         if (now.black < 0 && before != null && before.black >= 0) {
             // Recognise a black ball that has not moved even if this picture of it is unclear.
@@ -174,12 +212,20 @@ final class AutoPlayer {
         if (neverBlack || now.match) {
             // Playing on without knowing which ball is the black could lose the game.
             if (now.black < 0) {
-                if (++blackLooks >= 5) end(End.NO_BLACK);
-                else later(300, () -> settle(null, 0, 0));
-                return;
+                if (++blackLooks < 5) {
+                    later(300, () -> settle(null, 0, 0));
+                    return;
+                }
+                if (blackSeen) {
+                    end(End.NO_BLACK);
+                    return;
+                }
+                // Never seen one: a game without a black ball, such as nine-ball.
+            } else {
+                blackLooks = 0;
+                blackSeen = true;
             }
-            blackLooks = 0;
-            if (!now.match && now.balls.size() == 1) {
+            if (now.black >= 0 && !now.match && now.balls.size() == 1) {
                 end(End.BLACK_LEFT);
                 return;
             }
@@ -195,7 +241,21 @@ final class AutoPlayer {
             }
             rechecked = false;
             idleShots = idle ? idleShots + 1 : 0;
-            if (idleShots >= MAX_IDLE_SHOTS) {
+            if (!idle) {
+                tried = 0;
+                if (!opponentPlayed) {
+                    port.powerWorks(controls.zero, controls.full);
+                    checkDirection(now);
+                }
+            } else if (tried < controls.others.size()) {
+                // Nothing moved: the power control is probably somewhere else.
+                double[][] next = controls.others.remove(0);
+                controls.others.add(new double[][] {controls.zero, controls.full});
+                controls.zero = next[0];
+                controls.full = next[1];
+                tried++;
+                idleShots = 1;
+            } else if (idleShots >= MAX_IDLE_SHOTS) {
                 end(End.NOT_SHOOTING);
                 return;
             }
@@ -242,11 +302,42 @@ final class AutoPlayer {
         });
     }
 
+    /** Whether the last shot makes sense only if it went the opposite way from how the cue was read. */
+    private void checkDirection(Planner.Scene now) {
+        if (!aimSeen) return;
+        double as = mismatch(now, shotAngle), opposite = mismatch(now, shotAngle + Math.PI);
+        if (as > 1.5 * now.r && opposite < 0.4 * as) reversed = !reversed;
+    }
+
+    /** How far, per ball, the table is from where this shot would have left it. */
+    private double mismatch(Planner.Scene now, double angle) {
+        double[][] all = new double[before.balls.size() + 1][];
+        all[0] = before.cue;
+        for (int i = 1; i < all.length; i++) all[i] = before.balls.get(i - 1);
+        List<Sim.Track> tracks = Sim.run(before.left, before.top, before.right, before.bottom, before.r, all,
+                Math.cos(angle), Math.sin(angle), shotPower * before.maxSpeed, shot.spinX * before.spin, shot.spinY * before.spin);
+        boolean[] gone = new boolean[all.length];
+        double[][] after = all.clone();
+        for (Sim.Track t : tracks) {
+            after[t.ball] = t.end();
+            gone[t.ball] = t.pocketed;
+        }
+        double sum = gone[0] ? 6 * now.r : Math.min(12 * now.r, Math.hypot(after[0][0] - now.cue[0], after[0][1] - now.cue[1]));
+        for (int i = 1; i < all.length; i++) {
+            if (gone[i]) continue;
+            double near = 6 * now.r;
+            for (double[] b : now.balls) near = Math.min(near, Math.hypot(b[0] - after[i][0], b[1] - after[i][1]));
+            sum += near;
+        }
+        return sum / Math.min(4, all.length);
+    }
+
     /** Sets which balls are ours to hit. */
     private void chooseTargets(Planner.Scene now) {
         int all = now.balls.size();
-        if (all == 15) ownGroup = 0;
-        if (now.group != 0) {
+        // More balls than before: a new game.
+        if (all == 15 || before != null && all > before.balls.size() + 2) ownGroup = 0;
+        if (ownGroup == 0 && now.group != 0) {
             ownGroup = now.group;
         } else if (ownGroup == 0 && before != null && before.match && !opponentPlayed && before.balls.size() < 15) {
             // Still our turn after balls of one kind went down on an open table: that kind is ours.
@@ -290,8 +381,7 @@ final class AutoPlayer {
         double reach = 0.92 * Math.hypot(controls.spinEdge[0] - controls.spinCenter[0],
                 controls.spinEdge[1] - controls.spinCenter[1]);
         double[] spot = {controls.spinCenter[0] + reach * shot.spinX, controls.spinCenter[1] - reach * shot.spinY};
-        Runnable look = () -> later(120, () -> port.look(next -> {
-            if (over) return;
+        Runnable look = () -> later(120, () -> look(next -> {
             if (next == null) {
                 end(End.NO_PICTURE);
                 return;
@@ -308,8 +398,16 @@ final class AutoPlayer {
     private void touch(double[][] points, int ms, Runnable then) {
         port.drag(points, ms, ok -> {
             if (over) return;
-            if (ok) then.run();
-            else end(End.TOUCHED);
+            if (ok) {
+                cancels = 0;
+                then.run();
+            } else if (++cancels >= MAX_CANCELS) {
+                end(End.TOUCHED);
+            } else {
+                // Something else touched the screen for a moment: look at the table afresh and go on.
+                before = null;
+                later(700, () -> settle(null, 0, 0));
+            }
         });
     }
 
@@ -323,17 +421,30 @@ final class AutoPlayer {
         double at = seen ? Math.atan2(s.aim[1], s.aim[0]) : angle - 0.3;
         double off = turn(angle - at);
         if (seen && Math.abs(off) <= Math.toRadians(TOLERANCE[level])) {
+            lostAims = 0;
+            aimSeen = true;
             shoot(at, power);
             return;
         }
         if (!seen && tries >= 2) {
             // This game's cue is not recognisable: trust the drag, which ended on the target line.
+            aimSeen = false;
             shoot(angle, power);
             return;
         }
         if (tries >= MAX_AIM_TRIES) {
-            if (Math.abs(off) < Math.toRadians(1)) shoot(at, power);
-            else end(End.CANNOT_AIM);
+            boolean close = Math.abs(off) < Math.toRadians(1);
+            if (!close && ++lostAims >= MAX_LOST_AIMS) {
+                end(End.CANNOT_AIM);
+                return;
+            }
+            aimSeen = close;
+            if (close) {
+                shoot(at, power);
+            } else {
+                // What is read does not follow the drags, so it is not the cue: trust a drag to the line.
+                touch(arc(s, angle - 0.3, 0.3), (int) (DRAG[level] * pace), () -> later(110, () -> shoot(angle, power)));
+            }
             return;
         }
         // Only a large turn tells the response reliably; small ones drown in measuring error.
@@ -344,8 +455,7 @@ final class AutoPlayer {
         double used = gain;
         // Small corrections are quicker, so the cue seems to glide to a stop.
         double size = 0.35 + 0.65 * Math.min(1, Math.abs(by));
-        touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(110, () -> port.look(next -> {
-            if (over) return;
+        touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(110, () -> look(next -> {
             if (next == null) {
                 end(End.NO_PICTURE);
                 return;

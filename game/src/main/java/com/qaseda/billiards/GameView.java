@@ -74,7 +74,8 @@ final class GameView extends View {
     private int planId;
 
     /** Aim as set, and as drawn: the drawn one glides after it. */
-    private double angle, shownAngle;
+    private double angle;
+    double shownAngle;
     double power;
     private double spinX, spinY;
     private Match.Played guidePlayed;

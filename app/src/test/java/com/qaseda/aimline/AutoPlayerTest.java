@@ -29,6 +29,10 @@ public class AutoPlayerTest {
         double gain = 0;
         /** The game's real speed relative to what the player believes. */
         double realSpeed = 1;
+        double[] working;
+        /** The cue is read as pointing the opposite way. */
+        boolean misread;
+        int cancel;
         boolean powerWorks = true, hideCue, hideBlack, neverBlack = true, popupOpen;
         int spinMode = AutoPlayer.SPIN_DIRECT;
         /** The game's real spin strength, and whether spin returns to the middle after a shot. */
@@ -72,7 +76,7 @@ public class AutoPlayerTest {
             // Roughly the scanner's precision.
             c.cue = blur(s.cue);
             for (double[] b : s.balls) c.balls.add(blur(b));
-            double a = aim + Math.toRadians(0.04 * random.nextGaussian());
+            double a = (misread ? Math.PI : 0) + aim + Math.toRadians(0.04 * random.nextGaussian());
             if (!hideCue) c.aim = new double[] {Math.cos(a), Math.sin(a)};
             return c;
         }
@@ -87,6 +91,11 @@ public class AutoPlayerTest {
 
         @Override public void drag(double[][] p, int ms, Consumer<Boolean> then) {
             clock += ms;
+            if (cancel > 0 && shots > 1) {
+                cancel--;
+                queue.add(() -> then.accept(false));
+                return;
+            }
             double[] a = p[0], b = p[p.length - 1];
             if (a[0] == ZERO[0]) {
                 if (powerWorks) hit((b[1] - a[1]) / (FULL[1] - ZERO[1]));
@@ -166,6 +175,10 @@ public class AutoPlayerTest {
         }
 
         @Override public void doing(AutoPlayer.Step step) {
+        }
+
+        @Override public void powerWorks(double[] zero, double[] full) {
+            working = zero;
         }
 
         @Override public long now() {
@@ -257,11 +270,40 @@ public class AutoPlayerTest {
         assertTrue("guess " + g.spinGuess + " after " + g.spun, g.spun == 0 || g.spinGuess < 0.9);
     }
 
-    @Test public void stopsRatherThanGuessWhichBallIsBlack() {
+    @Test public void playsGamesWithoutABlackBall() {
         Game g = new Game(9);
-        g.hideBlack = true;
-        assertEquals(AutoPlayer.End.NO_BLACK, g.play(AutoPlayer.PERFECT, 2).end);
-        assertEquals(0, g.shots);
+        g.s.black = -1;
+        assertEquals(AutoPlayer.End.CLEARED, g.play(AutoPlayer.PERFECT, 2).end);
+    }
+
+    @Test public void findsThePowerControlByTrying() {
+        Game g = new Game(11);
+        AutoPlayer.Controls c = g.controls();
+        c.others.add(new double[][] {{1700, 200}, {1700, 500}});
+        c.others.add(new double[][] {c.zero, c.full});
+        c.zero = new double[] {30, 200};
+        c.full = new double[] {30, 500};
+        new AutoPlayer(g, AutoPlayer.PERFECT, 2, c, true, 1, new Random(1)).start();
+        for (int i = 0; i < 20000 && g.end == null; i++) g.queue.poll().run();
+        assertEquals(AutoPlayer.End.BLACK_LEFT, g.end);
+        assertArrayEquals(ZERO, g.working, 0);
+    }
+
+    @Test public void noticesACueReadBackwards() {
+        Game g = new Game(12);
+        g.misread = true;
+        g.gain = 0.7;
+        assertEquals(AutoPlayer.End.BLACK_LEFT, g.play(AutoPlayer.PERFECT, 2).end);
+        assertTrue("shots " + g.shots, g.shots < 24);
+    }
+
+    @Test public void goesOnAfterABriefInterruption() {
+        Game g = new Game(13);
+        g.cancel = 2;
+        assertEquals(AutoPlayer.End.BLACK_LEFT, g.play(AutoPlayer.PERFECT, 2).end);
+        g = new Game(13);
+        g.cancel = 3;
+        assertEquals(AutoPlayer.End.TOUCHED, g.play(AutoPlayer.PERFECT, 2).end);
     }
 
     @Test public void potsTheBlackLastWhenAllowed() {

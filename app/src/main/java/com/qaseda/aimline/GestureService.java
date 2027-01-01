@@ -33,17 +33,31 @@ public class GestureService extends AccessibilityService {
 
     /** Drags through the points, rests at the last one so it is not a fling, then lifts. */
     void drag(double[][] pts, int ms, Consumer<Boolean> done) {
+        send(new GestureDescription.StrokeDescription(path(pts, ms), 0, ms + (pts.length > 1 ? HOLD_MS : 0)), done);
+    }
+
+    /**
+     * One unbroken stroke. The rest is a tremble too small to matter, because a stroke moves at an even
+     * speed; joining a second stroke on instead is cancelled by Android if the two points differ by
+     * even a rounding error.
+     */
+    static Path path(double[][] pts, int ms) {
         Path path = new Path();
         path.moveTo(at(pts[0][0]), at(pts[0][1]));
-        for (int i = 1; i < pts.length; i++) path.lineTo(at(pts[i][0]), at(pts[i][1]));
-        Path rest = new Path();
-        double[] end = pts[pts.length - 1];
-        rest.moveTo(at(end[0]), at(end[1]));
-        GestureDescription.StrokeDescription move = new GestureDescription.StrokeDescription(path, 0, ms, true);
-        send(move, ok -> {
-            if (ok) send(move.continueStroke(rest, 0, HOLD_MS, false), done);
-            else done.accept(false);
-        });
+        double length = 0;
+        for (int i = 1; i < pts.length; i++) {
+            path.lineTo(at(pts[i][0]), at(pts[i][1]));
+            length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        }
+        if (pts.length == 1 || length < 1) return path;
+        float x = at(pts[pts.length - 1][0]), y = at(pts[pts.length - 1][1]);
+        int turns = (int) Math.min(400, Math.ceil(length * HOLD_MS / ms));
+        float size = (float) (length * HOLD_MS / ms / turns / 2);
+        for (int i = 0; i < turns; i++) {
+            path.lineTo(x + size, y);
+            path.lineTo(x, y);
+        }
+        return path;
     }
 
     private static float at(double v) {
