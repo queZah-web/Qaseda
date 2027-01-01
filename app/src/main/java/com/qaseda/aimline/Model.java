@@ -9,7 +9,8 @@ import java.util.List;
 /** Everything the user has set. Points are fractions of the screen, so they survive resizing. */
 final class Model {
     static final int CUE = 0, AIM = 1, TOP_LEFT = 2, BOTTOM_RIGHT = 3, FIRST_BALL = 4;
-    static final int MAX_BALLS = 15, COUNT = FIRST_BALL + MAX_BALLS;
+    static final int MAX_BALLS = 15, POWER_ZERO = FIRST_BALL + MAX_BALLS,
+            POWER_FULL = POWER_ZERO + 1, COUNT = POWER_FULL + 1;
     private static final int[] PALETTE = {
             0xFFFFD83D, 0xFF4D8DFF, 0xFFFF4D5E, 0xFFB267FF, 0xFFFF9333, 0xFF3DDC84, 0xFFFF6BD6};
 
@@ -26,6 +27,10 @@ final class Model {
     boolean table = true;
     boolean pad = true;
     boolean locked = false;
+    /** Whether the two power-bar marks are being placed. */
+    boolean powerMarks = false;
+    int level = AutoPlayer.PRO;
+    int speed = 1;
 
     Model() {
         set(CUE, 0.55f, 0.51f);
@@ -35,6 +40,10 @@ final class Model {
         Arrays.fill(color, 0xFFFF6BD6);
         color[CUE] = 0xFFFFFFFF;
         color[AIM] = 0xFF41D9FF;
+        set(POWER_ZERO, 0.063f, 0.25f);
+        set(POWER_FULL, 0.063f, 0.57f);
+        color[POWER_ZERO] = 0xFF3DDC84;
+        color[POWER_FULL] = 0xFFB537FF;
         for (int i = 0; i < MAX_BALLS; i++) {
             set(FIRST_BALL + i, 0.68f + 0.035f * (i % 5), 0.35f + 0.12f * (i / 5));
             color[FIRST_BALL + i] = PALETTE[i % PALETTE.length];
@@ -59,6 +68,8 @@ final class Model {
         spinY = p.getFloat("spinY", spinY);
         table = p.getBoolean("table", table);
         pad = p.getBoolean("pad", pad);
+        level = p.getInt("level", level);
+        speed = p.getInt("speed", speed);
     }
 
     void save(SharedPreferences p) {
@@ -68,7 +79,8 @@ final class Model {
         }
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
-                .putBoolean("table", table).putBoolean("pad", pad).apply();
+                .putBoolean("table", table).putBoolean("pad", pad)
+                .putInt("level", level).putInt("speed", speed).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -83,7 +95,9 @@ final class Model {
     }
 
     boolean handleVisible(int i) {
-        if (locked || i >= FIRST_BALL + balls) return false;
+        if (locked) return false;
+        if (i == POWER_ZERO || i == POWER_FULL) return powerMarks;
+        if (i >= FIRST_BALL + balls) return false;
         return i != TOP_LEFT && i != BOTTOM_RIGHT || table;
     }
 
@@ -150,13 +164,35 @@ final class Model {
         return () -> Sim.run(l, t, r, b, radius, at, dx, dy, speed, sx, sy);
     }
 
+    /** What the auto player needs to know about a picture. */
+    Planner.Scene scene(Detector d, int w, int h) {
+        Planner.Scene s = new Planner.Scene();
+        s.left = left() * w;
+        s.top = top() * h;
+        s.right = right() * w;
+        s.bottom = bottom() * h;
+        s.r = d.radius > 0 ? d.radius : radius(w);
+        s.maxSpeed = maxSpeed;
+        s.aim = d.aim;
+        for (Detector.Ball b : d.balls) {
+            double[] at = {b.x, b.y};
+            if (d.cueFound && s.cue == null) {
+                s.cue = at;
+                continue;
+            }
+            if (b.black) s.black = s.balls.size();
+            s.balls.add(at);
+        }
+        return s;
+    }
+
     /** Takes over what a scan found. Returns the number of balls besides the cue ball. */
     int apply(Detector d, int w, int h) {
         int next = 0;
         for (int i = 0; i < d.balls.size(); i++) {
             Detector.Ball b = d.balls.get(i);
             int slot = i == 0 && d.cueFound ? CUE : FIRST_BALL + next;
-            if (slot >= COUNT) break;
+            if (slot >= FIRST_BALL + MAX_BALLS) break;
             move(slot, (float) b.x / w, (float) b.y / h);
             if (slot != CUE) {
                 color[slot] = b.color;

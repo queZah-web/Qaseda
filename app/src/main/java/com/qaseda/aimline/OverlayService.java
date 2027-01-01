@@ -29,6 +29,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
 /** Owns the overlay windows: the lines, one small window per handle, the power/spin pad and the menu. */
 public class OverlayService extends Service {
     static final String STOP = "com.qaseda.aimline.STOP";
@@ -51,9 +57,13 @@ public class OverlayService extends Service {
     private boolean scanning;
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout menu;
+    private TextView menuButton;
     private LinearLayout items;
     private WindowManager.LayoutParams menuParams;
-    private TextView lockItem, tableItem, padItem;
+    private TextView lockItem, tableItem, padItem, levelItem, speedItem, marksItem;
+    private AutoPlayer auto;
+    private boolean autoAfterConsent;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private int w, h;
     private float dp;
 
@@ -164,7 +174,7 @@ public class OverlayService extends Service {
     }
 
     private WindowManager.LayoutParams handleParams(int i) {
-        int size = Math.round((i >= Model.FIRST_BALL ? 30 : 40) * dp);
+        int size = Math.round((i >= Model.FIRST_BALL && i < Model.POWER_ZERO ? 30 : 40) * dp);
         WindowManager.LayoutParams p = params(size, size, 0);
         p.x = Math.round(model.x[i] * w - size / 2f);
         p.y = Math.round(model.y[i] * h - size / 2f);
@@ -204,14 +214,16 @@ public class OverlayService extends Service {
         Intent data = consent.getParcelableExtra("data");
         screen = new Screen(this, consent.getIntExtra("code", 0), data, w, h, () -> screen = null);
         // Give the consent dialog time to leave the screen.
-        main.postDelayed(this::scan, 700);
+        main.postDelayed(autoAfterConsent ? this::startAuto : this::scan, 700);
+        autoAfterConsent = false;
     }
 
     /** Hides the overlay for a moment, so the picture holds only the game. */
     private void scan() {
-        if (lines == null || scanning) return;
+        if (lines == null || scanning || auto != null) return;
         if (screen == null) {
-            startActivity(new Intent(this, ScanActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            autoAfterConsent = false;
+            askForScreen();
             return;
         }
         scanning = true;
@@ -221,6 +233,120 @@ public class OverlayService extends Service {
             if (screen == null) scanned(null);
             else screen.grab(w, h, this::scanned);
         }, 250);
+    }
+
+    private void askForScreen() {
+        startActivity(new Intent(this, ScanActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    private void startAuto() {
+        if (lines == null || scanning || auto != null) return;
+        if (GestureService.instance == null) {
+            Toast.makeText(this, R.string.need_gestures, Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
+        if (screen == null) {
+            autoAfterConsent = true;
+            askForScreen();
+            return;
+        }
+        model.powerMarks = false;
+        items.setVisibility(View.GONE);
+        menuButton.setText("■");
+        // The button stays visible as the way to stop, so keep it clear of the cloth being scanned.
+        placeMenu(0, 0);
+        auto = new AutoPlayer(new GamePort(), model.level, model.speed,
+                at(Model.POWER_ZERO), at(Model.POWER_FULL), new Random());
+        showForAuto(false);
+        auto.start();
+    }
+
+    private double[] at(int i) {
+        return new double[] {model.x[i] * w, model.y[i] * h};
+    }
+
+    private void showForAuto(boolean linesToo) {
+        setShown(false);
+        menu.setVisibility(View.VISIBLE);
+        lines.setVisibility(linesToo ? View.VISIBLE : View.GONE);
+    }
+
+    private final class GamePort implements AutoPlayer.Port {
+        @Override
+        public void look(Consumer<Planner.Scene> then) {
+            showForAuto(false);
+            int gw = w, gh = h;
+            main.postDelayed(() -> {
+                if (screen == null) then.accept(null);
+                else screen.grab(gw, gh, px -> {
+                    if (px == null || worker.isShutdown()) {
+                        then.accept(null);
+                        return;
+                    }
+                    worker.execute(() -> {
+                        Detector d = Detector.scan(px, gw, gh,
+                                Math.round(model.left() * gw), Math.round(model.top() * gh),
+                                Math.round(model.right() * gw), Math.round(model.bottom() * gh), model.radius(gw));
+                        Planner.Scene scene = model.scene(d, gw, gh);
+                        main.post(() -> then.accept(scene));
+                    });
+                });
+            }, 80);
+        }
+
+        @Override
+        public void drag(double[][] points, int ms, Consumer<Boolean> then) {
+            if (GestureService.instance == null) then.accept(false);
+            else GestureService.instance.drag(points, ms, then);
+        }
+
+        @Override
+        public void later(long ms, Runnable then) {
+            main.postDelayed(then, ms);
+        }
+
+        @Override
+        public void compute(Supplier<Planner.Shot> work, Consumer<Planner.Shot> then) {
+            worker.execute(() -> {
+                Planner.Shot shot = work.get();
+                main.post(() -> then.accept(shot));
+            });
+        }
+
+        @Override
+        public void show(Planner.Scene s, Planner.Shot shot) {
+            model.move(Model.CUE, (float) s.cue[0] / w, (float) s.cue[1] / h);
+            model.move(Model.AIM, (float) (s.cue[0] + 0.15 * h * Math.cos(shot.angle)) / w,
+                    (float) (s.cue[1] + 0.15 * h * Math.sin(shot.angle)) / h);
+            model.balls = Math.min(Model.MAX_BALLS, s.balls.size());
+            for (int i = 0; i < model.balls; i++) {
+                model.move(Model.FIRST_BALL + i, (float) s.balls.get(i)[0] / w, (float) s.balls.get(i)[1] / h);
+            }
+            model.power = (float) shot.power;
+            model.spin(0, 0);
+            showForAuto(true);
+            lines.changed();
+        }
+
+        @Override
+        public void learned(double maxSpeed) {
+            model.maxSpeed = (float) Math.max(0.6, Math.min(8, maxSpeed));
+        }
+
+        @Override
+        public void ended(AutoPlayer.End why) {
+            auto = null;
+            if (lines == null) return;
+            model.save(prefs);
+            menuButton.setText("🎱");
+            for (int i = 0; i < Model.COUNT; i++) wm.updateViewLayout(handles[i], handleParams(i));
+            pad.invalidate();
+            refresh();
+            int[] text = {R.string.auto_stopped, R.string.auto_cleared, R.string.auto_no_picture,
+                    R.string.auto_no_cue, R.string.auto_not_shooting, R.string.auto_cannot_aim, R.string.auto_touched};
+            Toast.makeText(OverlayService.this, text[why.ordinal()], Toast.LENGTH_LONG).show();
+        }
     }
 
     private void scanned(int[] px) {
@@ -260,18 +386,29 @@ public class OverlayService extends Service {
         TextView button = item("🎱", null);
         button.setTextSize(20);
         menu.addView(button);
+        menuButton = button;
 
         items = new LinearLayout(this);
         items.setOrientation(LinearLayout.VERTICAL);
         items.setVisibility(View.GONE);
         menu.addView(items);
-        add(v -> scan()).setText(R.string.scan);
-        lockItem = add(v -> model.locked = !model.locked);
-        tableItem = add(v -> {
-            model.table = !model.table || model.locked;
+        TextView[] row = addPair(R.string.auto, v -> startAuto(), R.string.level,
+                v -> model.level = (model.level + 1) % 3);
+        levelItem = row[1];
+        row = addPair(R.string.speed, v -> model.speed = (model.speed + 1) % 3, R.string.marks, v -> {
+            model.powerMarks = !model.powerMarks || model.locked;
             model.locked = false;
         });
-        padItem = add(v -> model.pad = !model.pad);
+        speedItem = row[0];
+        marksItem = row[1];
+        row = addPair(R.string.scan, v -> scan(), R.string.lock, v -> model.locked = !model.locked);
+        lockItem = row[1];
+        row = addPair(R.string.table, v -> {
+            model.table = !model.table || model.locked;
+            model.locked = false;
+        }, R.string.pad, v -> model.pad = !model.pad);
+        tableItem = row[0];
+        padItem = row[1];
         addPair(R.string.ball_add, v -> model.balls = Math.min(Model.MAX_BALLS, model.balls + 1),
                 R.string.ball_remove, v -> model.balls = Math.max(0, model.balls - 1));
         addPair(R.string.speed_up, v -> model.maxSpeed = Math.min(8f, model.maxSpeed * 1.06f),
@@ -294,7 +431,7 @@ public class OverlayService extends Service {
     }
 
     /** Two buttons side by side, to keep the menu short enough for a landscape phone. */
-    private void addPair(int plus, View.OnClickListener onPlus, int minus, View.OnClickListener onMinus) {
+    private TextView[] addPair(int plus, View.OnClickListener onPlus, int minus, View.OnClickListener onMinus) {
         LinearLayout row = new LinearLayout(this);
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
@@ -304,12 +441,13 @@ public class OverlayService extends Service {
         row.addView(a, half);
         row.addView(b, half);
         items.addView(row);
+        return new TextView[] {a, b};
     }
 
     private TextView action(View.OnClickListener action) {
         return item("", v -> {
             action.onClick(v);
-            if (!scanning) refresh();
+            if (!scanning && auto == null) refresh();
             model.save(prefs);
         });
     }
@@ -336,8 +474,10 @@ public class OverlayService extends Service {
     @SuppressLint("ClickableViewAccessibility")
     private void makeDraggable(View button) {
         int slop = ViewConfiguration.get(this).getScaledTouchSlop();
-        button.setOnClickListener(v ->
-                items.setVisibility(items.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
+        button.setOnClickListener(v -> {
+            if (auto != null) auto.stop();
+            else items.setVisibility(items.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
+        });
         button.setOnTouchListener(new View.OnTouchListener() {
             private float downX, downY;
             private int startX, startY;
@@ -378,10 +518,11 @@ public class OverlayService extends Service {
 
     private void refresh() {
         lockItem.setText(model.locked ? R.string.unlock : R.string.lock);
-        tableItem.setText(R.string.table);
         tableItem.setAlpha(model.table ? 1f : 0.6f);
-        padItem.setText(R.string.pad);
         padItem.setAlpha(model.pad ? 1f : 0.6f);
+        marksItem.setAlpha(model.powerMarks ? 1f : 0.6f);
+        levelItem.setText(new int[] {R.string.level_natural, R.string.level_pro, R.string.level_perfect}[model.level]);
+        speedItem.setText(new int[] {R.string.speed_slow, R.string.speed_normal, R.string.speed_fast}[model.speed]);
         setShown(true);
         lines.changed();
     }
@@ -390,6 +531,7 @@ public class OverlayService extends Service {
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         if (lines == null) return;
+        if (auto != null) auto.stop();
         measureScreen();
         WindowManager.LayoutParams p = (WindowManager.LayoutParams) lines.getLayoutParams();
         p.width = w;
@@ -402,6 +544,8 @@ public class OverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        if (auto != null) auto.stop();
+        worker.shutdown();
         main.removeCallbacksAndMessages(null);
         if (screen != null) screen.close();
         if (lines != null) {

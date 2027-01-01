@@ -32,7 +32,7 @@ final class HandleView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         float c = getWidth() / 2f, r = c - 3 * dp;
-        boolean corner = kind == Model.TOP_LEFT || kind == Model.BOTTOM_RIGHT;
+        boolean corner = kind == Model.TOP_LEFT || kind == Model.BOTTOM_RIGHT || kind >= Model.POWER_ZERO;
         int color = model.color[kind];
         for (int pass = 0; pass < 3; pass++) {
             paint.setStyle(pass == 0 ? Paint.Style.FILL : Paint.Style.STROKE);

@@ -52,6 +52,13 @@ public class OverlayTest {
         v.dispatchTouchEvent(MotionEvent.obtain(t, t, action, x, y, 0));
     }
 
+    private void click(ViewGroup items, int text) {
+        java.util.ArrayList<View> found = new java.util.ArrayList<>();
+        items.findViewsWithText(found, context.getString(text), View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1, found.size());
+        found.get(0).performClick();
+    }
+
     @Test public void overlayLifecycle() {
         ServiceController<OverlayService> c =
                 Robolectric.buildService(OverlayService.class).create().startCommand(0, 1);
@@ -78,9 +85,9 @@ public class OverlayTest {
         touch(menu.getChildAt(0), MotionEvent.ACTION_DOWN, 5, 5);
         touch(menu.getChildAt(0), MotionEvent.ACTION_UP, 5, 5);
         assertEquals(View.VISIBLE, items.getVisibility());
-        items.getChildAt(1).performClick();
+        click(items, R.string.lock);
         for (int i = 0; i < Model.COUNT; i++) assertEquals(View.GONE, views.get(1 + i).getVisibility());
-        items.getChildAt(2).performClick();
+        click(items, R.string.table);
         assertEquals(View.VISIBLE, views.get(1 + Model.TOP_LEFT).getVisibility());
 
         View pad = views.get(Model.COUNT + 1);
@@ -91,9 +98,17 @@ public class OverlayTest {
         touch(pad, MotionEvent.ACTION_DOWN, 190, 236);
         touch(pad, MotionEvent.ACTION_UP, 190, 236);
         assertEquals(-1f, s.model.spinY, 0.01f);
-        items.getChildAt(0).performClick();
+        click(items, R.string.scan);
         assertEquals(ScanActivity.class.getName(), shadowOf(RuntimeEnvironment.getApplication())
                 .getNextStartedActivity().getComponent().getClassName());
+
+        click(items, R.string.auto);
+        assertEquals(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity().getAction());
+        click(items, R.string.level_pro);
+        assertEquals(AutoPlayer.PERFECT, s.model.level);
+        click(items, R.string.marks);
+        assertEquals(View.VISIBLE, views.get(1 + Model.POWER_FULL).getVisibility());
 
         s.onConfigurationChanged(context.getResources().getConfiguration());
         c.destroy();
@@ -177,10 +192,20 @@ public class OverlayTest {
         for (Detector.Ball b : d.balls) {
             System.out.printf("%.0f,%.0f r%.1f w%.2f %08x%n", b.x, b.y, b.r, b.white, b.color);
         }
+        assertEquals(16, d.balls.size());
+        Planner.Scene scene = m.scene(d, w, h);
+        assertEquals(869, scene.balls.get(scene.black)[0], 2);
+        t = System.nanoTime();
+        Planner.Shot shot = Planner.best(scene, true);
+        System.out.printf("plan ms %.0f angle %.1f power %.2f safety %.2f%n", (System.nanoTime() - t) / 1e6,
+                Math.toDegrees(shot.angle), shot.power, shot.safety);
         m.apply(d, w, h);
         render(game, m, "soft", 0.3f, 0, 0);
         render(game, m, "hard", 1f, 0, 0);
         render(game, m, "draw", 0.6f, 0.7f, -0.7f);
+        m.move(Model.AIM, m.x[Model.CUE] + (float) (0.1 * h * Math.cos(shot.angle)) / w,
+                m.y[Model.CUE] + (float) (0.1 * Math.sin(shot.angle)));
+        render(game, m, "auto", (float) shot.power, 0, 0);
         for (int i = 0; i < 200; i++) m.shot(w, h).get();
         t = System.nanoTime();
         for (int i = 0; i < 100; i++) m.shot(w, h).get();

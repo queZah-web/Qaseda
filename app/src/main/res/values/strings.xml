@@ -5,7 +5,7 @@
     <string name="stop">إيقاف</string>
     <string name="need_permission">فعّل «الظهور فوق التطبيقات» لـ«خط العصا»، ثم ارجع واضغط تشغيل</string>
     <string name="running">خط العصا شغّال</string>
-    <string name="help">١. اضغط «تشغيل» ثم افتح لعبتك.\n\n٢. اسحب المربعين إلى زاويتي القماش الداخليتين: أعلى اليسار وأسفل اليمين. مرة واحدة تكفي.\n\n٣. من الزر العائم اضغط «مسح الكرات» ووافق على مشاركة الشاشة كاملة، فتتحدد الكرات تلقائياً. الصورة تُحلّل داخل التلفون ولا تُحفظ. ويمكنك سحب أي دائرة لتصحيحها.\n\n٤. الدائرة الزرقاء تحدد اتجاه الضربة.\n\n٥. من لوحة القوة حدّد القوة، ومن الكرة البيضاء حدّد السبن. الدوائر الممتلئة هي أماكن وقوف الكرات، و✕ تعني أنها تسقط.\n\n٦. إذا توقفت الكرات في لعبتك أبعد أو أقرب من الخط، عدّل «السرعة» + أو −.</string>
+    <string name="help">١. اضغط «تشغيل» ثم افتح لعبتك.\n\n٢. اسحب المربعين إلى زاويتي القماش الداخليتين: أعلى اليسار وأسفل اليمين. مرة واحدة تكفي.\n\n٣. من الزر العائم اضغط «مسح الكرات» ووافق على مشاركة الشاشة كاملة، فتتحدد الكرات تلقائياً. الصورة تُحلّل داخل التلفون ولا تُحفظ. ويمكنك سحب أي دائرة لتصحيحها.\n\n٤. الدائرة الزرقاء تحدد اتجاه الضربة.\n\n٥. من لوحة القوة حدّد القوة، ومن الكرة البيضاء حدّد السبن. الدوائر الممتلئة هي أماكن وقوف الكرات، و✕ تعني أنها تسقط.\n\n٦. إذا توقفت الكرات في لعبتك أبعد أو أقرب من الخط، عدّل «السرعة» + أو −.\n\n٧. للعب التلقائي: اضغط «زر القوة»، وضع المربع الأخضر حيث يبدأ سحب القوة والبنفسجي حيث تكون كاملة. ثم اختر المستوى واضغط «لعب تلقائي». للإيقاف اضغط ■.</string>
     <string name="lock">🔒 قفل</string>
     <string name="unlock">🔓 تعديل</string>
     <string name="table">▭ الطاولة</string>
@@ -20,4 +20,23 @@
     <string name="speed_down">السرعة −</string>
     <string name="scan_found">لقيت %d كرة</string>
     <string name="scan_failed">ما لقيت كرات، تأكد من زوايا الطاولة وحجم الكرة</string>
+    <string name="auto">▶ لعب تلقائي</string>
+    <string name="level">المستوى</string>
+    <string name="level_natural">🙂 طبيعي</string>
+    <string name="level_pro">😎 Pro</string>
+    <string name="level_perfect">🎯 شبه غش</string>
+    <string name="speed">سرعة اللعب</string>
+    <string name="speed_slow">لعب: بطيء</string>
+    <string name="speed_normal">لعب: عادي</string>
+    <string name="speed_fast">لعب: سريع</string>
+    <string name="marks">⇕ زر القوة</string>
+    <string name="gestures_about">يسمح لـ«خط العصا» بتحريك العصا والضرب عند تشغيل اللعب التلقائي فقط. لا يقرأ محتوى التطبيقات.</string>
+    <string name="need_gestures">فعّل «خط العصا» من إعدادات إمكانية الوصول، ثم ارجع واضغط لعب تلقائي</string>
+    <string name="auto_stopped">توقف اللعب التلقائي</string>
+    <string name="auto_cleared">خلصت كل الكرات 🎉</string>
+    <string name="auto_no_picture">توقف: ما كدرت أشوف الشاشة</string>
+    <string name="auto_no_cue">توقف: ما لقيت الكرة البيضاء</string>
+    <string name="auto_not_shooting">توقف: الضربة ما اشتغلت، عدّل علامتي زر القوة</string>
+    <string name="auto_cannot_aim">توقف: ما كدرت أوجّه العصا</string>
+    <string name="auto_touched">توقف لأنك لمست الشاشة</string>
 </resources>

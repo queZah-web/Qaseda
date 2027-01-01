@@ -8,6 +8,7 @@ final class Detector {
     static final class Ball {
         double x, y, r, white;
         int color;
+        boolean black;
     }
 
     /** Cue ball first when one was recognised. */
@@ -167,7 +168,9 @@ final class Detector {
         b.white = (double) white / n;
         int cr = (int) (r / weight), cg = (int) (g / weight), cb = (int) (bl / weight);
         // A black ball's own colour would not show up as a line on the cloth.
-        b.color = Math.max(cr, Math.max(cg, cb)) < 110 || weight / n < 40 ? 0xFFB8BECC
+        boolean grey = Math.max(cr, Math.max(cg, cb)) < 110 || weight / n < 40;
+        b.black = grey && b.white < 0.5;
+        b.color = grey ? 0xFFB8BECC
                 : 0xFF000000 | cr << 16 | cg << 8 | cb;
     }
 
