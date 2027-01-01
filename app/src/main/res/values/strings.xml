@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">خط العصا</string>
+    <string name="start">تشغيل فوق الشاشة</string>
+    <string name="stop">إيقاف</string>
+    <string name="need_permission">فعّل «الظهور فوق التطبيقات» لـ«خط العصا»، ثم ارجع واضغط تشغيل</string>
+    <string name="running">خط العصا شغّال</string>
+    <string name="help">١. اضغط «تشغيل» ثم افتح لعبتك.\n\n٢. من الزر العائم اختر «الطاولة»، واسحب المربعين إلى زاويتي القماش الداخليتين: أعلى اليسار وأسفل اليمين.\n\n٣. اسحب الدائرة البيضاء إلى الكرة البيضاء، والزرقاء إلى أي نقطة على خط التصويب.\n\n٤. لرسم مسار كرة ثانية اختر «الهدف»، واسحب الدائرة الصفراء إليها.\n\n٥. اضغط «قفل» حتى تختفي المقابض ويصير اللمس كله للعبة.</string>
+    <string name="lock">🔒 قفل</string>
+    <string name="unlock">🔓 تعديل</string>
+    <string name="table">▭ الطاولة</string>
+    <string name="target">◎ الهدف</string>
+    <string name="bounces">↯ ارتداد: %d</string>
+    <string name="size_up">حجم الكرة +</string>
+    <string name="size_down">حجم الكرة −</string>
+    <string name="close">✕ إغلاق</string>
+</resources>
