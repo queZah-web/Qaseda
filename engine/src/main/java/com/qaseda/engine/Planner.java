@@ -22,6 +22,8 @@ public final class Planner {
         public boolean neverBlack;
         /** Strength of the game's spin relative to {@link Sim}; 0 when spin cannot be used. */
         public double spin;
+        /** How lively the cushions are relative to {@link Sim}. */
+        public double rail = 1;
         /** Current cue direction, or null if it could not be seen. */
         public double[] aim;
         /** Whether this is a match whose display could be read, and if so whether it is our turn. */
@@ -53,6 +55,8 @@ public final class Planner {
     /** Relative spin and power errors a spin shot has to survive. */
     private static final double[][] SPIN_ERRORS = {{0.35, 0}, {-0.35, 0}, {0.2, 0.08}, {-0.2, -0.08},
             {0.2, -0.08}, {-0.2, 0.08}};
+    /** Cushions differ between games and are only learned roughly. */
+    private static final double[] RAIL_ERRORS = {0.93, 1.07};
     /** Random variations a shot must survive without sinking the black, which loses the game. */
     private static final int BLACK_CHECKS = 60;
     private static final int MAX_CANDIDATES = 14;
@@ -125,16 +129,30 @@ public final class Planner {
         }
         if (depth > 0) addSpin(depth);
         if (safety() < 0.75) {
-            // Nothing easy: look for banks, combinations and caroms in every direction.
-            List<double[]> tries = new ArrayList<>();
-            int directions = depth > 0 ? 1080 : 360;
-            for (int i = 0; i < directions; i++) {
-                for (double power : new double[] {0.35, 0.55, 0.8}) {
-                    tries.add(new double[] {2 * Math.PI * i / directions, power, 0, 0});
+            // Nothing easy: off a cushion, or through other balls.
+            if (depth > 0) {
+                List<double[]> tries = new ArrayList<>();
+                for (double[] t : tricks(depth)) {
+                    for (double off : TRICK_OFFSETS) {
+                        for (double power : TRICK_POWERS) tries.add(new double[] {t[0] + Math.toRadians(off), power, 0, 0});
+                    }
                 }
+                rateAll(tries, depth);
             }
-            rateAll(tries, depth);
+            if (safety() < 0.6) {
+                // Whatever else there may be, such as glancing off one ball into another.
+                List<double[]> tries = new ArrayList<>();
+                int directions = depth > 0 ? 1080 : 360;
+                for (double power : new double[] {0.35, 0.55, 0.8}) {
+                    for (int i = 0; i < directions; i++) {
+                        // Spread out, in case time runs out.
+                        tries.add(new double[] {2 * Math.PI * (i * 7L % directions) / directions, power, 0, 0});
+                    }
+                }
+                rateAll(tries, depth);
+            }
             if (depth > 0) addSpin(depth);
+            for (int round = 0; depth > 0 && round < 2 && !top.isEmpty() && safety() < 0.95; round++) refine(depth, round);
         }
         if (top.isEmpty()) return safe();
         if (depth == 2) {
@@ -145,6 +163,8 @@ public final class Planner {
         }
         return top.get(0);
     }
+
+    private static final int BREAK_ROUNDS = 24;
 
     /** Whether the balls still stand together as a game begins. */
     public static boolean racked(Scene s) {
@@ -166,9 +186,40 @@ public final class Planner {
         for (double[] b : s.balls) {
             if (Math.hypot(b[0] - s.cue[0], b[1] - s.cue[1]) < Math.hypot(near[0] - s.cue[0], near[1] - s.cue[1])) near = b;
         }
+        double straight = Math.atan2(near[1] - s.cue[1], near[0] - s.cue[0]);
+        // How a rack breaks depends on next to nothing, so what counts is how often each way goes well.
+        List<double[]> ways = new ArrayList<>();
+        for (int i = 0; i <= 24; i++) {
+            double off = Math.toRadians(0.28 * (i % 2 == 0 ? i / 2 : -(i + 1) / 2));
+            for (double power : new double[] {1, 0.88}) ways.add(new double[] {straight + off, power, 0});
+        }
+        for (int round = 0; round < BREAK_ROUNDS; round++) {
+            int seed = round;
+            if (deadline != 0 && round > 2 && System.nanoTime() > deadline) break;
+            ways.parallelStream().forEach(way -> {
+                Random random = new Random(31L * seed + 5);
+                double[][] balls = new double[all.length][];
+                for (int i = 0; i < all.length; i++) {
+                    balls[i] = new double[] {all[i][0] + 0.03 * s.r * random.nextGaussian(), all[i][1] + 0.03 * s.r * random.nextGaussian()};
+                }
+                Sim.Result result = play(balls, way[0] + Math.toRadians(0.08 * random.nextGaussian()),
+                        way[1] * (1 + 0.04 * random.nextGaussian()), 0, 0, 1 + 0.05 * random.nextGaussian());
+                int potted = 0;
+                boolean scratch = result.firstHit < 0, black = false;
+                for (Sim.Track t : result.tracks) {
+                    if (!t.pocketed) continue;
+                    if (t.ball == 0) scratch = true;
+                    else if (isBlack(t.ball)) black = true;
+                    else potted++;
+                }
+                way[2] += black ? -2 : scratch ? -1 : potted > 0 ? 1 + 0.15 * (potted - 1) : 0;
+            });
+        }
+        double[] best = ways.get(0);
+        for (double[] way : ways) if (way[2] > best[2]) best = way;
         Shot shot = new Shot();
-        shot.angle = Math.atan2(near[1] - s.cue[1], near[0] - s.cue[0]);
-        shot.power = 0.95;
+        shot.angle = best[0];
+        shot.power = best[1];
         return shot;
     }
 
@@ -179,6 +230,43 @@ public final class Planner {
             if (p.pots(p.play(p.all, angle + off, power, spinX, spinY)) <= 0) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether this shot is sure to touch a ball that may be touched, also if it comes out a little to
+     * either side.
+     */
+    public static boolean legal(Scene s, double angle, double power, double spinX, double spinY) {
+        Planner p = new Planner(s);
+        for (double off : new double[] {0, 0.004, -0.004}) {
+            int hit = p.play(p.all, angle + off, power, spinX, spinY).firstHit;
+            if (hit < 0 || s.target != null && p.skip(hit)) return false;
+        }
+        return true;
+    }
+
+    /** On an open table, the kind that is easier to clear: 1 for solids, 2 for stripes. */
+    public static int better(Scene s) {
+        Planner p = new Planner(s);
+        double[] sum = new double[2], most = new double[2];
+        int[] n = new int[2];
+        for (int b = 1; b < p.all.length; b++) {
+            if (p.isBlack(b)) continue;
+            int kind = s.stripe[b - 1] ? 1 : 0;
+            double here = 0, anywhere = 0;
+            for (double[] pocket : p.pockets) {
+                here = Math.max(here, p.ease(s.cue, p.all, b, pocket, null));
+                // From straight behind, wherever the cue ball may come to lie later.
+                double dx = p.all[b][0] - pocket[0], dy = p.all[b][1] - pocket[1], d = Math.max(1, Math.hypot(dx, dy));
+                double[] behind = {p.all[b][0] + 5 * s.r * dx / d, p.all[b][1] + 5 * s.r * dy / d};
+                anywhere = Math.max(anywhere, p.ease(behind, p.all, b, pocket, null));
+            }
+            sum[kind] += anywhere;
+            most[kind] = Math.max(most[kind], here);
+            n[kind]++;
+        }
+        for (int k = 0; k < 2; k++) sum[k] = sum[k] / Math.max(1, n[k]) + 0.8 * most[k] - 0.05 * n[k];
+        return sum[1] > sum[0] ? 2 : 1;
     }
 
     /** Index in balls of the first ball this shot reaches, or -1 if it reaches none. */
@@ -193,6 +281,116 @@ public final class Planner {
         Planner next = new Planner(after);
         next.rateAll(next.straight(next.direct()), 0);
         return next.safety();
+    }
+
+    /** Looks close around the best shots for versions of them that leave more room for error. */
+    private void refine(int depth, int round) {
+        List<double[]> tries = new ArrayList<>();
+        double step = round == 0 ? 0.16 : 0.07;
+        for (Shot t : new ArrayList<>(top)) {
+            for (int i = -2; i <= 2; i++) {
+                for (double k : new double[] {1, 0.88, 1.13}) {
+                    if (i == 0 && k == 1) continue;
+                    tries.add(new double[] {t.angle + Math.toRadians(step * i), Math.min(1, t.power * k), t.spinX, t.spinY});
+                }
+            }
+        }
+        rateAll(tries, depth);
+    }
+
+    private static final double[] TRICK_OFFSETS = {0, 0.2, -0.2, 0.45, -0.45, 0.8, -0.8}, TRICK_POWERS = {0.5, 0.35, 0.7, 0.95};
+    private static final int MAX_TRICKS = 36;
+
+    /**
+     * Aim angles that pot by way of a cushion or other balls, likeliest first, as {angle, ease}.
+     * Depth 1 uses one cushion, or one ball onto another; depth 2 up to four balls, and the cue ball
+     * off a cushion.
+     */
+    private List<double[]> tricks(int depth) {
+        List<double[]> out = new ArrayList<>();
+        boolean[] used = new boolean[all.length];
+        for (int b = 1; b < all.length; b++) {
+            if (skip(b)) continue;
+            used[b] = true;
+            for (double[] pocket : pockets) {
+                chain(b, pocket, pocket, 1, depth == 2 ? 4 : 2, depth == 2, used, out);
+                for (int side = 0; side < 4; side++) {
+                    double[] image = image(pocket, side);
+                    double[] on = image == null ? null : crossing(all[b], image, side);
+                    if (on == null || blocked(on, pocket, used)) continue;
+                    // Off a cushion near a pocket it would only rattle there.
+                    boolean clear = true;
+                    for (double[] p : pockets) clear &= Math.hypot(on[0] - p[0], on[1] - p[1]) > 3.5 * s.r;
+                    if (clear) chain(b, image, on, 0.45, depth == 2 ? 2 : 1, false, used, out);
+                }
+            }
+            used[b] = false;
+        }
+        out.sort((a, b) -> Double.compare(b[1], a[1]));
+        return out.subList(0, Math.min(MAX_TRICKS, out.size()));
+    }
+
+    /**
+     * Ball b has to go towards a place, free of others up to there: played by the cue ball itself, or by
+     * another ball that has to come to where the cue ball would.
+     */
+    private void chain(int b, double[] towards, double[] until, double ease, int balls, boolean kicks,
+            boolean[] used, List<double[]> out) {
+        if (blocked(all[b], until, used)) return;
+        double[] g = ghost(all[b], towards);
+        if (g[0] < s.left + s.r || g[0] > s.right - s.r || g[1] < s.top + s.r || g[1] > s.bottom - s.r) return;
+        double ux = all[b][0] - g[0], uy = all[b][1] - g[1], w = s.right - s.left;
+        double length = Math.hypot(until[0] - all[b][0], until[1] - all[b][1]);
+        ease /= 1 + 3 * length / w;
+        if (!skip(b)) {
+            double d = Math.hypot(g[0] - s.cue[0], g[1] - s.cue[1]);
+            double cut = ((g[0] - s.cue[0]) * ux + (g[1] - s.cue[1]) * uy) / Math.max(1e-6, d * 2 * s.r);
+            if (cut > 0.2 && !blocked(s.cue, g, used)) {
+                out.add(new double[] {Math.atan2(g[1] - s.cue[1], g[0] - s.cue[0]), ease * cut / (1 + 2 * d / w)});
+            }
+            for (int side = 0; kicks && side < 4; side++) {
+                double[] image = image(g, side), on = image == null ? null : crossing(s.cue, image, side);
+                if (on == null || blocked(s.cue, on, used) || blocked(on, g, used)) continue;
+                d = Math.hypot(g[0] - on[0], g[1] - on[1]);
+                cut = ((g[0] - on[0]) * ux + (g[1] - on[1]) * uy) / Math.max(1e-6, d * 2 * s.r);
+                if (cut > 0.3) out.add(new double[] {Math.atan2(on[1] - s.cue[1], on[0] - s.cue[0]), 0.3 * ease * cut / (1 + 2 * d / w)});
+            }
+        }
+        if (balls <= 1) return;
+        for (int a = 1; a < all.length; a++) {
+            if (used[a]) continue;
+            double dx = g[0] - all[a][0], dy = g[1] - all[a][1], d = Math.hypot(dx, dy);
+            double cut = (dx * ux + dy * uy) / Math.max(1e-6, d * 2 * s.r);
+            if (cut < 0.3 && d > 0.2 * s.r) continue;
+            used[a] = true;
+            chain(a, d > 0.2 * s.r ? g : all[b], g, 0.5 * ease * Math.max(0.3, cut), balls - 1, false, used, out);
+            used[a] = false;
+        }
+    }
+
+    private boolean blocked(double[] from, double[] to, boolean[] used) {
+        for (int i = 1; i < all.length; i++) if (!used[i] && near(all[i], from, to) < 1.96 * s.r) return true;
+        return false;
+    }
+
+    /** Where a place beyond a cushion seems to be, for a ball that comes off it slower than it came. */
+    private double[] image(double[] p, int side) {
+        double back = Math.min(1, 0.8 * s.rail);
+        double line = side == 0 ? s.left + s.r : side == 1 ? s.right - s.r : side == 2 ? s.top + s.r : s.bottom - s.r;
+        double away = (side < 2 ? p[0] : p[1]) - line;
+        if (side % 2 == 0 ? away < s.r : away > -s.r) return null;
+        return side < 2 ? new double[] {line - away / back, p[1]} : new double[] {p[0], line - away / back};
+    }
+
+    /** Where the way to that image meets the cushion. */
+    private double[] crossing(double[] from, double[] image, int side) {
+        double line = side == 0 ? s.left + s.r : side == 1 ? s.right - s.r : side == 2 ? s.top + s.r : s.bottom - s.r;
+        double a = side < 2 ? from[0] : from[1], b = side < 2 ? image[0] : image[1];
+        if (Math.abs(b - a) < 1e-6) return null;
+        double k = (line - a) / (b - a);
+        if (k <= 0.01 || k >= 1) return null;
+        double[] on = {from[0] + k * (image[0] - from[0]), from[1] + k * (image[1] - from[1])};
+        return on[0] < s.left || on[0] > s.right || on[1] < s.top || on[1] > s.bottom ? null : on;
     }
 
     /** Aim angles for the unobstructed pots, easiest first. */
@@ -250,7 +448,7 @@ public final class Planner {
 
     /**
      * Learns how hard the game really hits and spins: the full-power speed and spin strength that
-     * best explain where the balls of a finished shot came to rest. Returns {speed, spin},
+     * best explain where the balls of a finished shot came to rest. Returns {speed, spin, misfit, cushions},
      * or null if nothing explains it.
      */
     public static double[] learn(Scene before, double angle, double power, double spinX, double spinY, Scene after) {
@@ -260,13 +458,13 @@ public final class Planner {
         List<double[]> guesses = new ArrayList<>();
         for (int i = -30; i <= 30; i++) {
             double speed = before.maxSpeed * Math.exp(i * 0.025);
-            if (!spun) guesses.add(new double[] {speed, before.spin, 0});
-            else for (double k = 0; k <= 1.81; k += 0.2) guesses.add(new double[] {speed, k, 0});
+            if (!spun) for (int k = -3; k <= 3; k++) guesses.add(new double[] {speed, before.spin, 0, before.rail * (1 + 0.07 * k)});
+            else for (double k = 0; k <= 1.81; k += 0.2) guesses.add(new double[] {speed, k, 0, before.rail});
         }
         guesses.parallelStream().forEach(g -> {
             double[][] at = p.all.clone();
-            for (Sim.Track t : Sim.run(before.left, before.top, before.right, before.bottom, before.r, p.all,
-                    Math.cos(angle), Math.sin(angle), power * g[0], spinX * g[1], spinY * g[1])) {
+            for (Sim.Track t : Sim.play(before.left, before.top, before.right, before.bottom, before.r, p.all,
+                    Math.cos(angle), Math.sin(angle), power * g[0], spinX * g[1], spinY * g[1], false, g[3]).tracks) {
                 at[t.ball] = t.pocketed ? null : t.end();
             }
             // Long chains of hits are unpredictable, so no single ball may dominate.
@@ -284,7 +482,8 @@ public final class Planner {
             // Several speeds can explain one shot equally well; then the one nearest to what earlier
             // shots taught is right.
             g[2] += 2 * before.r * Math.abs(Math.log(g[0] / before.maxSpeed))
-                    + 0.5 * before.r * Math.abs(g[1] - before.spin);
+                    + 0.5 * before.r * Math.abs(g[1] - before.spin)
+                    + 2 * before.r * Math.abs(Math.log(g[3] / before.rail));
         }
         double[] best = guesses.get(0);
         for (double[] g : guesses) if (g[2] < best[2]) best = g;
@@ -307,8 +506,12 @@ public final class Planner {
     }
 
     private Sim.Result play(double[][] balls, double angle, double power, double spinX, double spinY) {
+        return play(balls, angle, power, spinX, spinY, 1);
+    }
+
+    private Sim.Result play(double[][] balls, double angle, double power, double spinX, double spinY, double rail) {
         return Sim.play(s.left, s.top, s.right, s.bottom, s.r, balls, Math.cos(angle), Math.sin(angle),
-                Math.min(1, power) * s.maxSpeed, spinX * s.spin, spinY * s.spin, false);
+                Math.min(1, power) * s.maxSpeed, spinX * s.spin, spinY * s.spin, false, s.rail * rail);
     }
 
     /** Balls usefully potted; -1 for a foul, -2 if the black goes down in a way that loses. */
@@ -337,9 +540,11 @@ public final class Planner {
         int pots = pots(tracks);
         if (pots <= 0) return null;
         boolean spun = sx != 0 || sy != 0;
-        int trials = ERRORS.length + NUDGED + (spun ? SPIN_ERRORS.length : 0), good = trials;
+        int spins = spun ? SPIN_ERRORS.length : 0, trials = ERRORS.length + NUDGED + spins + RAIL_ERRORS.length, good = trials, lost = 0;
         // Spin has to earn its place: it adds a step and one more thing that can differ.
-        double extras = 0.3 * pots - 0.5 * power - (spun ? 0.7 : 0);
+        double extras = 0.3 * pots - 0.5 * power - (spun ? 0.7 : 0)
+                // Off a cushion first, much has to go right before anything is hit at all.
+                - (tracks.railsBeforeHit > 0 ? 2.5 : 0);
         double most = extras + (lookAhead ? 3 : 1);
         boolean nearBlack = touchesBlack(tracks);
         for (int i = 0; i < trials; i++) {
@@ -348,6 +553,8 @@ public final class Planner {
                 varied = play(all, angle + Math.toRadians(ERRORS[i][0]), power * (1 + ERRORS[i][1]), sx, sy);
             } else if (i < ERRORS.length + NUDGED) {
                 varied = play(nudged[i - ERRORS.length], angle, power, sx, sy);
+            } else if (i >= trials - RAIL_ERRORS.length) {
+                varied = play(all, angle, power, sx, sy, RAIL_ERRORS[trials - 1 - i]);
             } else {
                 double[] e = SPIN_ERRORS[i - ERRORS.length - NUDGED];
                 varied = play(all, angle, power * (1 + e[1]), sx * (1 + e[0]), sy * (1 + e[0]));
@@ -356,6 +563,8 @@ public final class Planner {
             nearBlack |= touchesBlack(varied);
             if (got == -2) return null;
             if (got <= 0) good--;
+            // Hitting nothing, or the wrong ball, is worse than merely not potting.
+            if ((varied.firstHit < 0 || s.target != null && skip(varied.firstHit)) && ++lost > trials / 10) return null;
             if (10.0 * good / trials + most <= floor) return null;
         }
         Shot shot = new Shot();
@@ -399,7 +608,7 @@ public final class Planner {
             }
             double spin = 1 + 0.3 * random.nextGaussian();
             Sim.Result tracks = play(balls, t[0] + Math.toRadians(0.3 * random.nextGaussian()),
-                    t[1] * (1 + 0.12 * random.nextGaussian()), t[2] * spin, t[3] * spin);
+                    t[1] * (1 + 0.12 * random.nextGaussian()), t[2] * spin, t[3] * spin, 1 + 0.06 * random.nextGaussian());
             if (pots(tracks) == -2) return true;
             // The black was never reached: a few variations are enough to trust that.
             for (Sim.Track track : tracks.tracks) {
@@ -432,6 +641,7 @@ public final class Planner {
         a.bottom = s.bottom;
         a.r = s.r;
         a.maxSpeed = s.maxSpeed;
+        a.rail = s.rail;
         a.neverBlack = s.neverBlack;
         if (s.target != null) a.target = new boolean[0];
         double[][] at = all.clone();
@@ -530,9 +740,10 @@ public final class Planner {
             if (best.score > -10 && late()) break;
             for (double power : new double[] {0.25, 0.5, 0.8}) {
                 Sim.Result result = play(all, angle, power, 0, 0);
-                if (result.firstHit < 0 || pots(result) < 0 || s.target != null && !result.railAfterHit) continue;
+                if (result.firstHit < 0 || result.railsBeforeHit > 0 && best.score > -10 || pots(result) < 0 || s.target != null && !result.railAfterHit) continue;
                 double score = s.target == null ? nextEase(result.tracks, false) : -nextEase(result.tracks, true);
-                if (score <= best.score || sinksBlack(new double[] {angle, power, 0, 0}, 25)) continue;
+                if (result.railsBeforeHit > 0) score -= 5;
+                if (score <= best.score || !legal(s, angle, power, 0, 0) || sinksBlack(new double[] {angle, power, 0, 0}, 25)) continue;
                 best.score = score;
                 best.angle = angle;
                 best.power = power;

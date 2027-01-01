@@ -81,7 +81,12 @@ final class Detector {
             d.balls.add(i == cue ? 0 : d.balls.size(), b);
         }
         d.cueFound = cue >= 0;
-        if (d.cueFound) d.findAim(d.balls.get(0));
+        if (d.cueFound) {
+            List<Ball> alike = new ArrayList<>();
+            for (Ball b : d.balls) if (t.cueLikeness(px, new double[] {b.x, b.y}) > 0.4) alike.add(b);
+            d.confirmCue(alike);
+            d.findAim(d.balls.get(0));
+        }
         return d;
     }
 
@@ -150,7 +155,51 @@ final class Detector {
             balls.remove(cue);
             balls.add(0, cue);
         }
-        if (cueFound) findAim(balls.get(0));
+        if (!cueFound) return;
+        List<Ball> alike = new ArrayList<>();
+        for (Ball b : balls) if ((b.white > 0.6 || b.light > 0.5) && b.colored < 0.3) alike.add(b);
+        confirmCue(alike);
+        findAim(balls.get(0));
+    }
+
+    /** A stripe that shows its white end can pass for the cue ball, but the cue points at only one of them. */
+    private void confirmCue(List<Ball> alike) {
+        if (alike.size() < 2) return;
+        Ball best = balls.get(0);
+        double near = stickGap(best);
+        for (Ball b : alike) {
+            double gap = b.black || b == balls.get(0) ? 99 : stickGap(b);
+            // One that merely lies further along the same line has the real cue ball in between.
+            if (gap >= near - 1) continue;
+            near = gap;
+            best = b;
+        }
+        balls.remove(best);
+        balls.add(0, best);
+    }
+
+    /** How far from the ball the cue that points at it ends, in ball radii; 50 if none does. */
+    private double stickGap(Ball b) {
+        boolean learned = taught != null && taught.knowsStick();
+        double a = learned ? taught.stick(px, new double[] {b.x, b.y}) : Double.NaN;
+        learned &= !Double.isNaN(a);
+        if (!learned) a = findStick(b);
+        if (Double.isNaN(a)) return 50;
+        if (b != balls.get(0)) {
+            // Among others, their colours could look like a cue.
+            for (Ball o : balls) {
+                double along = ((o.x - b.x) * Math.cos(a) + (o.y - b.y) * Math.sin(a)) / b.r;
+                double beside = Math.abs((o.y - b.y) * Math.cos(a) - (o.x - b.x) * Math.sin(a)) / b.r;
+                if (o != b && along > 0 && along < 7 && beside < 1.1) return 50;
+            }
+        }
+        int run = 0;
+        for (double t = 1.2; t < 30; t += 0.1) {
+            double x = b.x + t * b.r * Math.cos(a), y = b.y + t * b.r * Math.sin(a);
+            run = (learned ? taught.stickAt(px, x, y) : isWood(at((int) Math.round(x), (int) Math.round(y)))) ? run + 1 : 0;
+            if (run >= 25) return t - 2.4;
+        }
+        return 49;
     }
 
     private boolean nearPocket(double x, double y, double r) {

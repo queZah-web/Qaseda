@@ -57,9 +57,9 @@ final class AutoPlayer {
     }
 
     // Per level: aim error (degrees), power error, thinking time, drag time, accepted aim (degrees).
-    private static final double[] AIM_ERROR = {0.7, 0.3, 0}, POWER_ERROR = {0.08, 0.04, 0};
+    private static final double[] AIM_ERROR = {0.7, 0.1, 0}, POWER_ERROR = {0.08, 0.02, 0};
     private static final int[] THINK = {3000, 1200, 250}, DRAG = {900, 500, 250};
-    private static final double[] TOLERANCE = {0.25, 0.2, 0.12};
+    private static final double[] TOLERANCE = {0.25, 0.14, 0.12};
     /** Slow, normal, fast. */
     private static final double[] PACE = {1.7, 1, 0.45};
     /** Long enough to see the chosen lines before the cue moves. */
@@ -105,6 +105,7 @@ final class AutoPlayer {
     /** Whether the cue has turned out to point the other way from how it is read. */
     private boolean reversed;
     private boolean aimSeen;
+    private int straightShots;
     /** Power places tried since a shot last worked. */
     private int tried;
     /** Whether a touch on the table shoots as it lifts, away from where the finger pulled. */
@@ -131,6 +132,20 @@ final class AutoPlayer {
     /** What the last shot should have hit first, and balls that stayed put although hit: likely not balls. */
     private double[] aimedAt;
     private final List<double[]> doubted = new ArrayList<>();
+    /** All that was ever doubted in this game, and what has proved not to be a ball. */
+    private final List<double[]> suspects = new ArrayList<>(), ghosts = new ArrayList<>();
+    /** Pictures of this aim in which the ball to hit was not there, and shots given up over it. */
+    private int vanished, givenUp;
+    /** Whether the cue has been seen at all, and shots whose aim was confirmed. */
+    private boolean cueKnown;
+    private int confirmed;
+    /** Pictures in a row that did not show the cue, and shots in a row that looked reversed. */
+    private int blinks, oppositeShots;
+    /** Where the last drag should have left the cue, and how often lately it did. */
+    private double expected = Double.NaN;
+    private int obedient;
+    /** How lively the cushions have turned out to be. */
+    private double rail = 1;
 
     AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
             double spin, Random random) {
@@ -226,15 +241,20 @@ final class AutoPlayer {
         return restarted || Planner.racked(now);
     }
 
-    /** Whether someone has played: that moves the cue ball and at least one other. */
-    private static boolean played(Planner.Scene a, Planner.Scene b) {
-        if (Math.hypot(a.cue[0] - b.cue[0], a.cue[1] - b.cue[1]) <= 0.25 * b.r) return false;
+    /** Whether any ball but the cue ball has moved or gone. */
+    private static boolean disturbed(Planner.Scene a, Planner.Scene b) {
         for (double[] p : a.balls) {
             boolean there = false;
             for (double[] q : b.balls) there |= Math.hypot(p[0] - q[0], p[1] - q[1]) <= 0.25 * b.r;
             if (!there) return true;
         }
         return false;
+    }
+
+    /** Whether someone has played: that moves the cue ball and at least one other. */
+    private static boolean played(Planner.Scene a, Planner.Scene b) {
+        if (Math.hypot(a.cue[0] - b.cue[0], a.cue[1] - b.cue[1]) <= 0.25 * b.r) return false;
+        return disturbed(a, b);
     }
 
     /** The display changes a moment after the balls stop, so it is given time where it may change. */
@@ -285,6 +305,9 @@ final class AutoPlayer {
         if (newGame(now)) {
             ownGroup = 0;
             doubted.clear();
+            suspects.clear();
+            ghosts.clear();
+            ghostChances = 0;
             return;
         }
         int stripes = count(was, true) - count(now, true), solids = count(was, false) - count(now, false);
@@ -337,6 +360,7 @@ final class AutoPlayer {
     }
 
     private void resting(Planner.Scene now) {
+        dropGhosts(now);
         if (now.black < 0 && before != null && before.black >= 0) {
             // Recognise a black ball that has not moved even if this picture of it is unclear.
             double[] was = before.balls.get(before.black);
@@ -375,8 +399,10 @@ final class AutoPlayer {
             }
         }
         if (before != null) {
-            // Any real shot moves the cue ball.
-            boolean idle = Math.hypot(before.cue[0] - now.cue[0], before.cue[1] - now.cue[1]) <= 0.25 * now.r && !opponentPlayed;
+            // A real shot moves another ball, or the cue ball by more than pulling at it might. After a
+            // foul the cue ball may be put back just where it was.
+            boolean idle = Math.hypot(before.cue[0] - now.cue[0], before.cue[1] - now.cue[1]) <= (controls.zero == null ? 1.5 : 0.25) * now.r
+                    && !disturbed(before, now) && !opponentPlayed;
             if (impatient && outcome == null && ourShot) {
                 impatient = false;
                 if (idle) {
@@ -417,7 +443,7 @@ final class AutoPlayer {
                     checkDirection(now);
                     if (ourShot) doubt(now);
                 }
-            } else if (tried < controls.others.size()) {
+            } else if (tried < controls.others.size() && (!controls.sure || idleShots >= 3)) {
                 // Nothing moved: the power control is probably somewhere else.
                 double[][] next = controls.others.remove(0);
                 controls.others.add(new double[][] {controls.zero, controls.full});
@@ -454,6 +480,7 @@ final class AutoPlayer {
         before = now;
         now.neverBlack = neverBlack && !rules(now);
         now.spin = spin;
+        now.rail = rail;
         if (speed > 0) now.maxSpeed = speed;
         long began = port.now();
         port.doing(Step.THINKING);
@@ -465,9 +492,10 @@ final class AutoPlayer {
                     double weight = Math.max(0.12, 1.0 / (++lessons + 1));
                     now.maxSpeed *= Math.pow(seen[0] / now.maxSpeed, weight);
                     now.spin += Math.min(0.25, weight) * (seen[1] - now.spin);
+                    now.rail = Math.max(0.5, Math.min(1.25, now.rail * Math.pow(seen[3] / now.rail, Math.min(0.35, weight))));
                 }
             }
-            Planner.Shot best = Planner.best(now, level, BUDGET_MS[speedSetting]);
+            Planner.Shot best = choose(now);
             played = withError(now, best);
             return best;
         }, next -> {
@@ -475,6 +503,7 @@ final class AutoPlayer {
             if (last != null) {
                 speed = now.maxSpeed;
                 spin = now.spin;
+                rail = now.rail;
                 port.learned(speed, spin);
             }
             shot = next;
@@ -489,11 +518,36 @@ final class AutoPlayer {
         });
     }
 
+    /** The best shot; on an open table, at the kind that is easier to clear if that offers one. */
+    private Planner.Shot choose(Planner.Scene now) {
+        int budget = BUDGET_MS[speedSetting];
+        boolean open = rules(now) && level > NATURAL && controls.mine == MINE_AUTO && ownGroup == 0
+                && now.stripe != null && !Planner.racked(now);
+        if (!open) return Planner.best(now, level, budget);
+        boolean[] any = now.target, some = any.clone();
+        int kind = Planner.better(now), n = 0;
+        for (int i = 0; i < some.length; i++) if (some[i] &= now.stripe[i] == (kind == 2)) n++;
+        if (n > 0) {
+            now.target = some;
+            Planner.Shot shot = Planner.best(now, level, budget / 2);
+            if (shot.safety >= 0.75) return shot;
+        }
+        now.target = any;
+        return Planner.best(now, level, n > 0 ? budget / 2 : budget);
+    }
+
     /** Whether the last shot makes sense only if it went the opposite way from how the cue was read. */
     private void checkDirection(Planner.Scene now) {
         if (!aimSeen) return;
         double as = mismatch(now, shotAngle), opposite = mismatch(now, shotAngle + Math.PI);
-        if (as > 1.5 * now.r && opposite < 0.4 * as) reversed = !reversed;
+        boolean looksReversed = as > 1.5 * now.r && opposite < 0.4 * as;
+        // After shots that went as read, one that did not is chance; the cue has not turned round.
+        oppositeShots = looksReversed ? oppositeShots + 1 : 0;
+        if (as < 0.4 * opposite) straightShots++;
+        if (looksReversed && (straightShots == 0 || oppositeShots >= 3)) {
+            reversed = !reversed;
+            oppositeShots = straightShots = 0;
+        }
     }
 
     /** How far, per ball, the table is from where this shot would have left it. */
@@ -501,8 +555,9 @@ final class AutoPlayer {
         double[][] all = new double[before.balls.size() + 1][];
         all[0] = before.cue;
         for (int i = 1; i < all.length; i++) all[i] = before.balls.get(i - 1);
-        List<Sim.Track> tracks = Sim.run(before.left, before.top, before.right, before.bottom, before.r, all,
-                Math.cos(angle), Math.sin(angle), shotPower * before.maxSpeed, shot.spinX * before.spin, shot.spinY * before.spin);
+        List<Sim.Track> tracks = Sim.play(before.left, before.top, before.right, before.bottom, before.r, all,
+                Math.cos(angle), Math.sin(angle), shotPower * before.maxSpeed, shot.spinX * before.spin, shot.spinY * before.spin,
+                false, before.rail).tracks;
         boolean[] gone = new boolean[all.length];
         double[][] after = all.clone();
         for (Sim.Track t : tracks) {
@@ -546,6 +601,46 @@ final class AutoPlayer {
         if (!rules && now.target != null && doubted.isEmpty()) now.target = null;
     }
 
+    /** Takes out what has been aimed at twice and did not move: that is not a ball. */
+    private void dropGhosts(Planner.Scene s) {
+        int real = 0;
+        for (int i = 0; i < s.balls.size(); i++) if (i != s.black && !isGhost(s, s.balls.get(i))) real++;
+        if (real == 0 && ghosts.size() > 1 && ghostChances++ < 1) {
+            // Nothing but these is left. So many is more than chance, so some may have been balls after all.
+            ghosts.clear();
+            suspects.clear();
+        }
+        for (int i = s.balls.size() - 1; i >= 0; i--) {
+            double[] b = s.balls.get(i);
+            if (!isGhost(s, b)) continue;
+            s.balls.remove(i);
+            if (s.stripe != null) {
+                boolean[] kept = new boolean[s.balls.size()];
+                for (int k = 0; k < kept.length; k++) kept[k] = s.stripe[k < i ? k : k + 1];
+                s.stripe = kept;
+            }
+            if (s.black == i) s.black = -1;
+            else if (s.black > i) s.black--;
+        }
+    }
+
+    private int ghostChances;
+
+    private boolean isGhost(Planner.Scene s, double[] b) {
+        for (double[] g : ghosts) if (Math.hypot(b[0] - g[0], b[1] - g[1]) < 0.2 * s.r) return true;
+        return false;
+    }
+
+    private void suspect(double[] at, double r) {
+        for (double[] d : suspects) {
+            if (Math.hypot(at[0] - d[0], at[1] - d[1]) >= 0.2 * r) continue;
+            ghosts.add(at);
+            return;
+        }
+        suspects.add(at);
+        doubted.add(at);
+    }
+
     private boolean isDoubted(Planner.Scene s, int ball) {
         double[] b = s.balls.get(ball);
         for (double[] d : doubted) if (Math.hypot(b[0] - d[0], b[1] - d[1]) < 0.2 * s.r) return true;
@@ -557,7 +652,10 @@ final class AutoPlayer {
         if (aimedAt == null || !aimSeen || Math.hypot(now.cue[0] - before.cue[0], now.cue[1] - before.cue[1]) < 2 * now.r) return;
         for (double[] b : now.balls) {
             if (Math.hypot(b[0] - aimedAt[0], b[1] - aimedAt[1]) < 0.12 * now.r) {
-                doubted.add(b);
+                // Squarely aimed at, a ball would have moved for certain; one merely to be grazed may have been missed.
+                double dx = b[0] - before.cue[0], dy = b[1] - before.cue[1];
+                if (Math.abs(dx * Math.sin(shotAngle) - dy * Math.cos(shotAngle)) < 1.2 * now.r) ghosts.add(b);
+                else suspect(b, now.r);
                 return;
             }
         }
@@ -632,21 +730,46 @@ final class AutoPlayer {
             return;
         }
         boolean seen = s.aim != null;
-        double at = seen ? Math.atan2(s.aim[1], s.aim[0]) : angle - 0.3;
+        cueKnown |= seen;
+        double at = seen ? Math.atan2(s.aim[1], s.aim[0]) : Double.isNaN(expected) ? angle - 0.3 : expected;
         double off = turn(angle - at);
         if (seen && Math.abs(off) <= Math.toRadians(TOLERANCE[level])) {
-            lostAims = 0;
-            aimSeen = true;
-            shoot(at, power);
+            release(s, at, power);
             return;
         }
         // Where it points now may do just as well, which saves another touch.
         if (seen && AIM_ERROR[level] == 0 && Math.abs(off) < Math.toRadians(0.3)
                 && Planner.pots(s, at, power, shot.spinX, shot.spinY)) {
-            lostAims = 0;
-            aimSeen = true;
-            shoot(at, power);
+            release(s, at, power);
             return;
+        }
+        if (!seen && cueKnown && tries > 0) {
+            // It has been seen before, so it will be again: never shoot without knowing where it points.
+            double kept = gain;
+            if (++blinks < 3) {
+                later(60, () -> look(next -> {
+                    if (next != null) s.aim = next.aim;
+                    aim(s, angle, power, tries, 0, kept, Double.NaN);
+                }));
+            } else if (obedient >= 2 && Math.abs(turn(angle - expected)) < Math.toRadians(0.3)
+                    && Planner.legal(s, angle, power, shot.spinX, shot.spinY)) {
+                // Hidden here, perhaps behind balls, but it has gone exactly where it was turned to before.
+                blinks = 0;
+                aimSeen = false;
+                shoot(angle, power);
+            } else if (tries < MAX_AIM_TRIES) {
+                blinks = 0;
+                byFeel(s, angle, power, at, goodGain, lostAims % 3);
+            } else {
+                retry();
+            }
+            return;
+        }
+        blinks = 0;
+        if (seen && !Double.isNaN(expected)) {
+            boolean there = Math.abs(turn(at - expected)) < Math.toRadians(0.7);
+            obedient = there ? obedient + 1 : obedient / 2;
+            expected = Double.NaN;
         }
         if (!seen && tries >= 2) {
             // This game's cue is not recognisable: trust the drag, which ended on the target line.
@@ -654,21 +777,19 @@ final class AutoPlayer {
             shoot(angle, power);
             return;
         }
+        if (tries >= 4 && confirmed > 0 && seen) {
+            // Something by the line, such as a ball, spoils the reading there.
+            byFeel(s, angle, power, at, goodGain, lostAims % 3);
+            return;
+        }
         if (tries >= MAX_AIM_TRIES) {
-            boolean close = Math.abs(off) < Math.toRadians(1);
             response = measured = 1;
-            if (!close && ++lostAims >= MAX_LOST_AIMS) {
+            if (Math.abs(off) < Math.toRadians(1) && Planner.legal(s, at, power, shot.spinX, shot.spinY)) {
+                release(s, at, power);
+            } else if (++lostAims >= MAX_LOST_AIMS) {
                 end(End.CANNOT_AIM);
-                return;
-            }
-            aimSeen = close;
-            if (close && Planner.reaches(s, at, power) < 0) {
-                // That would hit nothing at all: start over instead.
-                before = null;
-                settle(null, 0, 0);
-            } else if (close) {
-                shoot(at, power);
             } else {
+                aimSeen = false;
                 // What is read does not follow the drags, so it is not the cue: trust a drag to the line.
                 touch(arc(s, angle - 0.3, 0.3), (int) (DRAG[level] * pace), () -> later(110, () -> shoot(angle, power)));
             }
@@ -682,6 +803,8 @@ final class AutoPlayer {
         }
         double by = Math.max(-Math.PI, Math.min(Math.PI, off / gain));
         double used = gain;
+        // Known only if the start was.
+        expected = seen || !Double.isNaN(expected) ? at + by * gain : Double.NaN;
         // Small corrections are quicker, so the cue seems to glide to a stop.
         double size = 0.35 + 0.65 * Math.min(1, Math.abs(by));
         touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(speedSetting == 2 ? 40 : 110, () -> look(next -> {
@@ -704,10 +827,123 @@ final class AutoPlayer {
                 later(500, () -> settle(null, 0, 0));
                 return;
             }
+            if (next.cue != null && Math.hypot(next.cue[0] - s.cue[0], next.cue[1] - s.cue[1]) > 1.5 * s.r) {
+                // The cue shows that another ball is the cue ball, so all was planned from the wrong place.
+                retry();
+                return;
+            }
+            if (gone(s, next)) {
+                // What was to be hit is not there any more, so it never was a ball: choose again.
+                before = null;
+                settle(null, 0, 0);
+                return;
+            }
             // Positions are kept from the resting picture; only the cue has changed.
             s.aim = next.aim;
             aim(s, angle, power, tries + 1, by, used, seen ? at : Double.NaN);
         })));
+    }
+
+    private static final double[] ASIDE = {0.35, -0.3, 0.6, -0.55, 0.9, -0.85};
+    /** How the cue followed the finger when it last came to point exactly where it should. */
+    private double goodGain = 1;
+
+    /**
+     * For a cue that is hidden or misread near the line: reads it at two places aside, and if it went from
+     * one to the other just as told, turns it from there to the line by as much as is missing.
+     */
+    private void byFeel(Planner.Scene s, double angle, double power, double from, double gain, int round) {
+        if (round + 1 >= ASIDE.length) {
+            retry();
+            return;
+        }
+        double first = angle + ASIDE[round];
+        turnTo(s, from, first, gain, a -> {
+            if (Double.isNaN(a)) {
+                byFeel(s, angle, power, first, gain, round + 1);
+                return;
+            }
+            double second = angle + ASIDE[round + 1];
+            turnTo(s, a, second, gain, b -> {
+                double wrong = turn(b - second);
+                if (Double.isNaN(b)) {
+                    byFeel(s, angle, power, second, gain, round + 1);
+                } else if (Math.abs(wrong) > Math.toRadians(lostAims < 2 ? 0.35 : lostAims < 4 ? 0.8 : 2)) {
+                    double told = turn(second - a) / gain, seen = turn(b - a) / told;
+                    byFeel(s, angle, power, b, seen > 0.15 && seen < 4 ? seen : gain, round + 1);
+                } else if (Planner.reaches(s, angle, power) < 0) {
+                    retry();
+                } else {
+                    // Both readings are about as good, so the truth is between them.
+                    double now = b - wrong / 2;
+                    touch(arc(s, now, turn(angle - now) / gain), 130, () -> {
+                        lostAims = 0;
+                        expected = Double.NaN;
+                        response = measured = goodGain = gain;
+                        aimSeen = true;
+                        later(40, () -> shoot(angle, power));
+                    });
+                }
+            });
+        });
+    }
+
+    /** Turns the cue and reads where it then points, NaN if that cannot be seen. */
+    private void turnTo(Planner.Scene s, double from, double to, double gain, java.util.function.DoubleConsumer then) {
+        touch(arc(s, from, turn(to - from) / gain), 150, () -> later(speedSetting == 2 ? 40 : 110, () -> look(next -> {
+            if (next != null && next.cue != null && Math.hypot(next.cue[0] - s.cue[0], next.cue[1] - s.cue[1]) > 1.5 * s.r) {
+                retry();
+                return;
+            }
+            then.accept(next == null || next.aim == null ? Double.NaN : Math.atan2(next.aim[1], next.aim[0]));
+        })));
+    }
+
+    /** Shoots, having seen that the cue points where it should. */
+    private void release(Planner.Scene s, double at, double power) {
+        // Shots at the lower level are off on purpose, but even those must hit something.
+        boolean fine = Planner.racked(s) || Planner.legal(s, at, power, shot.spinX, shot.spinY)
+                || (level == NATURAL || lostAims >= 2 ? Planner.reaches(s, at, power) >= 0 : !Planner.legal(s, played[0], played[1], shot.spinX, shot.spinY));
+        if (!fine) {
+            retry();
+            return;
+        }
+        lostAims = 0;
+        confirmed++;
+        goodGain = measured;
+        aimSeen = true;
+        shoot(at, power);
+    }
+
+    /** Looks at the table afresh and plans again, rather than shooting on a guess. */
+    private void retry() {
+        blinks = 0;
+        expected = Double.NaN;
+        response = goodGain;
+        if (++lostAims >= 2 * MAX_LOST_AIMS) {
+            end(End.CANNOT_AIM);
+            return;
+        }
+        before = null;
+        later(150, () -> settle(null, 0, 0));
+    }
+
+    /** Whether the ball to be hit is missing from pictures taken while aiming, when nothing has moved. */
+    private boolean gone(Planner.Scene s, Planner.Scene next) {
+        int hit = Planner.reaches(s, Math.atan2(Math.sin(played[0]), Math.cos(played[0])), played[1]);
+        if (hit < 0 || next.cue == null || next.balls.isEmpty() || givenUp >= 2) return false;
+        double[] b = s.balls.get(hit);
+        for (double[] q : next.balls) {
+            if (Math.hypot(b[0] - q[0], b[1] - q[1]) < 0.35 * s.r) {
+                vanished = 0;
+                return false;
+            }
+        }
+        if (++vanished < 2) return false;
+        vanished = 0;
+        givenUp++;
+        doubted.add(b);
+        return true;
     }
 
     private static double turn(double a) {
@@ -739,6 +975,8 @@ final class AutoPlayer {
         shotPower = power;
         response = aimSeen ? measured : 1;
         ourShot = true;
+        expected = Double.NaN;
+        vanished = givenUp = 0;
         int hit = Planner.reaches(before, angle, power);
         aimedAt = hit < 0 ? null : before.balls.get(hit);
         double[] zero = controls.zero, full = controls.full;

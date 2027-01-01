@@ -29,6 +29,14 @@ public class AutoPlayerTest {
         double gain = 0;
         /** The game's real speed relative to what the player believes. */
         double realSpeed = 1;
+        /** How lively the real cushions are. */
+        double realRail = 1;
+        /** Share of pictures in which the cue is not seen, or is read as pointing anywhere. */
+        double unseen, wild;
+        /** Marks on the cloth that look like balls. */
+        final List<double[]> marks = new java.util.ArrayList<>();
+        /** Shots that touched no ball, or a cushion first. */
+        int whiffs, railFirst;
         double[] working;
         /** The cue is read as pointing the opposite way. */
         boolean misread;
@@ -76,8 +84,10 @@ public class AutoPlayerTest {
             // Roughly the scanner's precision.
             c.cue = blur(s.cue);
             for (double[] b : s.balls) c.balls.add(blur(b));
+            for (double[] b : marks) c.balls.add(b.clone());
             double a = (misread ? Math.PI : 0) + aim + Math.toRadians(0.04 * random.nextGaussian());
-            if (!hideCue) c.aim = new double[] {Math.cos(a), Math.sin(a)};
+            if (wild > 0 && random.nextDouble() < wild) a = 6.28 * random.nextDouble();
+            if (!hideCue && !(unseen > 0 && random.nextDouble() < unseen)) c.aim = new double[] {Math.cos(a), Math.sin(a)};
             return c;
         }
 
@@ -127,8 +137,11 @@ public class AutoPlayerTest {
             double[][] all = new double[s.balls.size() + 1][];
             all[0] = s.cue;
             for (int i = 1; i < all.length; i++) all[i] = s.balls.get(i - 1);
-            List<Sim.Track> tracks = Sim.run(s.left, s.top, s.right, s.bottom, s.r, all,
-                    Math.cos(aim), Math.sin(aim), power * s.maxSpeed * realSpeed, spinX * realSpin, spinY * realSpin);
+            Sim.Result result = Sim.play(s.left, s.top, s.right, s.bottom, s.r, all, Math.cos(aim), Math.sin(aim),
+                    power * s.maxSpeed * realSpeed, spinX * realSpin, spinY * realSpin, false, realRail);
+            List<Sim.Track> tracks = result.tracks;
+            if (result.firstHit < 0) whiffs++;
+            if (result.railsBeforeHit > 0) railFirst++;
             assertFalse(popupOpen);
             if (Math.hypot(spinX, spinY) > 0.1) spun++;
             if (spinResets) spinX = spinY = 0;
@@ -232,6 +245,34 @@ public class AutoPlayerTest {
         assertEquals(0, black);
         assertEquals(n, cleared);
         return r;
+    }
+
+    /** A phone at its worst: cushions unlike ours, a cue not always seen or misread, marks that look like balls. */
+    @Test public void neverShootsIntoEmptyCloth() {
+        int shots = 0, whiffs = 0, rail = 0, hits = 0, black = 0;
+        for (int level = AutoPlayer.PRO; level <= AutoPlayer.PERFECT; level++) {
+            int of = level;
+            List<Game> games = IntStream.range(0, 6).parallel().mapToObj(i -> {
+                Game g = new Game(300 + i);
+                g.realRail = i % 2 == 0 ? 0.8 : 1.15;
+                g.realSpeed = 0.85 + 0.06 * i;
+                g.unseen = 0.25;
+                g.wild = 0.06;
+                if (i % 3 == 0) g.marks.add(new double[] {870, 300});
+                g.spinMode = AutoPlayer.SPIN_OFF;
+                return g.play(of, 2);
+            }).collect(Collectors.toList());
+            for (Game g : games) {
+                shots += g.shots;
+                whiffs += g.whiffs;
+                rail += g.railFirst;
+                hits += g.hits;
+                black += g.blackLost;
+            }
+            System.out.println("rough, level " + level + ": " + games.stream().map(g -> g.end + " " + g.hits + "/" + g.shots).collect(Collectors.joining(", ")));
+        }
+        System.out.printf("rough: %d shots, %d pot, %d touch nothing, %d cushion first, %d black lost%n", shots, hits, whiffs, rail, black);
+        assertTrue("whiffs " + whiffs + " of " + shots, whiffs <= 0.03 * shots);
     }
 
     @Test public void levelsDifferInSkill() {

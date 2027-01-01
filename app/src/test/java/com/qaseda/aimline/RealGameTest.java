@@ -51,7 +51,7 @@ public class RealGameTest {
         long clock;
         int shots, aimed, aiming, looks;
         double worst;
-        int miscounted, kinds, kindsRight, groups, groupsRight;
+        int wrongCue, miscounted, kinds, kindsRight, groups, groupsRight;
         AutoPlayer.End end;
         double[] power;
 
@@ -84,6 +84,8 @@ public class RealGameTest {
         void checkBalls(Planner.Scene s) {
             double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
             int real = 0;
+            double[] c = game.match().pos[0];
+            if (c != null && s.cue != null && Math.hypot(s.cue[0] - ox - k * (360 + 1.153 * c[0]), s.cue[1] - oy - k * (203 + 1.153 * c[1])) > 15) wrongCue++;
             for (int b = 1; b < 16; b++) {
                 double[] p = game.match().pos[b];
                 if (p == null) continue;
@@ -253,7 +255,7 @@ public class RealGameTest {
             try (FileOutputStream f = new FileOutputStream("build/preview-real-" + name + ".png")) {
                 b.compress(Bitmap.CompressFormat.PNG, 100, f);
             }
-            System.out.printf("real %s: %d shots, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots,
+            System.out.printf("real %s: %d shots, wrong cue %d, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots, wrongCue,
                     aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power), (clock - began) / 1000.0 / Math.max(1, shots));
         }
     }

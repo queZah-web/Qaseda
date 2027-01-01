@@ -46,6 +46,8 @@ public final class Sim {
         public int firstHit = -1;
         /** Whether any ball reached a rail after that. */
         public boolean railAfterHit;
+        /** Cushions the cue ball met before it. */
+        public int railsBeforeHit;
         public double seconds;
     }
 
@@ -69,6 +71,8 @@ public final class Sim {
     private final Result result = new Result();
     private final boolean detailed;
     private double time;
+    /** How lively the cushions are; 1 is the usual. */
+    private double lively = 1;
 
     private Sim(int n, double r, double height, boolean detailed) {
         this.detailed = detailed;
@@ -102,10 +106,18 @@ public final class Sim {
     public static Result play(double left, double top, double right, double bottom, double radius,
             double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY,
             boolean detailed) {
+        return play(left, top, right, bottom, radius, balls, dirX, dirY, speed, spinX, spinY, detailed, 1);
+    }
+
+    /** For a game whose cushions are livelier or duller by this factor. */
+    public static Result play(double left, double top, double right, double bottom, double radius,
+            double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY,
+            boolean detailed, double lively) {
         double w = right - left, len = Math.hypot(dirX, dirY);
         if (len < 1e-6 || speed <= 0 || radius <= 0 || w <= 4 * radius || bottom - top <= 4 * radius) return new Result();
 
         Sim s = new Sim(balls.length, radius / w, (bottom - top) / w, detailed);
+        s.lively = lively;
         for (int i = 0; i < s.n; i++) {
             s.x[i] = Math.max(s.r, Math.min(1 - s.r, (balls[i][0] - left) / w));
             s.y[i] = Math.max(s.r, Math.min(s.height - s.r, (balls[i][1] - top) / w));
@@ -262,13 +274,15 @@ public final class Sim {
         shift(i, -over);
         record(i, true);
         if (result.firstHit >= 0) result.railAfterHit = true;
+        else if (i == 0) result.railsBeforeHit++;
+        double back = Math.min(1, RAIL_BOUNCE * lively);
         note(Event.RAIL, Math.abs(mx != 0 ? vx[i] : vy[i]));
         if (mx != 0) {
-            vx[i] *= -RAIL_BOUNCE;
-            wx[i] *= -RAIL_BOUNCE;
+            vx[i] *= -back;
+            wx[i] *= -back;
         } else {
-            vy[i] *= -RAIL_BOUNCE;
-            wy[i] *= -RAIL_BOUNCE;
+            vy[i] *= -back;
+            wy[i] *= -back;
         }
         if (i == 0 && side != 0) {
             // Right spin throws the ball to the right of the direction it met the rail in.

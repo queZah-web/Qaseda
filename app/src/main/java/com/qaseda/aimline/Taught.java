@@ -397,6 +397,10 @@ final class Taught {
         return most(px, balls, cue, 0.55, -1);
     }
 
+    double cueLikeness(int[] px, double[] ball) {
+        return likeness(px, ball, cue);
+    }
+
     /** Index of the black ball, or -1. */
     int blackBall(int[] px, List<double[]> balls, int cueBall) {
         return black == null ? -1 : most(px, balls, black, 0.4, cueBall);
