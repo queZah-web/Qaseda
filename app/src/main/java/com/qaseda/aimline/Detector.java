@@ -35,6 +35,7 @@ final class Detector {
     private final boolean guideIsWhite;
     private final int w, h, left, top, cw, ch;
     private int cloth;
+    private Taught taught;
     private static final int WHITE = 0, WOOD = 1, SOLID = 2;
     /** Length of the stroke the last refine used, or 0 if it was too short to help. */
     private double fitted;
@@ -59,6 +60,28 @@ final class Detector {
             boolean guideIsWhite) {
         Detector d = new Detector(px, w, h, left, top, right, bottom, guideIsWhite);
         if (d.cw > 8 * guess && d.ch > 8 * guess && guess > 2) d.find(guess);
+        return d;
+    }
+
+    /** Finds the balls of a game whose looks have been learned. */
+    static Detector scan(int[] px, Taught t, boolean guideIsWhite) {
+        Detector d = new Detector(px, t.w, t.h, t.left, t.top, t.right, t.bottom, guideIsWhite);
+        d.taught = t;
+        d.cloth = commonColor(px, d.w, d.left, d.top, d.left + d.cw, d.top + d.ch);
+        d.radius = t.radius;
+        List<double[]> at = t.find(px);
+        int cue = t.cueBall(px, at), black = t.blackBall(px, at, cue);
+        for (int i = 0; i < at.size(); i++) {
+            Ball b = new Ball();
+            b.x = at.get(i)[0];
+            b.y = at.get(i)[1];
+            b.r = t.radius;
+            d.paint(b);
+            b.black = i == black;
+            d.balls.add(i == cue ? 0 : d.balls.size(), b);
+        }
+        d.cueFound = cue >= 0;
+        if (d.cueFound) d.findAim(d.balls.get(0));
         return d;
     }
 
@@ -341,7 +364,8 @@ final class Detector {
     }
 
     private void findAim(Ball cue) {
-        double stick = findStick(cue);
+        double stick = taught != null && taught.knowsStick() ? taught.stick(px, new double[] {cue.x, cue.y}) : Double.NaN;
+        if (Double.isNaN(stick)) stick = findStick(cue);
         if (Double.isNaN(stick)) {
             findWhite(cue, 0, Math.PI, false);
             // The thicker of two opposite white strokes is the cue itself, or the gap to its tip; one
@@ -425,7 +449,8 @@ final class Detector {
     }
 
     private boolean solidAt(double x, double y) {
-        return !likeCloth(at((int) Math.round(x), (int) Math.round(y)), cloth);
+        int ix = (int) Math.round(x), iy = (int) Math.round(y);
+        return taught == null ? !likeCloth(at(ix, iy), cloth) : !taught.bare(ix, iy, at(ix, iy));
     }
 
     /** Direction from the cue ball in which a wooden cue lies, or NaN. */
@@ -515,6 +540,7 @@ final class Detector {
                 for (double o = -band; o <= band; o += 0.25) {
                     double x = cue.x + t * dx - o * dy, y = cue.y + t * dy + o * dx;
                     double k = kind == WHITE ? whiteness(x, y) : kind == SOLID ? solidAt(x, y) ? 1 : 0
+                            : taught != null && taught.knowsStick() ? taught.stickAt(px, x, y) ? 1 : 0
                             : isWood(at((int) Math.round(x), (int) Math.round(y))) ? 1 : 0;
                     off += k * o;
                     sum += k;

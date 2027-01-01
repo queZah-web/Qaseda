@@ -143,6 +143,75 @@ public class WholeAppTest {
         assertNull("asked for something", shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity());
     }
 
+    private TeachView teaching() {
+        for (View v : OverlayTest.windows(service)) if (v instanceof TeachView) return (TeachView) v;
+        return null;
+    }
+
+    private static void tap(View v, double x, double y) {
+        drag(v, x, y, x, y);
+    }
+
+    private static void drag(View v, double x, double y, double tx, double ty) {
+        v.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, (float) x, (float) y, 0));
+        v.onTouchEvent(MotionEvent.obtain(0, 9, MotionEvent.ACTION_MOVE, (float) tx, (float) ty, 0));
+        v.onTouchEvent(MotionEvent.obtain(0, 9, MotionEvent.ACTION_UP, (float) tx, (float) ty, 0));
+        v.draw(new Canvas(Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)));
+    }
+
+    /** Everything a user does by hand, once; then the app on its own. */
+    @Test public void playsOnceTaught() throws Exception {
+        press(R.string.teach);
+        waitFor(() -> teaching() != null, 10);
+        TeachView t = teaching();
+        t.layout(0, 0, W, H);
+        t.draw(new Canvas(Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)));
+        android.graphics.RectF next = t.nextArea(), skip = t.skipArea();
+        double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+        double cueX = ox + k * (360 + 1.153 * game.match().pos[0][0]), cueY = oy + k * (203 + 1.153 * game.match().pos[0][1]);
+        tap(t, ox + k * 360, oy + k * 203);
+        tap(t, next.centerX(), next.centerY());
+        tap(t, ox + k * 1513, oy + k * 739);
+        tap(t, next.centerX(), next.centerY());
+        tap(t, cueX + 8, cueY + 6);
+        tap(t, next.centerX(), next.centerY());
+        int proposed = t.balls();
+        assertTrue("balls proposed " + proposed, proposed >= 12);
+        for (int b = 1; b < 16; b++) {
+            double x = ox + k * (360 + 1.153 * game.match().pos[b][0]), y = oy + k * (203 + 1.153 * game.match().pos[b][1]);
+            int had = t.balls();
+            tap(t, x + 2, y - 2);
+            // That one was marked already: put it back.
+            if (t.balls() < had) tap(t, x + 2, y - 2);
+        }
+        System.out.printf("teaching: %d proposed, %d marked%n", proposed, t.balls());
+        assertEquals(16, t.balls());
+        tap(t, next.centerX(), next.centerY());
+        tap(t, ox + k * (360 + 1.153 * game.match().pos[8][0]), oy + k * (203 + 1.153 * game.match().pos[8][1]));
+        tap(t, next.centerX(), next.centerY());
+        double a = game.angle() + Math.PI;
+        tap(t, cueX + 300 * Math.cos(a), cueY + 300 * Math.sin(a) + 4);
+        tap(t, next.centerX(), next.centerY());
+        drag(t, 157, 262, 157, 750);
+        tap(t, next.centerX(), next.centerY());
+        tap(t, skip.centerX(), skip.centerY());
+        assertNull(teaching());
+        // The marks come by themselves, to show that it was understood.
+        int before = looks;
+        waitFor(() -> looks > before + 1 && service.model.balls == 15, 20);
+        assertEquals(15, service.model.balls);
+        press(R.string.auto);
+        waitFor(() -> game.match().potted.size() >= 6, 300);
+        assertTrue("potted " + game.match().potted.size(), game.match().potted.size() >= 6);
+
+        // Still known the next time the app is opened.
+        controller.destroy();
+        controller = Robolectric.buildService(OverlayService.class).create().startCommand(0, 1);
+        service = controller.get();
+        waitFor(() -> service.model.looks != null, 10);
+        assertTrue(service.model.known(W, H));
+    }
+
     @Test public void marksEveryBallByItself() throws Exception {
         press(R.string.live);
         waitFor(() -> service.model.balls == 15 && looks > 3, 20);

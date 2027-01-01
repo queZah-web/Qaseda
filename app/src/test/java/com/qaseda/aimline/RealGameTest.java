@@ -46,6 +46,8 @@ public class RealGameTest {
         final String name;
         /** The phone is held upright, showing the game lying on its side. */
         boolean upright;
+        /** Other colours and a chequered cloth, which nothing but being taught could prepare for. */
+        boolean strange;
         long clock;
         int shots, aimed, aiming, looks;
         double worst;
@@ -64,6 +66,13 @@ public class RealGameTest {
             v.draw(new Canvas(shot));
             int[] px = new int[W * H];
             shot.getPixels(px, 0, W, 0, 0, W, H);
+            if (strange) {
+                for (int i = 0; i < px.length; i++) {
+                    int c = px[i], x = i % W, y = i / W;
+                    double k = (x / 55 + y / 55) % 2 == 0 ? 1 : 0.82;
+                    px[i] = 0xFF000000 | (int) (k * (c >> 8 & 255)) << 16 | (int) (k * (c & 255)) << 8 | (int) (k * (c >> 16 & 255));
+                }
+            }
             return px;
         }
 
@@ -193,6 +202,33 @@ public class RealGameTest {
             end = why;
         }
 
+        /** As a user would: marks each ball a little off, the far end of the cue, and the power control. */
+        void teach() {
+            run(3000);
+            int[] px = pixels();
+            double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+            int left = (int) (ox + k * 360), top = (int) (oy + k * 203), right = (int) (ox + k * 1513), bottom = (int) (oy + k * 739);
+            List<double[]> marks = new java.util.ArrayList<>();
+            double radius = 0;
+            Random rough = new Random(3);
+            for (int b = 0; b < 16; b++) {
+                double[] p = game.match().pos[b];
+                double x = ox + k * (360 + 1.153 * p[0]) + 5 * rough.nextGaussian(), y = oy + k * (203 + 1.153 * p[1]) + 5 * rough.nextGaussian();
+                double[] m = b == 0 ? Taught.snap(px, W, H, x, y, 0.01 * (right - left), 0.032 * (right - left))
+                        : Taught.snap(px, W, H, x, y, 0.96 * radius, 1.04 * radius);
+                if (b == 0) radius = m[2];
+                marks.add(m);
+            }
+            double a = game.angle() + Math.PI, far = 14 * radius;
+            model.looks = Taught.learn(px, W, H, left, top, right, bottom, radius, marks, 8,
+                    new double[] {marks.get(0)[0] + far * Math.cos(a), marks.get(0)[1] + far * Math.sin(a)});
+            model.move(Model.TOP_LEFT, (float) left / W, (float) top / H);
+            model.move(Model.BOTTOM_RIGHT, (float) right / W, (float) bottom / H);
+            model.move(Model.POWER_ZERO, 157f / W, 262f / H);
+            model.move(Model.POWER_FULL, 157f / W, 750f / H);
+            model.taught = model.proven = true;
+        }
+
         void play() throws Exception {
             run(3000);
             List<double[][]> places = upright ? model.prepare(Layout.turned(pixels(), W, H), H, W) : model.prepare(pixels(), W, H);
@@ -220,6 +256,8 @@ public class RealGameTest {
         Phone p = new Phone(name);
         p.upright = name.equals("upright");
         p.game.start(true, guide);
+        p.strange = name.startsWith("strange");
+        if (p.strange || name.startsWith("taught")) p.teach();
         p.play();
         assertTrue("ended " + p.end, p.game.over());
         assertTrue("shots " + p.shots, p.shots <= 30);
@@ -232,6 +270,14 @@ public class RealGameTest {
 
     @Test public void clearsATableWithNoLinesAtAll() throws Exception {
         clear(2, "none");
+    }
+
+    @Test public void clearsAStrangeTableOnceTaught() throws Exception {
+        clear(0, "strange");
+    }
+
+    @Test public void clearsAStrangeTableWithoutLines() throws Exception {
+        clear(2, "strange2");
     }
 
     @Test public void clearsAnUprightTable() throws Exception {

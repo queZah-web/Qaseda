@@ -33,6 +33,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -187,6 +189,19 @@ public class OverlayService extends Service {
         settings = settingsName();
         prefs = getSharedPreferences(settings, Context.MODE_PRIVATE);
         model.load(prefs);
+        File file = looksFile();
+        model.looks = null;
+        worker.execute(() -> {
+            Taught t = Taught.load(file);
+            main.post(() -> {
+                // Meanwhile another game may have been chosen, or this one shown anew.
+                if (t != null && file.equals(looksFile()) && model.looks == null) model.looks = t;
+            });
+        });
+    }
+
+    private File looksFile() {
+        return new File(getFilesDir(), settings + ".looks");
     }
 
     /** Changes over if another game has been chosen since. */
@@ -487,8 +502,18 @@ public class OverlayService extends Service {
 
     private void startTeaching() {
         picture(this::startTeaching, px -> {
-            if (px != null && !model.taught) model.suggestCloth(Layout.find(px, w, h), w, h);
-            teach = new TeachView(this, model, new TeachView.Listener() {
+            if (px == null) {
+                if (GestureService.canLook() && screen == null) {
+                    GestureService.cannotLook();
+                    startTeaching();
+                    return;
+                }
+                refresh();
+                message(getString(R.string.auto_no_picture));
+                return;
+            }
+            if (!model.taught) model.suggestCloth(Layout.find(px, w, h), w, h);
+            teach = new TeachView(this, model, px, w, h, new TeachView.Listener() {
                 @Override
                 public void openSpin() {
                     teach.setVisibility(View.GONE);
@@ -507,12 +532,24 @@ public class OverlayService extends Service {
                     stopTeaching();
                     if (finished) {
                         model.save(prefs);
-                        message(getString(R.string.teach_done));
+                        Taught looks = model.looks;
+                        File file = looksFile();
+                        worker.execute(() -> {
+                            try {
+                                looks.save(file);
+                            } catch (IOException e) {
+                                main.post(() -> message(getString(R.string.teach_unsaved)));
+                            }
+                        });
                     } else {
                         model.load(prefs);
                     }
                     placeHandles();
                     refresh();
+                    if (!finished) return;
+                    Toast.makeText(OverlayService.this, R.string.teach_done, Toast.LENGTH_LONG).show();
+                    // At once, so that it can be seen whether it was understood.
+                    startLive();
                 }
             });
             wm.addView(teach, params(w, h, 0));
@@ -821,12 +858,12 @@ public class OverlayService extends Service {
         messageItem.setTextColor(0xFFFFE04A);
         messageItem.setVisibility(View.GONE);
         items.addView(messageItem);
-        liveItem = addPair(R.string.auto, v -> startAuto(), R.string.live, v -> startLive())[1];
+        addPair(R.string.teach, v -> startTeaching(), R.string.auto, v -> startAuto());
         TextView[] row = addPair(R.string.level, v -> model.level = (model.level + 1) % 3,
                 R.string.speed, v -> model.speed = (model.speed + 1) % 3);
         levelItem = row[0];
         speedItem = row[1];
-        addPair(R.string.teach, v -> startTeaching(), R.string.report, v -> saveReport());
+        liveItem = addPair(R.string.live, v -> startLive(), R.string.report, v -> saveReport())[0];
         row = addPair(R.string.marks, v -> {
             model.marks = !model.marks || model.locked;
             model.locked = false;

@@ -137,11 +137,17 @@ public class OverlayTest {
         }
     }
 
+    private static void press(View v, android.graphics.RectF r) {
+        tap(v, r.centerX(), r.centerY());
+    }
+
     @Test public void learnsWhereTheControlsAre() throws Exception {
         for (boolean popup : new boolean[] {true, false}) {
             Model m = new Model();
             int[] events = new int[3];
-            TeachView v = new TeachView(context, m, new TeachView.Listener() {
+            int[] px = new int[1870 * 841];
+            drawMatch(48, true, 1).getPixels(px, 0, 1870, 0, 0, 1870, 841);
+            TeachView v = new TeachView(context, m, px, 1870, 841, new TeachView.Listener() {
                 @Override public void openSpin() {
                     events[0]++;
                 }
@@ -151,33 +157,63 @@ public class OverlayTest {
                 }
             });
             v.layout(0, 0, 1870, 841);
-            float[][] at = {{360, 203}, {1513, 739}, {147, 270}, {147, 685}, {1783, 60}, {935, 470}, {1100, 470}, {300, 800}};
+            Detector known = Detector.scan(px, 1870, 841, 360, 203, 1513, 739, 20, true);
+            Detector.Ball cue = known.balls.get(0), other = known.balls.get(3), black = known.balls.get(0);
+            for (Detector.Ball b : known.balls) if (b.black) black = b;
+            float[][] at = {{360, 203}, {1513, 739}, {(float) cue.x + 7, (float) cue.y - 6}, null, {(float) black.x, (float) black.y},
+                    null, null, {1783, 60}, {935, 470}, {1100, 470}, {300, 800}};
             for (int i = 0; i < at.length; i++) {
                 drawTo(v, "teach" + i);
                 assertEquals(i, v.step());
-                if (i > 1) {
-                    // Nothing shown yet, so there is nothing to confirm.
-                    tap(v, v.nextArea().centerX(), v.nextArea().centerY());
-                    assertEquals(i, v.step());
+                if (i == TeachView.BALLS) {
+                    assertEquals(known.balls.size(), v.balls());
+                    // A wrong ring goes with a touch and comes back with another.
+                    tap(v, (float) other.x + 3, (float) other.y);
+                    assertEquals(known.balls.size() - 1, v.balls());
+                    tap(v, (float) other.x + 6, (float) other.y - 5);
+                    assertEquals(known.balls.size(), v.balls());
+                } else if (i == TeachView.STICK) {
+                    press(v, v.skipArea());
+                    continue;
+                } else if (i == TeachView.POWER) {
+                    touch(v, MotionEvent.ACTION_DOWN, 147, 270);
+                    touch(v, MotionEvent.ACTION_MOVE, 147, 500);
+                    touch(v, MotionEvent.ACTION_UP, 147, 685);
+                } else {
+                    if (i > 1) {
+                        // Nothing shown yet, so there is nothing to confirm.
+                        press(v, v.nextArea());
+                        assertEquals(i, v.step());
+                    }
+                    if (!popup && i == TeachView.SPIN_CLOSE) {
+                        press(v, v.skipArea());
+                        break;
+                    }
+                    tap(v, at[i][0], at[i][1]);
                 }
-                if (!popup && i == 7) {
-                    tap(v, v.skipArea().centerX(), v.skipArea().centerY());
-                    break;
-                }
-                tap(v, at[i][0], at[i][1]);
-                tap(v, v.nextArea().centerX(), v.nextArea().centerY());
+                press(v, v.nextArea());
             }
             assertArrayEquals(new int[] {1, 1, 0}, events);
             assertTrue(m.taught);
             assertEquals(popup ? AutoPlayer.SPIN_POPUP : AutoPlayer.SPIN_DIRECT, m.spinMode);
-            for (int i = 0; i < 7; i++) assertEquals(at[i][0], m.x[TeachView.STEPS[i]] * 1870, 0.01);
+            assertEquals(360, m.x[Model.TOP_LEFT] * 1870, 0.01);
+            assertEquals(270, m.y[Model.POWER_ZERO] * 841, 0.01);
+            assertEquals(685, m.y[Model.POWER_FULL] * 841, 0.01);
+            assertEquals(1100, m.x[Model.SPIN_EDGE] * 1870, 0.01);
+
+            // The same after being put away and taken out again.
+            File file = new File(context.getFilesDir(), "t.looks");
+            m.looks.save(file);
+            m.looks = Taught.load(file);
+            Detector d = m.detect(px, 1870, 841, true);
+            assertEquals(known.balls.size(), d.balls.size());
+            assertEquals(cue.x, d.balls.get(0).x, 1.5);
+            for (Detector.Ball b : d.balls) if (b.black) assertEquals(black.x, b.x, 1.5);
             // What was shown by hand is not moved by a guess.
-            Bitmap b = drawMatch(48, true, 1);
-            int[] px = new int[1870 * 841];
-            b.getPixels(px, 0, 1870, 0, 0, 1870, 841);
             m.move(Model.POWER_FULL, 0.2f, 0.9f);
             m.fit(Layout.find(px, 1870, 841), 1870, 841);
             assertEquals(0.9f, m.y[Model.POWER_FULL], 0);
+            assertEquals(1, m.prepare(px, 1870, 841).size());
             Bitmap report = Report.draw(px, 1870, 841, m, "test");
             try (FileOutputStream f = new FileOutputStream("build/preview-report.png")) {
                 report.compress(Bitmap.CompressFormat.PNG, 100, f);

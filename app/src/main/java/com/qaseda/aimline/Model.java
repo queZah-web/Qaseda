@@ -43,6 +43,8 @@ final class Model {
     boolean taught;
     /** Whether the power marks are known to shoot, from having done so. */
     boolean proven;
+    /** How this game looks, once the user has marked its balls; kept in a file of its own. */
+    volatile Taught looks;
     /** Whether this game shoots by pulling back from the cue ball instead. */
     boolean pull;
     int level = AutoPlayer.PRO;
@@ -198,6 +200,7 @@ final class Model {
         taught = m.taught;
         proven = m.proven;
         pull = m.pull;
+        looks = m.looks;
     }
 
     /** Moves this model part of the way to another. Returns true once it has arrived. */
@@ -276,6 +279,11 @@ final class Model {
         List<double[][]> power = new java.util.ArrayList<>();
         Layout l = Layout.find(px, w, h);
         if (l == null && !taught && !proven) return power;
+        if (known(w, h)) {
+            // Shown by the user, so nothing else is touched.
+            power.add(pull ? PULL : new double[][] {{x[POWER_ZERO] * w, y[POWER_ZERO] * h}, {x[POWER_FULL] * w, y[POWER_FULL] * h}});
+            return power;
+        }
         fit(l, w, h);
         // Corners placed by hand are still put exactly on the edge, unless the table seen is another one.
         if (l != null && (!taught || Math.abs(l.left / w - left()) + Math.abs(l.right / w - right())
@@ -315,8 +323,14 @@ final class Model {
         set(BOTTOM_RIGHT, (float) l.right / w, (float) l.bottom / h);
     }
 
+    /** Whether the user has shown how this game looks on a screen of this size. */
+    boolean known(int w, int h) {
+        return looks != null && looks.w == w && looks.h == h;
+    }
+
     /** Finds the balls in a picture, for the cloth as it is set. */
     Detector detect(int[] px, int w, int h, boolean match) {
+        if (known(w, h)) return Detector.scan(px, looks, match);
         return Detector.scan(px, w, h, Math.round(left() * w), Math.round(top() * h),
                 Math.round(right() * w), Math.round(bottom() * h), radius(w, h), match);
     }
