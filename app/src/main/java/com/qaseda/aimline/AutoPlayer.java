@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 final class AutoPlayer {
     static final int NATURAL = 0, PRO = 1, PERFECT = 2;
 
-    enum End { STOPPED, CLEARED, NO_PICTURE, NO_CUE_BALL, NOT_SHOOTING, CANNOT_AIM, TOUCHED, BLACK_LEFT, NO_BLACK }
+    enum End { STOPPED, CLEARED, NO_PICTURE, NO_CUE_BALL, NOT_SHOOTING, CANNOT_AIM, TOUCHED, BLACK_LEFT, NO_BLACK, NO_TURN }
 
     static final int SPIN_OFF = 0, SPIN_DIRECT = 1, SPIN_POPUP = 2;
 
@@ -49,6 +49,8 @@ final class AutoPlayer {
     /** Long enough to see the chosen lines before the cue moves. */
     private static final int SHOW_MS = 200;
     private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 2, SETTLE_LOOKS = 60;
+    /** In a match, looks that must agree: the turn changes a moment after the balls stop. */
+    private static final int MATCH_AGREE = 3, MAX_WAITS = 450;
 
     private final Port port;
     private final int level;
@@ -70,6 +72,12 @@ final class AutoPlayer {
     private boolean spinSet;
     private int blackLooks;
     private int lessons;
+    /** Looks spent waiting for the opponent, and whether they have played since our last shot. */
+    private int waits;
+    private boolean opponentPlayed;
+    /** Our group as worked out from our own shots, for when the display does not show it. */
+    private int ownGroup;
+    private boolean atBlack;
 
     AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
             double spin, Random random) {
@@ -83,7 +91,7 @@ final class AutoPlayer {
     }
 
     void start() {
-        settle(null, 0);
+        settle(null, 0, 0);
     }
 
     void stop() {
@@ -103,15 +111,26 @@ final class AutoPlayer {
     }
 
     /** Two looks in a row that agree mean everything has stopped. */
-    private void settle(Planner.Scene last, int looks) {
+    private void settle(Planner.Scene last, int looks, int agreed) {
         port.look(now -> {
             if (over) return;
+            if (now != null && now.match && !now.myTurn) {
+                opponentPlayed = true;
+                if (++waits > MAX_WAITS) end(End.NO_TURN);
+                else later(400, () -> settle(null, 0, 0));
+                return;
+            }
             if (now != null && now.cue != null && last != null && last.cue != null && same(last, now)) {
-                resting(now);
+                if (now.match && agreed + 1 < MATCH_AGREE) {
+                    later(220, () -> settle(now, looks + 1, agreed + 1));
+                } else {
+                    waits = 0;
+                    resting(now);
+                }
             } else if (looks >= SETTLE_LOOKS) {
                 end(now == null ? End.NO_PICTURE : End.NO_CUE_BALL);
             } else {
-                later(220, () -> settle(now, looks + 1));
+                later(220, () -> settle(now, looks + 1, 0));
             }
         });
     }
@@ -141,29 +160,37 @@ final class AutoPlayer {
             end(End.CLEARED);
             return;
         }
-        if (neverBlack) {
+        if (now.match && atBlack && now.black < 0) {
+            end(End.CLEARED);
+            return;
+        }
+        // In a match the black has to go down in the end, but never before its time.
+        if (neverBlack || now.match) {
             // Playing on without knowing which ball is the black could lose the game.
             if (now.black < 0) {
                 if (++blackLooks >= 5) end(End.NO_BLACK);
-                else later(300, () -> settle(null, 0));
+                else later(300, () -> settle(null, 0, 0));
                 return;
             }
             blackLooks = 0;
-            if (now.balls.size() == 1) {
+            if (!now.match && now.balls.size() == 1) {
                 end(End.BLACK_LEFT);
                 return;
             }
         }
         if (before != null) {
-            idleShots = same(before, now) ? idleShots + 1 : 0;
+            idleShots = same(before, now) && !opponentPlayed ? idleShots + 1 : 0;
             if (idleShots >= MAX_IDLE_SHOTS) {
                 end(End.NOT_SHOOTING);
                 return;
             }
         }
-        Planner.Scene last = before;
+        if (now.match) chooseTargets(now);
+        // What the opponent moved says nothing about our own shot.
+        Planner.Scene last = opponentPlayed ? null : before;
+        opponentPlayed = false;
         before = now;
-        now.neverBlack = neverBlack;
+        now.neverBlack = neverBlack && !now.match;
         now.spin = spin;
         if (speed > 0) now.maxSpeed = speed;
         long began = port.now();
@@ -194,6 +221,32 @@ final class AutoPlayer {
             double wait = THINK[level] * pace * (0.75 + 0.5 * random.nextDouble()) - (port.now() - began);
             later(Math.max(SHOW_MS, wait), () -> spin(now, () -> aim(now, angle, power, 0, 0, 1, Double.NaN)));
         });
+    }
+
+    /** Sets which balls are ours to hit. */
+    private void chooseTargets(Planner.Scene now) {
+        int all = now.balls.size();
+        if (all == 15) ownGroup = 0;
+        if (now.group != 0) {
+            ownGroup = now.group;
+        } else if (ownGroup == 0 && before != null && before.match && !opponentPlayed && before.balls.size() < 15) {
+            // Still our turn after balls of one kind went down on an open table: that kind is ours.
+            int stripes = count(before, true) - count(now, true), solids = count(before, false) - count(now, false);
+            if (stripes > 0 && solids == 0) ownGroup = 2;
+            if (solids > 0 && stripes == 0) ownGroup = 1;
+        }
+        now.target = new boolean[all];
+        atBlack = true;
+        for (int i = 0; i < all; i++) {
+            now.target[i] = i != now.black && (ownGroup == 0 || now.stripe[i] == (ownGroup == 2));
+            atBlack &= !now.target[i];
+        }
+    }
+
+    private static int count(Planner.Scene s, boolean stripe) {
+        int n = 0;
+        for (int i = 0; i < s.balls.size(); i++) if (i != s.black && s.stripe[i] == stripe) n++;
+        return n;
     }
 
     /** Misses like a person of this level would, but never in a way that could sink the black. */
@@ -316,6 +369,6 @@ final class AutoPlayer {
             pull[i] = new double[] {controls.zero[0] + (controls.full[0] - controls.zero[0]) * k,
                     controls.zero[1] + (controls.full[1] - controls.zero[1]) * k};
         }
-        touch(pull, (int) Math.max(150, DRAG[level] * pace), () -> later(500, () -> settle(null, 0)));
+        touch(pull, (int) Math.max(150, DRAG[level] * pace), () -> later(500, () -> settle(null, 0, 0)));
     }
 }

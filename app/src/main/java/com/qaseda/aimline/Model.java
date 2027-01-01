@@ -36,6 +36,8 @@ final class Model {
     /** The game's spin strength as learned by the auto player. */
     float spinScale = 1;
     boolean neverBlack = true;
+    /** Whether the table and the power control were placed from a picture of the two-player game. */
+    boolean fitted;
     int level = AutoPlayer.PRO;
     int speed = 1;
 
@@ -86,6 +88,7 @@ final class Model {
         spinMode = p.getInt("spinMode", spinMode);
         spinScale = p.getFloat("spinScale", spinScale);
         neverBlack = p.getBoolean("neverBlack", neverBlack);
+        fitted = p.getBoolean("fitted", fitted);
     }
 
     void save(SharedPreferences p) {
@@ -98,7 +101,7 @@ final class Model {
                 .putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
-                .putBoolean("neverBlack", neverBlack).apply();
+                .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -182,6 +185,50 @@ final class Model {
         double radius = radius(w), speed = power * maxSpeed, sx = spinX, sy = spinY;
         if (speed <= 0) return Collections::emptyList;
         return () -> Sim.run(l, t, r, b, radius, at, dx, dy, speed, sx, sy);
+    }
+
+    /**
+     * Places the cloth corners, and the marks on the controls, from a picture of the two-player game.
+     * Done again only if the table has moved, so marks the user corrected stay.
+     */
+    void fit(Layout l, int w, int h) {
+        if (l == null || l.turn == Layout.UNKNOWN) return;
+        float nl = (float) l.left / w, nt = (float) l.top / h, nr = (float) l.right / w, nb = (float) l.bottom / h;
+        float far = Math.max(Math.max(Math.abs(nl - left()), Math.abs(nr - right())),
+                Math.max(Math.abs(nt - top()), Math.abs(nb - bottom())));
+        if (fitted && far < 0.01f) return;
+        set(TOP_LEFT, nl, nt);
+        set(BOTTOM_RIGHT, nr, nb);
+        move(POWER_ZERO, (float) l.x(147) / w, (float) l.y(270) / h);
+        move(POWER_FULL, (float) l.x(147) / w, (float) l.y(685) / h);
+        move(SPIN_OPEN, (float) l.x(1783) / w, (float) l.y(60) / h);
+        ball = 0.018f;
+        fitted = true;
+    }
+
+    /** Finds the balls in a picture, for the cloth as it is set. */
+    Detector detect(int[] px, int w, int h, boolean match) {
+        return Detector.scan(px, w, h, Math.round(left() * w), Math.round(top() * h),
+                Math.round(right() * w), Math.round(bottom() * h), radius(w), match);
+    }
+
+    /** Reads the players' display above the cloth as it is set. */
+    Layout players(int[] px, int w, int h) {
+        return Layout.read(px, w, h, left() * w, top() * h, right() * w, bottom() * h);
+    }
+
+    /** As below, with whose turn it is and which balls are whose. */
+    Planner.Scene scene(Detector d, Layout l, int w, int h) {
+        Planner.Scene s = scene(d, w, h);
+        if (l.turn == Layout.UNKNOWN) return s;
+        s.match = true;
+        s.myTurn = l.turn == Layout.MINE;
+        s.group = l.group;
+        s.stripe = new boolean[s.balls.size()];
+        int first = d.cueFound ? 1 : 0;
+        // A solid ball's highlight is a few per cent white; a stripe shows more from any side.
+        for (int i = 0; i < s.stripe.length; i++) s.stripe[i] = d.balls.get(i + first).pale > 0.1;
+        return s;
     }
 
     /** What the auto player needs to know about a picture. */

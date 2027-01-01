@@ -24,6 +24,12 @@ public final class Planner {
         public double spin;
         /** Current cue direction, or null if it could not be seen. */
         public double[] aim;
+        /** Whether this is a match whose display could be read, and if so whether it is our turn. */
+        public boolean match, myTurn;
+        /** Our balls in a match: 0 while undecided, 1 for solids, 2 for stripes. */
+        public int group;
+        /** In a match, which of balls are striped. */
+        public boolean[] stripe;
     }
 
     public static final class Shot {

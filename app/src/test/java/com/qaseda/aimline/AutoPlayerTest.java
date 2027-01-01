@@ -16,11 +16,11 @@ import java.util.stream.IntStream;
 
 /** Plays whole racks against a simulated game that is only reachable by looking and dragging. */
 public class AutoPlayerTest {
-    private static final double[] ZERO = {60, 200}, FULL = {60, 500};
+    static final double[] ZERO = {60, 200}, FULL = {60, 500};
     private static final double[] SPIN = {1550, 300}, OPEN = {1550, 100}, CLOSE = {1550, 700};
     private static final double SPIN_RADIUS = 50;
 
-    private static final class Game implements AutoPlayer.Port {
+    static class Game implements AutoPlayer.Port {
         final ArrayDeque<Runnable> queue = new ArrayDeque<>();
         final Random random;
         final Planner.Scene s = new Planner.Scene();

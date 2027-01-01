@@ -45,6 +45,7 @@
     <string name="black_never">⚫ ممنوعة</string>
     <string name="black_last">⚫ آخر كرة</string>
     <string name="auto_black_left">خلصت الكرات 🎉 وباقي السوداء بس</string>
+    <string name="auto_no_turn">توقف: طوّل دور الخصم هواية</string>
     <string name="auto_no_black">توقف للأمان: ما ميّزت الكرة السوداء. إذا ما موجودة غيّر الخيار إلى «آخر كرة»</string>
     <string-array name="mark_names">
         <item>صفر</item>

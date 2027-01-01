@@ -7,6 +7,8 @@ import java.util.List;
 final class Detector {
     static final class Ball {
         double x, y, r, white, dark;
+        /** Share of the ball that is white, leaving out what an aiming line covers. */
+        double pale;
         int color;
         boolean black;
     }
@@ -19,9 +21,12 @@ final class Detector {
     double radius;
 
     private final int[] px;
+    /** Whether white lines from the cue ball show where it will go, rather than the cue itself. */
+    private final boolean guideIsWhite;
     private final int w, h, left, top, cw, ch;
 
-    private Detector(int[] px, int w, int h, int left, int top, int right, int bottom) {
+    private Detector(int[] px, int w, int h, int left, int top, int right, int bottom, boolean guideIsWhite) {
+        this.guideIsWhite = guideIsWhite;
         this.px = px;
         this.w = w;
         this.h = h;
@@ -33,13 +38,19 @@ final class Detector {
 
     /** @param guess expected ball radius in pixels; anything within about half of it is accepted */
     static Detector scan(int[] px, int w, int h, int left, int top, int right, int bottom, double guess) {
-        Detector d = new Detector(px, w, h, left, top, right, bottom);
+        return scan(px, w, h, left, top, right, bottom, guess, false);
+    }
+
+    static Detector scan(int[] px, int w, int h, int left, int top, int right, int bottom, double guess,
+            boolean guideIsWhite) {
+        Detector d = new Detector(px, w, h, left, top, right, bottom, guideIsWhite);
         if (d.cw > 8 * guess && d.ch > 8 * guess && guess > 2) d.find(guess);
         return d;
     }
 
     private void find(double guess) {
-        float[] depth = depthMap(clothColor());
+        int cloth = commonColor(px, w, left, top, left + cw, top + ch);
+        float[] depth = depthMap(cloth);
         // Ball centres are the deepest points; take them deepest first.
         double min = 0.65 * guess, max = 1.6 * guess;
         while (balls.size() < 24) {
@@ -68,16 +79,21 @@ final class Detector {
             b.x = left + sx / count;
             b.y = top + sy / count;
             b.r = d;
-            paint(b);
             balls.add(b);
         }
         if (balls.isEmpty()) return;
+        double[] sizes = balls.stream().mapToDouble(b -> b.r).sorted().toArray();
+        radius = sizes[sizes.length / 2];
+        // A ring drawn around the aiming point is larger than any ball.
+        balls.removeIf(b -> b.r > 1.17 * radius);
+        for (Ball b : balls) {
+            center(b, cloth);
+            paint(b);
+        }
         // There is only one black ball: the darkest, if it is dark enough.
         Ball darkest = balls.get(0);
         for (Ball b : balls) if (b.dark > darkest.dark) darkest = b;
         darkest.black = darkest.dark > 0.35;
-        double[] sizes = balls.stream().mapToDouble(b -> b.r).sorted().toArray();
-        radius = sizes[sizes.length / 2];
         balls.sort((a, b) -> Double.compare(b.white, a.white));
         cueFound = balls.get(0).white > 0.75;
         if (cueFound) findAim(balls.get(0));
@@ -88,19 +104,39 @@ final class Detector {
         return Math.hypot(Math.min(x, cw - x), py) < 1.8 * r || Math.hypot(x - cw / 2.0, py) < 1.5 * r;
     }
 
-    private int clothColor() {
+    /** Moves a ball's centre to the middle of its own pixels, which is finer than the depth map. */
+    private void center(Ball b, int cloth) {
+        for (int pass = 0; pass < 2; pass++) {
+            double sx = 0, sy = 0, reach = 1.08 * radius;
+            int n = 0;
+            for (int y = (int) (b.y - reach); y <= b.y + reach; y++) {
+                for (int x = (int) (b.x - reach); x <= b.x + reach; x++) {
+                    if (Math.hypot(x - b.x, y - b.y) > reach || likeCloth(at(x, y), cloth)) continue;
+                    sx += x;
+                    sy += y;
+                    n++;
+                }
+            }
+            if (n == 0) return;
+            b.x = sx / n;
+            b.y = sy / n;
+        }
+    }
+
+    /** The average of the most common shade in an area. */
+    static int commonColor(int[] px, int w, int x0, int y0, int x1, int y1) {
         int[] count = new int[4096];
         int best = 0;
-        for (int y = 0; y < ch; y += 2) {
-            for (int x = 0; x < cw; x += 2) {
-                int key = key(at(left + x, top + y));
+        for (int y = y0; y < y1; y += 2) {
+            for (int x = x0; x < x1; x += 2) {
+                int key = key(px[y * w + x]);
                 if (++count[key] > count[best]) best = key;
             }
         }
         long r = 0, g = 0, b = 0, n = 0;
-        for (int y = 0; y < ch; y += 2) {
-            for (int x = 0; x < cw; x += 2) {
-                int c = at(left + x, top + y);
+        for (int y = y0; y < y1; y += 2) {
+            for (int x = x0; x < x1; x += 2) {
+                int c = px[y * w + x];
                 if (key(c) != best) continue;
                 r += c >> 16 & 255;
                 g += c >> 8 & 255;
@@ -109,6 +145,16 @@ final class Detector {
             }
         }
         return (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
+    }
+
+    /** Whether this is cloth, allowing for it being lit unevenly and for shadows on it. */
+    static boolean likeCloth(int c, int cloth) {
+        int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+        int cr = cloth >> 16 & 255, cg = cloth >> 8 & 255, cb = cloth & 255;
+        double k = (double) (r * cr + g * cg + b * cb) / (cr * cr + cg * cg + cb * cb);
+        if (k < 0.42 || k > 1.3) return false;
+        double dr = r - k * cr, dg = g - k * cg, db = b - k * cb;
+        return dr * dr + dg * dg + db * db < 26 * 26;
     }
 
     private static int key(int c) {
@@ -120,10 +166,7 @@ final class Detector {
         float[] d = new float[cw * ch];
         for (int y = 0; y < ch; y++) {
             for (int x = 0; x < cw; x++) {
-                int c = at(left + x, top + y);
-                int dr = (c >> 16 & 255) - (cloth >> 16 & 255), dg = (c >> 8 & 255) - (cloth >> 8 & 255);
-                int db = (c & 255) - (cloth & 255);
-                d[y * cw + x] = dr * dr + dg * dg + db * db > 45 * 45 ? 1e6f : 0;
+                d[y * cw + x] = likeCloth(at(left + x, top + y), cloth) ? 0 : 1e6f;
             }
         }
         float s = 1.4142f;
@@ -175,16 +218,104 @@ final class Detector {
         // A black ball's own colour would not show up as a line on the cloth.
         boolean grey = Math.max(cr, Math.max(cg, cb)) < 110 || weight / n < 40;
         b.dark = (double) dark / n;
+        int pale = 0, all = 0, rim = (int) (0.9 * b.r);
+        int cx = (int) Math.round(b.x), cy = (int) Math.round(b.y);
+        List<double[]> lines = linesAcross(b);
+        for (int y = -rim; y <= rim; y++) {
+            for (int x = -rim; x <= rim; x++) {
+                if (x * x + y * y > rim * rim) continue;
+                boolean covered = false;
+                for (double[] l : lines) {
+                    covered |= Math.abs(l[0] * y - l[1] * x - l[2]) < 0.28 * b.r;
+                }
+                if (covered) continue;
+                all++;
+                if (isWhite(at(cx + x, cy + y))) pale++;
+            }
+        }
+        if (all == 0) all = 1;
+        b.pale = (double) pale / all;
         b.color = grey ? 0xFFB8BECC
                 : 0xFF000000 | cr << 16 | cg << 8 | cb;
     }
 
-    /** The thick white stroke between cue tip and cue ball lies opposite to the shot. */
+    /**
+     * Thin white lines that run on outside the ball: the game's aiming lines, not the ball's own
+     * white. Each is a unit direction and its offset from the centre.
+     */
+    private List<double[]> linesAcross(Ball b) {
+        List<double[]> lines = new ArrayList<>();
+        for (int i = 0; i < 120; i++) {
+            double a = 2 * Math.PI * i / 120, dx = Math.cos(a), dy = Math.sin(a);
+            for (double o = -0.9; o <= 0.91; o += 0.1) {
+                int on = 0, beside = 0, n = 0;
+                for (double t = 1.15; t <= 1.75; t += 0.06) {
+                    n++;
+                    if (whiteAt(b, dx, dy, t, o)) on++;
+                    if (whiteAt(b, dx, dy, t, o - 0.45)) beside++;
+                    if (whiteAt(b, dx, dy, t, o + 0.45)) beside++;
+                }
+                if (on >= 0.9 * n && beside <= 0.3 * n) lines.add(new double[] {dx, dy, o * b.r});
+            }
+        }
+        return lines;
+    }
+
+    private boolean whiteAt(Ball b, double dx, double dy, double along, double across) {
+        return isWhite(at((int) Math.round(b.x + b.r * (along * dx - across * dy)),
+                (int) Math.round(b.y + b.r * (along * dy + across * dx))));
+    }
+
     private void findAim(Ball cue) {
+        double stick = findStick(cue);
+        if (Double.isNaN(stick) && !guideIsWhite) {
+            findWhite(cue, 0, Math.PI, true);
+        } else if (Double.isNaN(stick)) {
+            findWhite(cue, 0, Math.PI, false);
+        } else {
+            // The stick tells which way; the white line ahead of it, if any, tells more precisely.
+            findWhite(cue, stick + Math.PI, Math.toRadians(4), false);
+            if (aim == null) aim = new double[] {-Math.cos(stick), -Math.sin(stick)};
+        }
+    }
+
+    /** Direction from the cue ball in which a wooden cue lies, or NaN. */
+    private double findStick(Ball cue) {
+        int best = 0, first = 0, last = 0, steps = 1440;
+        for (int i = 0; i < steps; i++) {
+            double a = 2 * Math.PI * i / steps, dx = Math.cos(a), dy = Math.sin(a);
+            int run = 0, longest = 0;
+            for (double t = 1.2; t <= 22; t += 0.15) {
+                boolean wood = isWood(at((int) Math.round(cue.x + cue.r * t * dx), (int) Math.round(cue.y + cue.r * t * dy)));
+                run = wood ? run + 1 : 0;
+                longest = Math.max(longest, run);
+            }
+            if (longest > best) {
+                best = longest;
+                first = i;
+            }
+            if (longest == best) last = i;
+        }
+        // Six radii: three balls in a row would be needed to look like that.
+        if (best < 40) return Double.NaN;
+        return 2 * Math.PI * (last - first < steps / 20 ? (first + last) / 2.0 : first) / steps;
+    }
+
+    private static boolean isWood(int c) {
+        int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+        return r > 130 && r > g + 25 && g > b + 20 && b > 35;
+    }
+
+    /**
+     * Finds a white line from the cue ball within spread of the given angle. Behind the ball it is
+     * the cue, or the gap to its tip; ahead of it, the game's own aiming line.
+     */
+    private void findWhite(Ball cue, double around, double spread, boolean behind) {
         // Follow each direction until the white ends: the longest run is the most precise one.
         int best = 0, first = 0, last = 0, steps = 2880;
         for (int i = 0; i < steps; i++) {
             double a = 2 * Math.PI * i / steps, dx = Math.cos(a), dy = Math.sin(a);
+            if (Math.abs(Math.atan2(Math.sin(a - around), Math.cos(a - around))) > spread) continue;
             int hit = 0, misses = 0;
             for (double t = 1.5; t <= 20 && misses < 15; t += 0.1) {
                 int before = hit;
@@ -200,17 +331,62 @@ final class Detector {
             }
             if (hit == best) last = i;
         }
-        // At least two ball radii of solid white; a thin guide line does not reach that.
-        if (best < 100) return;
+        // At least two ball radii of solid white, or rather more of a thin line.
+        if (best < (behind ? 100 : 45)) return;
         double a = 2 * Math.PI * (last - first < steps / 20 ? (first + last) / 2.0 : first) / steps;
-        aim = new double[] {-Math.cos(a), -Math.sin(a)};
+        a = refine(cue, a);
+        int way = behind ? -1 : 1;
+        aim = new double[] {way * Math.cos(a), way * Math.sin(a)};
+    }
+
+    /** Fits a line through the middle of the white stroke near this angle; its slope is the aim. */
+    private double refine(Ball cue, double a) {
+        for (int pass = 0; pass < 2; pass++) {
+            double dx = Math.cos(a), dy = Math.sin(a), st = 0, so = 0, stt = 0, sto = 0;
+            int misses = 0, count = 0;
+            for (double t = 1.4 * cue.r; t <= 20 * cue.r && misses < 0.4 * cue.r; t += 1) {
+                double off = 0, sum = 0;
+                int n = 0;
+                for (double o = -0.5 * cue.r; o <= 0.5 * cue.r; o += 0.25) {
+                    double k = whiteness(cue.x + t * dx - o * dy, cue.y + t * dy + o * dx);
+                    off += k * o;
+                    sum += k;
+                    if (k > 0.5) n++;
+                }
+                misses = n == 0 ? misses + 1 : 0;
+                // Wider than a line: a ring or a ball at its end.
+                if (n == 0 || n * 0.25 > 0.6 * cue.r) continue;
+                off /= sum;
+                count++;
+                st += t;
+                so += off;
+                stt += t * t;
+                sto += t * off;
+            }
+            // Too short to have a slope of its own.
+            if (count < 2 * cue.r) return a;
+            a += Math.atan((count * sto - st * so) / (count * stt - st * st));
+        }
+        return a;
+    }
+
+    /** How white it is between pixels, 0..1, so that a soft edge is placed finely. */
+    private double whiteness(double x, double y) {
+        int ix = (int) Math.floor(x), iy = (int) Math.floor(y);
+        double fx = x - ix, fy = y - iy, sum = 0;
+        for (int i = 0; i < 4; i++) {
+            int c = at(ix + (i & 1), iy + (i >> 1));
+            int least = Math.min(c >> 16 & 255, Math.min(c >> 8 & 255, c & 255));
+            sum += ((i & 1) == 0 ? 1 - fx : fx) * (i < 2 ? 1 - fy : fy) * Math.max(0, least - 90) / 165.0;
+        }
+        return sum;
     }
 
     private int at(int x, int y) {
         return x < 0 || y < 0 || x >= w || y >= h ? 0 : px[y * w + x];
     }
 
-    private static boolean isWhite(int c) {
+    static boolean isWhite(int c) {
         return Math.min(c >> 16 & 255, Math.min(c >> 8 & 255, c & 255)) > 185;
     }
 }

@@ -253,8 +253,21 @@ public class OverlayService extends Service {
             askForScreen();
             return;
         }
-        model.marks = false;
+        // Find the table first, so nothing needs placing by hand.
+        scanning = true;
         items.setVisibility(View.GONE);
+        setShown(false);
+        main.postDelayed(() -> {
+            if (screen == null) beginAuto(null);
+            else screen.grab(w, h, this::beginAuto);
+        }, 250);
+    }
+
+    private void beginAuto(int[] px) {
+        scanning = false;
+        if (lines == null) return;
+        if (px != null && px.length == w * h) model.fit(Layout.find(px, w, h), w, h);
+        model.marks = false;
         menuButton.setText("■");
         // The button stays visible as the way to stop, so keep it clear of the cloth being scanned.
         placeMenu(0, 0);
@@ -299,10 +312,8 @@ public class OverlayService extends Service {
                         return;
                     }
                     worker.execute(() -> {
-                        Detector d = Detector.scan(px, gw, gh,
-                                Math.round(model.left() * gw), Math.round(model.top() * gh),
-                                Math.round(model.right() * gw), Math.round(model.bottom() * gh), model.radius(gw));
-                        Planner.Scene scene = model.scene(d, gw, gh);
+                        Layout l = model.players(px, gw, gh);
+                        Planner.Scene scene = model.scene(model.detect(px, gw, gh, l.turn != Layout.UNKNOWN), l, gw, gh);
                         main.post(() -> then.accept(scene));
                     });
                 });
@@ -366,7 +377,8 @@ public class OverlayService extends Service {
             refresh();
             int[] text = {R.string.auto_stopped, R.string.auto_cleared, R.string.auto_no_picture,
                     R.string.auto_no_cue, R.string.auto_not_shooting, R.string.auto_cannot_aim, R.string.auto_touched,
-                    R.string.auto_black_left, R.string.auto_no_black};
+                    R.string.auto_black_left, R.string.auto_no_black,
+                    R.string.auto_no_turn};
             Toast.makeText(OverlayService.this, text[why.ordinal()], Toast.LENGTH_LONG).show();
         }
     }
@@ -377,8 +389,8 @@ public class OverlayService extends Service {
         setShown(true);
         int found = 0;
         if (px != null && px.length == w * h) {
-            Detector d = Detector.scan(px, w, h, Math.round(model.left() * w), Math.round(model.top() * h),
-                    Math.round(model.right() * w), Math.round(model.bottom() * h), model.radius(w));
+            model.fit(Layout.find(px, w, h), w, h);
+            Detector d = model.detect(px, w, h, model.players(px, w, h).turn != Layout.UNKNOWN);
             found = d.balls.size();
             model.apply(d, w, h);
             model.save(prefs);

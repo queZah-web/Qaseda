@@ -220,6 +220,104 @@ public class OverlayTest {
         System.out.println("sim ms " + (System.nanoTime() - t) / 1e8);
     }
 
+    /** A drawn two-player game: table, players, balls and a cue pointing at this angle. */
+    private static Bitmap drawMatch(double degrees, boolean mine, float k) {
+        Bitmap out = Bitmap.createBitmap(Math.round(1870 * k), Math.round(841 * k), Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        c.scale(k, k);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        c.drawColor(0xFF161C30);
+        p.setColor(0xFF6A2A20);
+        c.drawRect(293, 138, 1580, 803, p);
+        p.setColor(0xFF2699DA);
+        c.drawRect(345, 188, 1528, 754, p);
+        p.setShader(new android.graphics.RadialGradient(936, 470, 700, 0xFF269CD9, 0xFF0D78BE, android.graphics.Shader.TileMode.CLAMP));
+        c.drawRect(360, 203, 1513, 739, p);
+        p.setShader(null);
+        for (int i = 0; i < 2; i++) {
+            p.setColor((i == 0) == mine ? 0xFF45C83C : 0xFFB92F38);
+            c.drawRect(746 + 274 * i, 17, 852 + 274 * i, 123, p);
+            p.setColor(0xFF7A35C9);
+            c.drawRect(752 + 274 * i, 23, 846 + 274 * i, 117, p);
+        }
+        int[] colors = {0xFFF8BB06, 0xFF0560E8, 0xFFEC1C26, 0xFF6126BC, 0xFFF97707, 0xFF12B138, 0xFF733219};
+        for (int b = 0; b < 16; b++) {
+            float x = b == 0 ? 800 : 440 + 70 * b, y = b == 0 ? 450 : 260 + 190 * (b % 3);
+            p.setColor(b == 0 ? 0xFFFFFFFF : b == 8 ? 0xFF080808 : colors[(b - 1) % 8 % 7]);
+            c.drawCircle(x, y, 20, p);
+            p.setColor(0xFFFFFFFF);
+            if (b > 8) c.drawCircle(x + 4, y + 6, 11, p);
+        }
+        // Our balls, solids, in the first three places.
+        for (int i = 0; i < 3; i++) {
+            p.setColor(colors[i]);
+            c.drawCircle(375 + 64.6f * i, 105, 18, p);
+        }
+        c.translate(800, 450);
+        c.rotate((float) degrees);
+        p.setColor(0xFFFFFFFF);
+        c.drawRect(22, -2.5f, 160, 2.5f, p);
+        p.setColor(0xFFEAA560);
+        c.drawRect(-700, -6, -50, 6, p);
+        return out;
+    }
+
+    @Test public void readsTheTwoPlayerGame() {
+        for (float k : new float[] {1, 1.28f}) {
+            for (double angle : new double[] {3, 48, 131.3, 222, 307.7}) {
+                Bitmap b = drawMatch(angle, true, k);
+                int w = b.getWidth(), h = b.getHeight();
+                int[] px = new int[w * h];
+                b.getPixels(px, 0, w, 0, 0, w, h);
+                Model m = new Model();
+                m.fit(Layout.find(px, w, h), w, h);
+                assertTrue(m.fitted);
+                assertEquals(360 * k, m.left() * w, 2.5);
+                assertEquals(739 * k, m.bottom() * h, 2.5);
+                assertEquals(147 * k, m.x[Model.POWER_ZERO] * w, 3);
+                Layout l = m.players(px, w, h);
+                Planner.Scene s = m.scene(m.detect(px, w, h, true), l, w, h);
+                assertTrue(s.match && s.myTurn);
+                assertEquals(1, s.group);
+                assertEquals(Math.toRadians(angle), Math.atan2(s.aim[1], s.aim[0]) + (angle > 180 ? 2 * Math.PI : 0), 0.0035);
+                int stripes = 0;
+                for (boolean x : s.stripe) if (x) stripes++;
+                assertEquals(1000 * k, s.balls.get(s.black)[0], 2);
+                assertEquals(7, stripes);
+            }
+        }
+        Bitmap b = drawMatch(48, false, 1);
+        int[] px = new int[1870 * 841];
+        b.getPixels(px, 0, 1870, 0, 0, 1870, 841);
+        assertEquals(Layout.OTHER, Layout.find(px, 1870, 841).turn);
+    }
+
+    /** As below, on the two-player game in MATCH_BACKGROUND. */
+    @Test public void playsOnTheRealMatchPicture() throws Exception {
+        String bg = System.getenv("MATCH_BACKGROUND");
+        assumeTrue(bg != null);
+        Bitmap game = BitmapFactory.decodeFile(bg);
+        int w = game.getWidth(), h = game.getHeight();
+        int[] px = new int[w * h];
+        game.getPixels(px, 0, w, 0, 0, w, h);
+        Model m = new Model();
+        m.fit(Layout.find(px, w, h), w, h);
+        Detector d = m.detect(px, w, h, true);
+        Planner.Scene s = m.scene(d, m.players(px, w, h), w, h);
+        assertTrue(s.match && s.myTurn);
+        assertEquals(12, s.balls.size());
+        assertEquals(1333, s.balls.get(s.black)[0], 2);
+        for (int i = 0; i < s.stripe.length; i++) System.out.printf("%.0f,%.0f stripe %b%n", s.balls.get(i)[0], s.balls.get(i)[1], s.stripe[i]);
+        s.target = new boolean[12];
+        for (int i = 0; i < 12; i++) s.target[i] = i != s.black;
+        Planner.Shot shot = Planner.best(s, 2);
+        System.out.printf("match plan angle %.1f power %.2f safety %.2f%n", Math.toDegrees(shot.angle), shot.power, shot.safety);
+        m.apply(d, w, h);
+        m.move(Model.AIM, m.x[Model.CUE] + (float) (0.1 * h * Math.cos(shot.angle)) / w,
+                m.y[Model.CUE] + (float) (0.1 * Math.sin(shot.angle)));
+        render(game, m, "match", (float) shot.power, 0, 0);
+    }
+
     private void render(Bitmap game, Model m, String name, float power, float sx, float sy) throws Exception {
         Bitmap out = game.copy(Bitmap.Config.ARGB_8888, true);
         Canvas canvas = new Canvas(out);
