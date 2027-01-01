@@ -16,7 +16,9 @@ import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -25,10 +27,12 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
-/** Owns the overlay windows: the lines, one small window per handle, and the floating menu. */
+/** Owns the overlay windows: the lines, one small window per handle, the power/spin pad and the menu. */
 public class OverlayService extends Service {
     static final String STOP = "com.qaseda.aimline.STOP";
+    static final String CONSENT = "com.qaseda.aimline.CONSENT";
     private static final String CHANNEL = "overlay";
     /**
      * Android 12+ discards touches that pass through another app's overlay when it is more than
@@ -41,10 +45,15 @@ public class OverlayService extends Service {
     private WindowManager wm;
     private SharedPreferences prefs;
     private LinesView lines;
+    private PadView pad;
+    private WindowManager.LayoutParams padParams;
+    private Screen screen;
+    private boolean scanning;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout menu;
     private LinearLayout items;
     private WindowManager.LayoutParams menuParams;
-    private TextView lockItem, tableItem, targetItem, bounceItem;
+    private TextView lockItem, tableItem, padItem;
     private int w, h;
     private float dp;
 
@@ -55,16 +64,18 @@ public class OverlayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startInForeground();
+        boolean consent = intent != null && CONSENT.equals(intent.getAction());
+        startInForeground(consent || screen != null);
         if ((intent != null && STOP.equals(intent.getAction())) || !Settings.canDrawOverlays(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
         if (lines == null) showOverlay();
+        if (consent) openScreen(intent);
         return START_STICKY;
     }
 
-    private void startInForeground() {
+    private void startInForeground(boolean capture) {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW));
         PendingIntent stop = PendingIntent.getService(this, 0,
@@ -77,13 +88,19 @@ public class OverlayService extends Service {
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(null, getString(R.string.stop), stop).build())
                 .build();
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(1, n);
+        if (Build.VERSION.SDK_INT < 29) {
+            startForeground(1, n);
+            return;
+        }
+        // The capture type may only be claimed once the user has agreed to it.
+        int type = capture ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION : 0;
+        if (Build.VERSION.SDK_INT >= 34) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+        startForeground(1, n, type);
     }
 
     private void showOverlay() {
         wm = getSystemService(WindowManager.class);
-        prefs = getSharedPreferences("aim", Context.MODE_PRIVATE);
+        prefs = getSharedPreferences("aim2", Context.MODE_PRIVATE);
         model.load(prefs);
         dp = getResources().getDisplayMetrics().density;
         measureScreen();
@@ -95,12 +112,12 @@ public class OverlayService extends Service {
 
         for (int i = 0; i < Model.COUNT; i++) {
             final int kind = i;
-            handles[i] = new HandleView(this, i, new HandleView.OnDrag() {
+            handles[i] = new HandleView(this, model, i, new HandleView.OnDrag() {
                 @Override
                 public void drag(float dx, float dy) {
                     model.move(kind, model.x[kind] + dx / w, model.y[kind] + dy / h);
                     wm.updateViewLayout(handles[kind], handleParams(kind));
-                    lines.invalidate();
+                    lines.changed();
                 }
 
                 @Override
@@ -110,6 +127,7 @@ public class OverlayService extends Service {
             });
             wm.addView(handles[i], handleParams(i));
         }
+        buildPad();
         buildMenu();
         refresh();
     }
@@ -146,11 +164,94 @@ public class OverlayService extends Service {
     }
 
     private WindowManager.LayoutParams handleParams(int i) {
-        int size = Math.round(40 * dp);
+        int size = Math.round((i >= Model.FIRST_BALL ? 30 : 40) * dp);
         WindowManager.LayoutParams p = params(size, size, 0);
         p.x = Math.round(model.x[i] * w - size / 2f);
         p.y = Math.round(model.y[i] * h - size / 2f);
         return p;
+    }
+
+    private void buildPad() {
+        pad = new PadView(this, model, new PadView.Listener() {
+            @Override
+            public void changed() {
+                lines.changed();
+            }
+
+            @Override
+            public void done() {
+                model.save(prefs);
+            }
+
+            @Override
+            public void movePad(float dx, float dy) {
+                placePad(padParams.x + Math.round(dx), padParams.y + Math.round(dy));
+            }
+        });
+        padParams = params(Math.round(PadView.WIDTH * dp), Math.round(PadView.HEIGHT * dp), 0);
+        wm.addView(pad, padParams);
+        placePad(w - padParams.width, h - padParams.height);
+    }
+
+    private void placePad(int x, int y) {
+        padParams.x = Math.max(0, Math.min(w - padParams.width, x));
+        padParams.y = Math.max(0, Math.min(h - padParams.height, y));
+        wm.updateViewLayout(pad, padParams);
+    }
+
+    private void openScreen(Intent consent) {
+        if (screen != null) screen.close();
+        Intent data = consent.getParcelableExtra("data");
+        screen = new Screen(this, consent.getIntExtra("code", 0), data, w, h, () -> screen = null);
+        // Give the consent dialog time to leave the screen.
+        main.postDelayed(this::scan, 700);
+    }
+
+    /** Hides the overlay for a moment, so the picture holds only the game. */
+    private void scan() {
+        if (lines == null || scanning) return;
+        if (screen == null) {
+            startActivity(new Intent(this, ScanActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
+        scanning = true;
+        items.setVisibility(View.GONE);
+        setShown(false);
+        main.postDelayed(() -> {
+            if (screen == null) scanned(null);
+            else screen.grab(w, h, this::scanned);
+        }, 250);
+    }
+
+    private void scanned(int[] px) {
+        scanning = false;
+        if (lines == null) return;
+        setShown(true);
+        int found = 0;
+        if (px != null && px.length == w * h) {
+            Detector d = Detector.scan(px, w, h, Math.round(model.left() * w), Math.round(model.top() * h),
+                    Math.round(model.right() * w), Math.round(model.bottom() * h), model.radius(w));
+            found = d.balls.size();
+            model.apply(d, w, h);
+            model.save(prefs);
+            for (int i = 0; i < Model.COUNT; i++) {
+                wm.updateViewLayout(handles[i], handleParams(i));
+                handles[i].invalidate();
+            }
+        }
+        refresh();
+        Toast.makeText(this, found == 0 ? getString(R.string.scan_failed)
+                : getString(R.string.scan_found, found), Toast.LENGTH_SHORT).show();
+    }
+
+    private void setShown(boolean shown) {
+        int v = shown ? View.VISIBLE : View.GONE;
+        lines.setVisibility(v);
+        menu.setVisibility(v);
+        pad.setVisibility(shown && model.pad ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < Model.COUNT; i++) {
+            handles[i].setVisibility(shown && model.handleVisible(i) ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void buildMenu() {
@@ -164,15 +265,19 @@ public class OverlayService extends Service {
         items.setOrientation(LinearLayout.VERTICAL);
         items.setVisibility(View.GONE);
         menu.addView(items);
+        add(v -> scan()).setText(R.string.scan);
         lockItem = add(v -> model.locked = !model.locked);
         tableItem = add(v -> {
             model.table = !model.table || model.locked;
             model.locked = false;
         });
-        targetItem = add(v -> model.target = !model.target);
-        bounceItem = add(v -> model.bounces = (model.bounces + 1) % (Model.MAX_BOUNCES + 1));
-        add(v -> model.ball = Math.min(0.04f, model.ball + 0.001f)).setText(R.string.size_up);
-        add(v -> model.ball = Math.max(0.006f, model.ball - 0.001f)).setText(R.string.size_down);
+        padItem = add(v -> model.pad = !model.pad);
+        addPair(R.string.ball_add, v -> model.balls = Math.min(Model.MAX_BALLS, model.balls + 1),
+                R.string.ball_remove, v -> model.balls = Math.max(0, model.balls - 1));
+        addPair(R.string.speed_up, v -> model.maxSpeed = Math.min(8f, model.maxSpeed * 1.06f),
+                R.string.speed_down, v -> model.maxSpeed = Math.max(0.6f, model.maxSpeed / 1.06f));
+        addPair(R.string.size_up, v -> model.ball = Math.min(0.04f, model.ball + 0.001f),
+                R.string.size_down, v -> model.ball = Math.max(0.006f, model.ball - 0.001f));
         add(v -> stopSelf()).setText(R.string.close);
 
         menuParams = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0);
@@ -183,13 +288,30 @@ public class OverlayService extends Service {
     }
 
     private TextView add(View.OnClickListener action) {
-        TextView t = item("", v -> {
-            action.onClick(v);
-            refresh();
-            model.save(prefs);
-        });
+        TextView t = action(action);
         items.addView(t);
         return t;
+    }
+
+    /** Two buttons side by side, to keep the menu short enough for a landscape phone. */
+    private void addPair(int plus, View.OnClickListener onPlus, int minus, View.OnClickListener onMinus) {
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        TextView a = action(onPlus), b = action(onMinus);
+        a.setText(plus);
+        b.setText(minus);
+        row.addView(a, half);
+        row.addView(b, half);
+        items.addView(row);
+    }
+
+    private TextView action(View.OnClickListener action) {
+        return item("", v -> {
+            action.onClick(v);
+            if (!scanning) refresh();
+            model.save(prefs);
+        });
     }
 
     private TextView item(String text, View.OnClickListener click) {
@@ -199,7 +321,7 @@ public class OverlayService extends Service {
         t.setTextSize(13);
         t.setGravity(Gravity.CENTER);
         t.setMinWidth(Math.round(44 * dp));
-        t.setMinHeight(Math.round(36 * dp));
+        t.setMinHeight(Math.round(32 * dp));
         t.setPadding(Math.round(10 * dp), 0, Math.round(10 * dp), 0);
         t.setOnClickListener(click);
         GradientDrawable bg = new GradientDrawable();
@@ -258,13 +380,10 @@ public class OverlayService extends Service {
         lockItem.setText(model.locked ? R.string.unlock : R.string.lock);
         tableItem.setText(R.string.table);
         tableItem.setAlpha(model.table ? 1f : 0.6f);
-        targetItem.setText(R.string.target);
-        targetItem.setAlpha(model.target ? 1f : 0.6f);
-        bounceItem.setText(getString(R.string.bounces, model.bounces));
-        for (int i = 0; i < Model.COUNT; i++) {
-            handles[i].setVisibility(model.handleVisible(i) ? View.VISIBLE : View.GONE);
-        }
-        lines.invalidate();
+        padItem.setText(R.string.pad);
+        padItem.setAlpha(model.pad ? 1f : 0.6f);
+        setShown(true);
+        lines.changed();
     }
 
     @Override
@@ -277,13 +396,18 @@ public class OverlayService extends Service {
         p.height = h;
         wm.updateViewLayout(lines, p);
         for (int i = 0; i < Model.COUNT; i++) wm.updateViewLayout(handles[i], handleParams(i));
+        placePad(padParams.x, padParams.y);
         placeMenu(menuParams.x, menuParams.y);
     }
 
     @Override
     public void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        if (screen != null) screen.close();
         if (lines != null) {
+            lines.close();
             wm.removeView(lines);
+            wm.removeView(pad);
             for (HandleView v : handles) wm.removeView(v);
             wm.removeView(menu);
             lines = null;

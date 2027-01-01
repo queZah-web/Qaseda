@@ -1,0 +1,245 @@
+package com.qaseda.aimline;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Plays a whole shot forward until every ball stops. No Android types, so it runs in unit tests.
+ * Internally lengths are in table widths and time in seconds; results are in the caller's units.
+ */
+final class Sim {
+    /** One ball's journey: x,y pairs from its start to where it stops or drops. */
+    static final class Track {
+        final int ball;
+        final List<double[]> points = new ArrayList<>();
+        boolean pocketed;
+
+        Track(int ball) {
+            this.ball = ball;
+        }
+
+        double[] end() {
+            return points.get(points.size() - 1);
+        }
+    }
+
+    private static final double SLIDE = 1.0, ROLL = 0.35;
+    private static final double BALL_BOUNCE = 0.96, RAIL_BOUNCE = 0.8;
+    /** Striking at the edge of the tip's safe area turns the ball 1.25 times as fast as rolling. */
+    private static final double MAX_SPIN = 1.25;
+    private static final double SIDE_GRIP = 0.35, SIDE_KEPT = 0.6;
+    /** Pocket capture distances from the cloth corner / rail middle, in ball radii. */
+    private static final double CORNER_POCKET = 2.0, SIDE_POCKET = 1.7;
+    private static final double MAX_TIME = 25, RECORD_EVERY = 0.006;
+
+    private final int n;
+    private final double r, height;
+    private final double[] x, y, vx, vy;
+    /** Velocity the cloth contact would have if the ball were rolling with its current spin. */
+    private final double[] wx, wy;
+    private double side;
+    private final boolean[] gone;
+    private final Track[] tracks;
+
+    private Sim(int n, double r, double height) {
+        this.n = n;
+        this.r = r;
+        this.height = height;
+        x = new double[n];
+        y = new double[n];
+        vx = new double[n];
+        vy = new double[n];
+        wx = new double[n];
+        wy = new double[n];
+        gone = new boolean[n];
+        tracks = new Track[n];
+    }
+
+    /**
+     * @param balls x,y of each ball; ball 0 is the cue ball
+     * @param speed cue-ball launch speed, in table widths per second
+     * @param spinX side spin, -1 (left) to 1 (right)
+     * @param spinY -1 (draw) to 1 (follow)
+     * @return the balls that moved, cue ball first
+     */
+    static List<Track> run(double left, double top, double right, double bottom, double radius,
+            double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY) {
+        List<Track> out = new ArrayList<>();
+        double w = right - left, len = Math.hypot(dirX, dirY);
+        if (len < 1e-6 || speed <= 0 || radius <= 0 || w <= 4 * radius || bottom - top <= 4 * radius) return out;
+
+        Sim s = new Sim(balls.length, radius / w, (bottom - top) / w);
+        for (int i = 0; i < s.n; i++) {
+            s.x[i] = Math.max(s.r, Math.min(1 - s.r, (balls[i][0] - left) / w));
+            s.y[i] = Math.max(s.r, Math.min(s.height - s.r, (balls[i][1] - top) / w));
+        }
+        s.vx[0] = dirX / len * speed;
+        s.vy[0] = dirY / len * speed;
+        s.wx[0] = s.vx[0] * spinY * MAX_SPIN;
+        s.wy[0] = s.vy[0] * spinY * MAX_SPIN;
+        s.side = spinX * MAX_SPIN * speed;
+        s.record(0, true);
+        s.play();
+        for (Track t : s.tracks) {
+            if (t == null) continue;
+            s.record(t.ball, true);
+            t.pocketed = s.gone[t.ball];
+            for (double[] p : t.points) {
+                p[0] = left + p[0] * w;
+                p[1] = top + p[1] * w;
+            }
+            out.add(t);
+        }
+        return out;
+    }
+
+    private void play() {
+        for (double time = 0; time < MAX_TIME; ) {
+            double fastest = 0;
+            for (int i = 0; i < n; i++) if (!gone[i]) fastest = Math.max(fastest, Math.hypot(vx[i], vy[i]));
+            boolean spinning = false;
+            for (int i = 0; i < n; i++) spinning |= !gone[i] && (wx[i] != 0 || wy[i] != 0);
+            if (fastest == 0 && !spinning) return;
+            double dt = Math.min(0.008, 0.3 * r / Math.max(fastest, 1e-9));
+            time += dt;
+            for (int i = 0; i < n; i++) {
+                if (gone[i]) continue;
+                friction(i, dt);
+                x[i] += vx[i] * dt;
+                y[i] += vy[i] * dt;
+            }
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) if (!gone[i] && !gone[j]) collide(i, j, dt);
+            }
+            for (int i = 0; i < n; i++) {
+                if (gone[i] || (vx[i] == 0 && vy[i] == 0)) continue;
+                if (inPocket(i)) {
+                    gone[i] = true;
+                    record(i, true);
+                    continue;
+                }
+                rails(i);
+                record(i, false);
+            }
+        }
+    }
+
+    private void friction(int i, double dt) {
+        double sx = vx[i] - wx[i], sy = vy[i] - wy[i], slip = Math.hypot(sx, sy);
+        // Slip shrinks by 7/2 of the friction: the ball slows while its spin catches up.
+        double slide = Math.min(SLIDE * dt, slip * 2 / 7);
+        if (slip > 1e-9) {
+            vx[i] -= slide * sx / slip;
+            vy[i] -= slide * sy / slip;
+            wx[i] += 2.5 * slide * sx / slip;
+            wy[i] += 2.5 * slide * sy / slip;
+        }
+        // Compare the slip itself: rounding in the leftover time must not end a slide early.
+        if (slip * 2 / 7 > SLIDE * dt) return;
+        double left = Math.max(0, dt - slide / SLIDE);
+        double v = Math.hypot(vx[i], vy[i]);
+        double k = v <= ROLL * left ? 0 : 1 - ROLL * left / v;
+        vx[i] *= k;
+        vy[i] *= k;
+        wx[i] = vx[i];
+        wy[i] = vy[i];
+    }
+
+    private void collide(int a, int b, double dt) {
+        double dx = x[b] - x[a], dy = y[b] - y[a];
+        double c = dx * dx + dy * dy - 4 * r * r;
+        if (c >= 0) return;
+        double ux = vx[b] - vx[a], uy = vy[b] - vy[a];
+        double closing = dx * ux + dy * uy;
+        if (closing >= 0) {
+            separate(a, b);
+            return;
+        }
+        // Step back to the exact moment of contact, otherwise cut angles come out wrong.
+        double uu = ux * ux + uy * uy;
+        double back = Math.min(dt, (closing + Math.sqrt(closing * closing - uu * c)) / uu);
+        shift(a, -back);
+        shift(b, -back);
+        dx = x[b] - x[a];
+        dy = y[b] - y[a];
+        double d = Math.hypot(dx, dy);
+        if (d < 1e-9) return;
+        double nx = dx / d, ny = dy / d;
+        double push = -(1 + BALL_BOUNCE) / 2 * (ux * nx + uy * ny);
+        record(a, true);
+        record(b, true);
+        vx[a] -= push * nx;
+        vy[a] -= push * ny;
+        vx[b] += push * nx;
+        vy[b] += push * ny;
+        shift(a, back);
+        shift(b, back);
+        separate(a, b);
+    }
+
+    /** Crowded balls can end a step slightly inside each other; ease them apart. */
+    private void separate(int a, int b) {
+        double dx = x[b] - x[a], dy = y[b] - y[a], d = Math.hypot(dx, dy);
+        if (d >= 2 * r || d < 1e-9) return;
+        double k = (2 * r - d) / 2 / d;
+        x[a] -= dx * k;
+        y[a] -= dy * k;
+        x[b] += dx * k;
+        y[b] += dy * k;
+    }
+
+    private void shift(int i, double t) {
+        x[i] += vx[i] * t;
+        y[i] += vy[i] * t;
+    }
+
+    private void rails(int i) {
+        if (x[i] < r && vx[i] < 0) bounce(i, -1, 0);
+        else if (x[i] > 1 - r && vx[i] > 0) bounce(i, 1, 0);
+        if (y[i] < r && vy[i] < 0) bounce(i, 0, -1);
+        else if (y[i] > height - r && vy[i] > 0) bounce(i, 0, 1);
+        x[i] = Math.max(r, Math.min(1 - r, x[i]));
+        y[i] = Math.max(r, Math.min(height - r, y[i]));
+    }
+
+    /** mx,my points into the rail. */
+    private void bounce(int i, int mx, int my) {
+        // Return to the rail along the line of travel, so the corner of the path is exact.
+        double over = mx != 0 ? (mx > 0 ? x[i] - (1 - r) : r - x[i]) / Math.abs(vx[i])
+                : (my > 0 ? y[i] - (height - r) : r - y[i]) / Math.abs(vy[i]);
+        shift(i, -over);
+        record(i, true);
+        if (mx != 0) {
+            vx[i] *= -RAIL_BOUNCE;
+            wx[i] *= -RAIL_BOUNCE;
+        } else {
+            vy[i] *= -RAIL_BOUNCE;
+            wy[i] *= -RAIL_BOUNCE;
+        }
+        if (i == 0 && side != 0) {
+            // Right spin throws the ball to the right of the direction it met the rail in.
+            vx[i] += SIDE_GRIP * side * -my;
+            vy[i] += SIDE_GRIP * side * mx;
+            side *= SIDE_KEPT;
+        }
+        shift(i, over);
+    }
+
+    private boolean inPocket(int i) {
+        double py = y[i] < height / 2 ? y[i] : height - y[i];
+        double px = Math.min(x[i], 1 - x[i]);
+        return Math.hypot(px, py) < CORNER_POCKET * r || Math.hypot(x[i] - 0.5, py) < SIDE_POCKET * r;
+    }
+
+    private void record(int i, boolean force) {
+        if (tracks[i] == null) tracks[i] = new Track(i);
+        List<double[]> pts = tracks[i].points;
+        // A hit can land between crossing the rail and bouncing off it, a hair outside the cloth.
+        double px = Math.max(r, Math.min(1 - r, x[i])), py = Math.max(r, Math.min(height - r, y[i]));
+        if (!pts.isEmpty()) {
+            double d = Math.hypot(tracks[i].end()[0] - px, tracks[i].end()[1] - py);
+            if (d < (force ? 1e-9 : RECORD_EVERY)) return;
+        }
+        pts.add(new double[] {px, py});
+    }
+}

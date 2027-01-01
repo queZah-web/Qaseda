@@ -1,6 +1,7 @@
 package com.qaseda.aimline;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
@@ -56,7 +57,7 @@ public class OverlayTest {
                 Robolectric.buildService(OverlayService.class).create().startCommand(0, 1);
         OverlayService s = c.get();
         List<View> views = windows(s);
-        assertEquals(Model.COUNT + 2, views.size());
+        assertEquals(Model.COUNT + 3, views.size());
 
         WindowManager.LayoutParams p = (WindowManager.LayoutParams) views.get(0).getLayoutParams();
         assertTrue((p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0);
@@ -69,18 +70,30 @@ public class OverlayTest {
         touch(cue, MotionEvent.ACTION_UP, 60, 10);
         assertTrue(s.model.x[Model.CUE] > before);
         Model saved = new Model();
-        saved.load(context.getSharedPreferences("aim", Context.MODE_PRIVATE));
+        saved.load(context.getSharedPreferences("aim2", Context.MODE_PRIVATE));
         assertEquals(s.model.x[Model.CUE], saved.x[Model.CUE], 0);
 
-        ViewGroup menu = (ViewGroup) views.get(Model.COUNT + 1);
+        ViewGroup menu = (ViewGroup) views.get(Model.COUNT + 2);
         ViewGroup items = (ViewGroup) menu.getChildAt(1);
         touch(menu.getChildAt(0), MotionEvent.ACTION_DOWN, 5, 5);
         touch(menu.getChildAt(0), MotionEvent.ACTION_UP, 5, 5);
         assertEquals(View.VISIBLE, items.getVisibility());
-        items.getChildAt(0).performClick();
-        for (int i = 0; i < Model.COUNT; i++) assertEquals(View.GONE, views.get(1 + i).getVisibility());
         items.getChildAt(1).performClick();
+        for (int i = 0; i < Model.COUNT; i++) assertEquals(View.GONE, views.get(1 + i).getVisibility());
+        items.getChildAt(2).performClick();
         assertEquals(View.VISIBLE, views.get(1 + Model.TOP_LEFT).getVisibility());
+
+        View pad = views.get(Model.COUNT + 1);
+        pad.layout(0, 0, 300, 300);
+        touch(pad, MotionEvent.ACTION_DOWN, 40, 80);
+        touch(pad, MotionEvent.ACTION_UP, 40, 80);
+        assertEquals(0.9f, s.model.power, 0.01f);
+        touch(pad, MotionEvent.ACTION_DOWN, 190, 236);
+        touch(pad, MotionEvent.ACTION_UP, 190, 236);
+        assertEquals(-1f, s.model.spinY, 0.01f);
+        items.getChildAt(0).performClick();
+        assertEquals(ScanActivity.class.getName(), shadowOf(RuntimeEnvironment.getApplication())
+                .getNextStartedActivity().getComponent().getClassName());
 
         s.onConfigurationChanged(context.getResources().getConfiguration());
         c.destroy();
@@ -103,32 +116,93 @@ public class OverlayTest {
         assertNotNull(Robolectric.buildActivity(MainActivity.class).setup().get());
     }
 
-    /** Draws the overlay to build/preview.png, over the image in AIM_BACKGROUND if that is set. */
-    @Test public void rendersLines() throws Exception {
-        String bg = System.getenv("AIM_BACKGROUND");
-        Bitmap out = bg == null ? Bitmap.createBitmap(1672, 941, Bitmap.Config.ARGB_8888)
-                : BitmapFactory.decodeFile(bg).copy(Bitmap.Config.ARGB_8888, true);
+    @Test public void easingArrives() {
+        Model to = new Model(), m = new Model();
+        to.move(Model.AIM, 0.9f, 0.9f);
+        to.power = 1;
+        int frames = 1;
+        while (!m.ease(to, 0.35f)) frames++;
+        assertTrue("took " + frames, frames < 25);
+        assertEquals(0.9f, m.x[Model.AIM], 0);
+        assertEquals(1f, m.power, 0);
+    }
+
+    @Test(timeout = 8000) public void linesGlideToTheNewAimThenRest() throws Exception {
         Model m = new Model();
-        m.target = true;
-        m.move(Model.CUE, 917f / 1672, 481f / 941);
-        m.move(Model.AIM, 1003f / 1672, 385f / 941);
-        m.move(Model.TARGET, 1023f / 1672, 372f / 941);
+        m.balls = 0;
+        m.power = 0.1f;
+        LinesView v = new LinesView(context, m);
+        Robolectric.buildActivity(android.app.Activity.class).setup().get().setContentView(v);
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        v.layout(0, 0, 1672, 941);
+        v.changed();
+        waitIdle(v);
+        double before = v.cueTrack().end()[1];
+        m.move(Model.AIM, m.x[Model.CUE], 0.9f);
+        v.changed();
+        m.power = 0.15f; // changes while a frame is in flight must not be lost
+        v.changed();
+        waitIdle(v);
+        double[] end = v.cueTrack().end();
+        assertTrue(before < 0.51 * 941 && end[1] > 0.51 * 941);
+        LinesView direct = new LinesView(context, m);
+        direct.layout(0, 0, 1672, 941);
+        direct.settle();
+        assertArrayEquals(direct.cueTrack().end(), end, 1e-3);
+        v.close();
+        direct.close();
+    }
+
+    private static void waitIdle(LinesView v) throws Exception {
+        do {
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20));
+            Thread.sleep(2);
+        } while (!v.isIdle());
+    }
+
+    /** Scans the image in AIM_BACKGROUND and draws the prediction on it, to build/preview-*.png. */
+    @Test public void scansAndRenders() throws Exception {
+        String bg = System.getenv("AIM_BACKGROUND");
+        assumeTrue(bg != null);
+        Bitmap game = BitmapFactory.decodeFile(bg);
+        int w = game.getWidth(), h = game.getHeight();
+        int[] px = new int[w * h];
+        game.getPixels(px, 0, w, 0, 0, w, h);
+        Model m = new Model();
+        long t = System.nanoTime();
+        Detector d = Detector.scan(px, w, h, Math.round(m.left() * w), Math.round(m.top() * h),
+                Math.round(m.right() * w), Math.round(m.bottom() * h), m.radius(w));
+        System.out.println("scan ms " + (System.nanoTime() - t) / 1e6 + " r " + d.radius + " cue " + d.cueFound
+                + " aim " + java.util.Arrays.toString(d.aim));
+        for (Detector.Ball b : d.balls) {
+            System.out.printf("%.0f,%.0f r%.1f w%.2f %08x%n", b.x, b.y, b.r, b.white, b.color);
+        }
+        m.apply(d, w, h);
+        render(game, m, "soft", 0.3f, 0, 0);
+        render(game, m, "hard", 1f, 0, 0);
+        render(game, m, "draw", 0.6f, 0.7f, -0.7f);
+        for (int i = 0; i < 200; i++) m.shot(w, h).get();
+        t = System.nanoTime();
+        for (int i = 0; i < 100; i++) m.shot(w, h).get();
+        System.out.println("sim ms " + (System.nanoTime() - t) / 1e8);
+    }
+
+    private void render(Bitmap game, Model m, String name, float power, float sx, float sy) throws Exception {
+        Bitmap out = game.copy(Bitmap.Config.ARGB_8888, true);
+        Canvas canvas = new Canvas(out);
+        canvas.drawColor(0x77000000);
+        m.power = power;
+        m.spin(sx, sy);
         LinesView v = new LinesView(context, m);
         v.layout(0, 0, out.getWidth(), out.getHeight());
-        Canvas canvas = new Canvas(out);
+        v.settle();
         v.draw(canvas);
-        int size = 80;
-        for (int i = 0; i < Model.COUNT; i++) {
-            HandleView handle = new HandleView(context, i, null);
-            handle.layout(0, 0, size, size);
-            canvas.save();
-            canvas.translate(m.x[i] * out.getWidth() - size / 2f, m.y[i] * out.getHeight() - size / 2f);
-            handle.draw(canvas);
-            canvas.restore();
-        }
-        assertNotNull(m.shot(out.getWidth(), out.getHeight()).ghost);
+        PadView pad = new PadView(context, m, null);
+        pad.layout(0, 0, 300, 300);
+        canvas.translate(out.getWidth() - 300, out.getHeight() - 300);
+        pad.draw(canvas);
         new File("build").mkdirs();
-        try (FileOutputStream f = new FileOutputStream("build/preview.png")) {
+        try (FileOutputStream f = new FileOutputStream("build/preview-" + name + ".png")) {
             out.compress(Bitmap.CompressFormat.PNG, 100, f);
         }
     }

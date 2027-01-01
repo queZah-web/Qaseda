@@ -2,63 +2,173 @@ package com.qaseda.aimline;
 
 import android.content.SharedPreferences;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 /** Everything the user has set. Points are fractions of the screen, so they survive resizing. */
 final class Model {
-    static final int CUE = 0, AIM = 1, TARGET = 2, TOP_LEFT = 3, BOTTOM_RIGHT = 4, COUNT = 5;
-    static final int MAX_BOUNCES = 5;
+    static final int CUE = 0, AIM = 1, TOP_LEFT = 2, BOTTOM_RIGHT = 3, FIRST_BALL = 4;
+    static final int MAX_BALLS = 15, COUNT = FIRST_BALL + MAX_BALLS;
+    private static final int[] PALETTE = {
+            0xFFFFD83D, 0xFF4D8DFF, 0xFFFF4D5E, 0xFFB267FF, 0xFFFF9333, 0xFF3DDC84, 0xFFFF6BD6};
 
-    final float[] x = {0.55f, 0.61f, 0.72f, 0.166f, 0.873f};
-    final float[] y = {0.51f, 0.40f, 0.35f, 0.234f, 0.845f};
-    int bounces = 3;
+    final float[] x = new float[COUNT];
+    final float[] y = new float[COUNT];
+    final int[] color = new int[COUNT];
+    int balls = 1;
     /** Ball radius as a fraction of the table's width. */
     float ball = 0.017f;
-    boolean target = false;
+    float power = 0.5f;
+    /** Full-power speed in table widths per second; tuned by the user to match the game. */
+    float maxSpeed = 3.2f;
+    float spinX, spinY;
     boolean table = true;
+    boolean pad = true;
     boolean locked = false;
+
+    Model() {
+        set(CUE, 0.55f, 0.51f);
+        set(AIM, 0.61f, 0.40f);
+        set(TOP_LEFT, 0.166f, 0.234f);
+        set(BOTTOM_RIGHT, 0.873f, 0.845f);
+        Arrays.fill(color, 0xFFFF6BD6);
+        color[CUE] = 0xFFFFFFFF;
+        color[AIM] = 0xFF41D9FF;
+        for (int i = 0; i < MAX_BALLS; i++) {
+            set(FIRST_BALL + i, 0.68f + 0.035f * (i % 5), 0.35f + 0.12f * (i / 5));
+            color[FIRST_BALL + i] = PALETTE[i % PALETTE.length];
+        }
+    }
+
+    private void set(int i, float nx, float ny) {
+        x[i] = nx;
+        y[i] = ny;
+    }
 
     void load(SharedPreferences p) {
         for (int i = 0; i < COUNT; i++) {
-            x[i] = p.getFloat("x" + i, x[i]);
-            y[i] = p.getFloat("y" + i, y[i]);
+            set(i, p.getFloat("x" + i, x[i]), p.getFloat("y" + i, y[i]));
+            color[i] = p.getInt("c" + i, color[i]);
         }
-        bounces = p.getInt("bounces", bounces);
+        balls = p.getInt("balls", balls);
         ball = p.getFloat("ball", ball);
-        target = p.getBoolean("target", target);
+        power = p.getFloat("power", power);
+        maxSpeed = p.getFloat("maxSpeed", maxSpeed);
+        spinX = p.getFloat("spinX", spinX);
+        spinY = p.getFloat("spinY", spinY);
         table = p.getBoolean("table", table);
+        pad = p.getBoolean("pad", pad);
     }
 
     void save(SharedPreferences p) {
         SharedPreferences.Editor e = p.edit();
-        for (int i = 0; i < COUNT; i++) e.putFloat("x" + i, x[i]).putFloat("y" + i, y[i]);
-        e.putInt("bounces", bounces).putFloat("ball", ball)
-                .putBoolean("target", target).putBoolean("table", table).apply();
+        for (int i = 0; i < COUNT; i++) {
+            e.putFloat("x" + i, x[i]).putFloat("y" + i, y[i]).putInt("c" + i, color[i]);
+        }
+        e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
+                .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
+                .putBoolean("table", table).putBoolean("pad", pad).apply();
     }
 
     void move(int i, float nx, float ny) {
-        x[i] = Math.max(0, Math.min(1, nx));
-        y[i] = Math.max(0, Math.min(1, ny));
+        set(i, Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny)));
+    }
+
+    /** Keeps the spin inside the ball's face. */
+    void spin(float sx, float sy) {
+        float k = Math.max(1, (float) Math.hypot(sx, sy));
+        spinX = sx / k;
+        spinY = sy / k;
     }
 
     boolean handleVisible(int i) {
-        if (locked) return false;
-        if (i == TARGET) return target;
-        if (i == TOP_LEFT || i == BOTTOM_RIGHT) return table;
-        return true;
+        if (locked || i >= FIRST_BALL + balls) return false;
+        return i != TOP_LEFT && i != BOTTOM_RIGHT || table;
+    }
+
+    float left() {
+        return Math.min(x[TOP_LEFT], x[BOTTOM_RIGHT]);
+    }
+
+    float right() {
+        return Math.max(x[TOP_LEFT], x[BOTTOM_RIGHT]);
+    }
+
+    float top() {
+        return Math.min(y[TOP_LEFT], y[BOTTOM_RIGHT]);
+    }
+
+    float bottom() {
+        return Math.max(y[TOP_LEFT], y[BOTTOM_RIGHT]);
     }
 
     float radius(int w) {
-        return ball * Math.abs(x[BOTTOM_RIGHT] - x[TOP_LEFT]) * w;
+        return ball * (right() - left()) * w;
     }
 
-    Shot shot(int w, int h) {
-        return Shot.trace(
-                Math.min(x[TOP_LEFT], x[BOTTOM_RIGHT]) * w, Math.min(y[TOP_LEFT], y[BOTTOM_RIGHT]) * h,
-                Math.max(x[TOP_LEFT], x[BOTTOM_RIGHT]) * w, Math.max(y[TOP_LEFT], y[BOTTOM_RIGHT]) * h,
-                radius(w), point(CUE, w, h), point(AIM, w, h),
-                target ? point(TARGET, w, h) : null, bounces);
+    /** Index into x, y and color for a ball numbered as in {@link Sim}. */
+    static int slot(int simBall) {
+        return simBall == 0 ? CUE : FIRST_BALL + simBall - 1;
     }
 
-    private double[] point(int i, int w, int h) {
-        return new double[] {x[i] * w, y[i] * h};
+    /** Moves this model part of the way to another. Returns true once it has arrived. */
+    boolean ease(Model to, float k) {
+        float far = 0;
+        for (int i = 0; i < COUNT; i++) {
+            far = Math.max(far, Math.max(Math.abs(to.x[i] - x[i]), Math.abs(to.y[i] - y[i])));
+        }
+        far = Math.max(far, Math.abs(to.power - power) * 0.2f);
+        far = Math.max(far, Math.max(Math.abs(to.spinX - spinX), Math.abs(to.spinY - spinY)) * 0.1f);
+        boolean done = far < 0.0002f;
+        if (done) k = 1;
+        for (int i = 0; i < COUNT; i++) set(i, mix(x[i], to.x[i], k), mix(y[i], to.y[i], k));
+        power = mix(power, to.power, k);
+        spinX = mix(spinX, to.spinX, k);
+        spinY = mix(spinY, to.spinY, k);
+        System.arraycopy(to.color, 0, color, 0, COUNT);
+        balls = to.balls;
+        ball = to.ball;
+        maxSpeed = to.maxSpeed;
+        table = to.table;
+        locked = to.locked;
+        return done;
+    }
+
+    private static float mix(float a, float b, float k) {
+        return k == 1 ? b : a + (b - a) * k;
+    }
+
+    /** Captures the inputs now; the returned work can run on any thread. */
+    java.util.function.Supplier<List<Sim.Track>> shot(int w, int h) {
+        double[][] at = new double[balls + 1][];
+        for (int i = 0; i <= balls; i++) at[i] = new double[] {x[slot(i)] * w, y[slot(i)] * h};
+        double dx = (x[AIM] - x[CUE]) * w, dy = (y[AIM] - y[CUE]) * h;
+        double l = left() * w, t = top() * h, r = right() * w, b = bottom() * h;
+        double radius = radius(w), speed = power * maxSpeed, sx = spinX, sy = spinY;
+        if (speed <= 0) return Collections::emptyList;
+        return () -> Sim.run(l, t, r, b, radius, at, dx, dy, speed, sx, sy);
+    }
+
+    /** Takes over what a scan found. Returns the number of balls besides the cue ball. */
+    int apply(Detector d, int w, int h) {
+        int next = 0;
+        for (int i = 0; i < d.balls.size(); i++) {
+            Detector.Ball b = d.balls.get(i);
+            int slot = i == 0 && d.cueFound ? CUE : FIRST_BALL + next;
+            if (slot >= COUNT) break;
+            move(slot, (float) b.x / w, (float) b.y / h);
+            if (slot != CUE) {
+                color[slot] = b.color;
+                next++;
+            }
+        }
+        if (d.balls.isEmpty()) return 0;
+        balls = next;
+        ball = (float) Math.max(0.006, Math.min(0.04, d.radius / ((right() - left()) * w)));
+        if (d.aim != null) {
+            move(AIM, x[CUE] + (float) d.aim[0] * 0.15f * h / w, y[CUE] + (float) d.aim[1] * 0.15f);
+        }
+        return next;
     }
 }

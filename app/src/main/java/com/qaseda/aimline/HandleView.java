@@ -14,15 +14,16 @@ final class HandleView extends View {
         void done();
     }
 
-    private static final int[] COLORS = {0xFFFFFFFF, 0xFF41D9FF, 0xFFFFD83D, 0xFFFF6BD6, 0xFFFF6BD6};
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Model model;
     private final int kind;
     private final float dp;
     private final OnDrag onDrag;
     private float lastX, lastY;
 
-    HandleView(Context c, int kind, OnDrag onDrag) {
+    HandleView(Context c, Model model, int kind, OnDrag onDrag) {
         super(c);
+        this.model = model;
         this.kind = kind;
         this.onDrag = onDrag;
         dp = getResources().getDisplayMetrics().density;
@@ -31,11 +32,12 @@ final class HandleView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         float c = getWidth() / 2f, r = c - 3 * dp;
-        boolean corner = kind >= Model.TOP_LEFT;
+        boolean corner = kind == Model.TOP_LEFT || kind == Model.BOTTOM_RIGHT;
+        int color = model.color[kind];
         for (int pass = 0; pass < 3; pass++) {
             paint.setStyle(pass == 0 ? Paint.Style.FILL : Paint.Style.STROKE);
             paint.setStrokeWidth(pass == 1 ? 4 * dp : 2 * dp);
-            paint.setColor(pass == 0 ? (COLORS[kind] & 0x22FFFFFF) : pass == 1 ? 0xAA000000 : COLORS[kind]);
+            paint.setColor(pass == 0 ? (color & 0x22FFFFFF) : pass == 1 ? 0xAA000000 : color);
             if (corner) canvas.drawRect(c - r, c - r, c + r, c + r, paint);
             else canvas.drawCircle(c, c, r, paint);
         }
