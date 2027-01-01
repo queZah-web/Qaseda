@@ -73,7 +73,7 @@ public class OverlayService extends Service {
     private Point buttonAt;
     private WindowManager.LayoutParams menuParams;
     private Ui.Toggle lockItem, tableItem, padItem, marksItem, blackItem;
-    private Ui.Choice levelItem, speedItem, mineItem, spinItem;
+    private Ui.Choice linesItem, levelItem, speedItem, mineItem, spinItem;
     private Ui.Stepper speedStep, sizeStep, countStep;
     private AutoPlayer auto;
     /** What to do once the screen may be seen. */
@@ -403,8 +403,10 @@ public class OverlayService extends Service {
         if (screen != null) screen.follow(w, h, null);
         main.removeCallbacks(liveTick);
         if (lines == null) return;
+        lines.setLive(false);
         lines.mark(null, 0);
         lines.setFaded(false);
+        lines.changed();
     }
 
     /** Draws the lines for whatever happens on the table, as it happens. */
@@ -436,6 +438,7 @@ public class OverlayService extends Service {
                     ringsUntil = SystemClock.uptimeMillis() + 2500;
                     // Until the first picture is read, nothing old is to be seen.
                     lines.setFaded(true);
+                    lines.setLive(true);
                     if (screen == null) Toast.makeText(OverlayService.this, R.string.live_slow, Toast.LENGTH_LONG).show();
                     spots = new int[][] {place(pad), place(menu)};
                     worker.execute(() -> {
@@ -473,6 +476,7 @@ public class OverlayService extends Service {
     long ringsUntil;
     /** Where our other windows lie. */
     private volatile int[][] spots = new int[2][];
+    private boolean drawnGuide, drawnAll;
 
     /** With the screen shared every picture comes by itself; otherwise they are asked for one by one. */
     private void watch(LiveReader by, int gw, int gh) {
@@ -541,7 +545,13 @@ public class OverlayService extends Service {
                 double read = Math.atan2(d.aim[1], d.aim[0]);
                 double a = screen == null || r.veiled ? read : lead.next(read, at, SystemClock.uptimeMillis() + 20);
                 if (a != read) m.aim(a, gw, gh);
+                boolean pulled = r.power > 0.02;
+                // At rest the lines show the direction, and so as far as the hardest shot would go.
+                if (!pulled && !m.everyBall) m.power = 1;
                 way = m.shot(gw, gh).get();
+                ThreeLines.join(way, d.radius);
+                if (!m.everyBall) way = ThreeLines.of(way, m.left() * gw, m.top() * gh, m.right() * gw, m.bottom() * gh, d.radius, pulled);
+                if (!pulled) m.power = restPower;
             }
         } catch (RuntimeException e) {
             // One odd picture must not end everything; the next may go well.
@@ -596,7 +606,9 @@ public class OverlayService extends Service {
         }
         boolean other = m.power != model.power || m.spinX != model.spinX || m.spinY != model.spinY;
         // Drawing the same again would only be seen as a change in the next picture.
-        boolean same = !other && !lines.faded() && m.looksLike(model);
+        boolean same = !other && !lines.faded() && m.looksLike(model) && r.guide == drawnGuide && m.everyBall == drawnAll;
+        drawnGuide = r.guide;
+        drawnAll = m.everyBall;
         model.follow(m);
         if (other) pad.invalidate();
         lines.keepOff(r.over);
@@ -608,7 +620,7 @@ public class OverlayService extends Service {
             marks[i] = new double[] {d.balls.get(i).x, d.balls.get(i).y, i < r.kinds.length ? r.kinds[i] : LinesView.BALL};
         }
         lines.mark(marks, d.radius);
-        lines.present(m, way);
+        lines.present(m, way, r.guide);
         lines.setFaded(false);
     }
 
@@ -1054,6 +1066,9 @@ public class OverlayService extends Service {
         Ui.add(card, play, ui.px(10));
         liveItem = ui.button(getString(R.string.live), Ui.FIELD, Ui.FIELD, act(this::liveByHand));
         Ui.add(card, liveItem, ui.px(8));
+        linesItem = ui.new Choice(getString(R.string.lines), new String[] {getString(R.string.lines_three), getString(R.string.lines_all)},
+                i -> act(() -> model.everyBall = i == 1).onClick(null));
+        Ui.add(card, linesItem, ui.px(8));
 
         String[] levels = {getString(R.string.level_natural), getString(R.string.level_pro), getString(R.string.level_perfect)};
         levelItem = ui.new Choice(getString(R.string.level), levels, i -> act(() -> model.level = i).onClick(null));
@@ -1232,6 +1247,7 @@ public class OverlayService extends Service {
         marksItem.show(model.marks);
         blackItem.show(!model.neverBlack);
         spinItem.show(model.spinMode);
+        linesItem.show(model.everyBall ? 1 : 0);
         levelItem.show(model.level);
         mineItem.show(model.mine);
         speedItem.show(model.speed);

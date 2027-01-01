@@ -47,6 +47,7 @@ final class LinesView extends View {
         double[][] found;
         float r, ring;
         double[] off;
+        boolean guide;
         long until;
     }
 
@@ -70,7 +71,7 @@ final class LinesView extends View {
     /** Call after any change to the model. */
     void changed() {
         dirty = true;
-        if (running || closed || getWidth() == 0) return;
+        if (running || closed || live || getWidth() == 0) return;
         running = true;
         postOnAnimation(this::step);
     }
@@ -82,6 +83,13 @@ final class LinesView extends View {
     }
 
     private double[] off;
+    private boolean guide, live;
+
+    /** While live, lines come only through {@link #present}. */
+    void setLive(boolean on) {
+        live = on;
+        guide = false;
+    }
 
     /** Draws nothing within this circle {x, y, radius}; null for anywhere. */
     void keepOff(double[] circle) {
@@ -91,7 +99,8 @@ final class LinesView extends View {
     }
 
     /** Shows lines already worked out, in the very next frame and without gliding. */
-    void present(Model m, List<Sim.Track> way) {
+    void present(Model m, List<Sim.Track> way, boolean guide) {
+        this.guide = guide;
         shown.ease(target, 1);
         shown.follow(m);
         tracks = way;
@@ -142,9 +151,10 @@ final class LinesView extends View {
         worker.execute(() -> {
             List<Sim.Track> result = shot.get();
             post(() -> {
+                running = false;
+                if (live) return;
                 tracks = result;
                 invalidate();
-                running = false;
                 // The model may have moved on while this frame was being worked out.
                 if (!arrived || dirty) changed();
             });
@@ -189,6 +199,7 @@ final class LinesView extends View {
         f.found = found;
         f.r = shown.radius(w, h);
         f.off = off;
+        f.guide = guide;
         f.ring = ring;
         remember(f);
         draw(canvas, f, paint, path, 0);
@@ -262,20 +273,22 @@ final class LinesView extends View {
         for (int i = f.tracks.size() - 1; i >= 0; i--) {
             Sim.Track t = f.tracks.get(i);
             if (t.pocketed) pocket(canvas, t, f.r, paint, wider);
-            way(canvas, t, f.r, paint, path, wider);
+            way(canvas, t, f, paint, path, wider);
         }
-        ghost(canvas, f, paint, wider);
+        // The game's own line and ring are there without any delay; ours go on from them.
+        if (!f.guide) ghost(canvas, f, paint, wider);
         canvas.restore();
     }
 
     /** A ball's path from its edge to where it stops. */
-    private void way(Canvas canvas, Sim.Track t, float r, Paint paint, Path path, float wider) {
+    private void way(Canvas canvas, Sim.Track t, Frame f, Paint paint, Path path, float wider) {
         boolean cue = t.ball == 0;
+        float r = f.r;
         int color = cue ? 0xFFFFFFFF : bright(shown.color[Model.slot(t.ball)]);
         float[] from = new float[2];
-        int first = edge(t, r * (cue ? 1.25f : 1.05f), from);
+        int first = cue && f.guide ? edge(t, 1, 1.35f * r, from) : edge(t, 0, r * (cue ? 1.25f : 1.05f), from);
         if (first > 0) {
-            if (cue && first == 1) {
+            if (cue && first == 1 && !f.guide) {
                 // Broken, so that the game's own line stays visible beneath it.
                 path.rewind();
                 path.moveTo(from[0], from[1]);
@@ -294,7 +307,7 @@ final class LinesView extends View {
                 stroke(canvas, path, paint, color, wider);
             }
         }
-        if (t.pocketed || first <= 0) return;
+        if (t.pocketed || t.open || first <= 0) return;
         float ex = (float) t.end()[0], ey = (float) t.end()[1];
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(color & 0x4DFFFFFF);
@@ -305,10 +318,11 @@ final class LinesView extends View {
         canvas.drawCircle(ex, ey, r, paint);
     }
 
-    /** Finds where a track leaves the circle around its start; returns the next point's index, or 0 if never. */
-    private static int edge(Sim.Track t, float r, float[] out) {
-        double x0 = t.points.get(0)[0], y0 = t.points.get(0)[1];
-        for (int i = 1; i < t.points.size(); i++) {
+    /** Finds where a track leaves the circle around one of its points; returns the next point's index, or 0 if never. */
+    private static int edge(Sim.Track t, int start, float r, float[] out) {
+        if (start >= t.points.size()) return 0;
+        double x0 = t.points.get(start)[0], y0 = t.points.get(start)[1];
+        for (int i = start + 1; i < t.points.size(); i++) {
             double[] a = t.points.get(i - 1), b = t.points.get(i);
             if (Math.hypot(b[0] - x0, b[1] - y0) <= r) continue;
             double lo = 0, hi = 1;

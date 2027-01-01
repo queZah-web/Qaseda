@@ -20,6 +20,9 @@
     <string name="scan_found">لقيت %d كرة</string>
     <string name="scan_failed">ما لقيت كرات، تأكد من زوايا الطاولة وحجم الكرة</string>
     <string name="live">👁 خطوط حية</string>
+    <string name="lines">شنو ترسم الخطوط</string>
+    <string name="lines_three">٣ خطوط</string>
+    <string name="lines_all">كل الكرات</string>
     <string name="live_off">👁 إيقاف الخطوط الحية</string>
     <string name="live_slow">الخطوط بطيئة لأن الشاشة مو مشتركة. أوقفها وشغّلها ووافق على مشاركة الشاشة كاملة.</string>
     <string name="auto_seen">شفت %1$d كرة، البيضاء %2$s، لمسات %3$d (انقطعت %4$d)، العصا تحركت %5$s، ضربات %6$d</string>

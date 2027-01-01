@@ -22,6 +22,8 @@ final class LiveReader {
         double[] spin;
         /** Whether something lies over the table, such as the spin control. */
         boolean veiled;
+        /** Whether the game itself draws the line from the cue ball to what it hits. */
+        boolean guide;
         /** The spin ball lying over the table, {x, y, radius}, or null. */
         double[] over;
         /** Once the balls rest after a shot: how they lay, {angle, power, side, top}, and how they lie. */
@@ -86,6 +88,7 @@ final class LiveReader {
                 r.kinds = kinds;
                 r.spin = popupSpin;
                 r.veiled = true;
+                r.guide = guide;
                 r.over = popupBall;
                 return r;
             }
@@ -107,6 +110,7 @@ final class LiveReader {
         } else {
             Layout l = model.players(px, w, h);
             d = model.detect(px, w, h, l.turn != Layout.UNKNOWN);
+            centre(px, d, covered, scale);
             if (last != null) keepHidden(px, d, still);
             // Balls do not come out of nothing: words lie over the table, and are soon gone.
             if (last != null && !moving && last.cueFound && d.balls.size() > last.balls.size()) {
@@ -116,6 +120,8 @@ final class LiveReader {
                     r.kinds = kinds;
                     r.spin = spin != null ? spin : popupSpin;
                     r.veiled = true;
+                    r.guide = guide;
+                r.guide = guide;
                     return r;
                 }
             }
@@ -126,6 +132,7 @@ final class LiveReader {
         moving = last != null && !allStill && moved(last, d);
         // Balls that lie still are not to tremble with every reading.
         if (last != null && !allStill && !moving) settle(last, d);
+        if (d.aim != null && !moving && !same && d.cueFound) followGuide(px, d, covered, scale);
         if (d.aim != null && lastAim != null && !moving && !same) {
             double turn = Math.abs(d.aim[0] * lastAim[1] - d.aim[1] * lastAim[0]);
             if (turn < 0.0004 && d.aim[0] * lastAim[0] + d.aim[1] * lastAim[1] > 0) d.aim = lastAim;
@@ -140,6 +147,7 @@ final class LiveReader {
         r.seen = last;
         r.moving = moving;
         r.kinds = kinds;
+        r.guide = guide;
         for (int i = 0; i < rest.length; i++) {
             double p = bars.get(i) == Model.PULL ? -1 : readPower(px, i);
             // The likeliest place comes first; the rest only matter if nothing happens there.
@@ -167,6 +175,171 @@ final class LiveReader {
         }
         learn(r, rolled, at);
         return r;
+    }
+
+    /** Until it is known, nothing is drawn where it would be, as that would hide it for good. */
+    private boolean guide = true;
+
+    /**
+     * Most games show the cue ball's way to the first ball, and a ring where it will touch it. Being
+     * the game's own, they are exact: the line need not be drawn again, and the ring puts the aim right
+     * to a fraction of a pixel, which the far end of a long line needs.
+     */
+    private void followGuide(int[] px, Detector d, boolean[] covered, int scale) {
+        Detector.Ball c = d.balls.get(0);
+        double r = d.radius, way = 1e9;
+        for (int i = 1; i < d.balls.size(); i++) {
+            Detector.Ball b = d.balls.get(i);
+            double x = b.x - c.x, y = b.y - c.y, along = x * d.aim[0] + y * d.aim[1], off = Math.abs(x * d.aim[1] - y * d.aim[0]);
+            if (along > 0 && off < 2 * r) way = Math.min(way, along - Math.sqrt(4 * r * r - off * off));
+        }
+        boolean hits = way < 1e9;
+        double l = model.left() * w + r, t = model.top() * h + r, right = model.right() * w - r, b = model.bottom() * h - r;
+        if (d.aim[0] != 0) way = Math.min(way, ((d.aim[0] > 0 ? right : l) - c.x) / d.aim[0]);
+        if (d.aim[1] != 0) way = Math.min(way, ((d.aim[1] > 0 ? b : t) - c.y) / d.aim[1]);
+        int white = 0, seen = 0;
+        for (double s = 1.6 * r; s < way - 1.3 * r; s += 2) {
+            double x = c.x + s * d.aim[0], y = c.y + s * d.aim[1];
+            if (hidden(x, y, covered, scale)) continue;
+            seen++;
+            double most = 0;
+            for (double o = -2; o <= 2; o++) most = Math.max(most, white(px, x - o * d.aim[1], y + o * d.aim[0]));
+            if (most > 0.35) white++;
+        }
+        if (seen >= 8) guide = white > 0.75 * seen;
+        if (!hits || way < 2.6 * r) return;
+        double gx = c.x + way * d.aim[0], gy = c.y + way * d.aim[1];
+        int rays = 72, n = 0;
+        double[] cos = new double[rays], sin = new double[rays], edge = new double[rays];
+        for (int i = 0; i < rays; i++) {
+            double cx = Math.cos(i * 2 * Math.PI / rays), sx = Math.sin(i * 2 * Math.PI / rays), sum = 0, at = 0;
+            boolean open = true;
+            for (double q = 0.7 * r; q < 1.35 * r && open; q += 0.5) {
+                double x = gx + q * cx, y = gy + q * sx;
+                open = !hidden(x, y, covered, scale);
+                double k = open ? white(px, x, y) : 0;
+                sum += k;
+                at += k * q;
+            }
+            // A thin stroke, not a ball's white side nor a line running outwards.
+            if (!open || sum < 1 || sum > 12) continue;
+            cos[n] = cx;
+            sin[n] = sx;
+            edge[n++] = at / sum;
+        }
+        double[] by = circle(cos, sin, edge, n, r, 20);
+        if (by == null || Math.hypot(by[0], by[1]) > 0.3 * r || Math.abs(by[2]) > 0.25 * r) return;
+        double x = gx + by[0] - c.x, y = gy + by[1] - c.y, far = Math.hypot(x, y);
+        d.aim = new double[] {x / far, y / far};
+    }
+
+    /**
+     * Puts each ball's middle where its edge says. Lines, rings and other balls that touch it hide part
+     * of the edge, so only the points that agree on one circle count.
+     */
+    private void centre(int[] px, Detector d, boolean[] covered, int scale) {
+        boolean looks = model.looks != null && model.known(w, h);
+        int rays = 72;
+        for (Detector.Ball b : d.balls) {
+            int cloth = looks && model.looks.inside(b.x, b.y) ? model.looks.near((int) b.x, (int) b.y) : d.cloth();
+            double r = d.radius;
+            double[] cos = new double[rays], sin = new double[rays], edge = new double[rays];
+            int n = 0;
+            for (int i = 0; i < rays; i++) {
+                double c = Math.cos(i * 2 * Math.PI / rays), s = Math.sin(i * 2 * Math.PI / rays), before = -1;
+                for (double t = 1.3 * r; t > 0.7 * r; t -= 0.5) {
+                    double x = b.x + t * c, y = b.y + t * s;
+                    if (hidden(x, y, covered, scale)) break;
+                    double off = unlike(px, x, y, cloth);
+                    // It has to be cloth outside, or something lies against the ball here.
+                    if (before < 0 && off > 90) break;
+                    if (off > 90) {
+                        cos[n] = c;
+                        sin[n] = s;
+                        edge[n++] = t + 0.5 * (off - 90) / Math.max(1, off - before);
+                        break;
+                    }
+                    before = off;
+                }
+            }
+            double[] by = circle(cos, sin, edge, n, r, 24);
+            if (by == null || Math.hypot(by[0], by[1]) > 0.2 * r) continue;
+            b.x += by[0];
+            b.y += by[1];
+        }
+    }
+
+    /** How far a circle's middle lies from where these rays start, {x, y, more radius}, or null if too few of them agree. */
+    private static double[] circle(double[] cos, double[] sin, double[] edge, int n, double r, int enough) {
+        double dx = 0, dy = 0, dr = 0;
+        for (double limit : new double[] {4, 2, 1, 0.7, 0.7}) {
+            double[][] m = new double[3][4];
+            int used = 0;
+            for (int i = 0; i < n; i++) {
+                double e = edge[i] - r;
+                if (Math.abs(e - dx * cos[i] - dy * sin[i] - dr) > limit) continue;
+                used++;
+                double[] v = {cos[i], sin[i], 1, e};
+                for (int p = 0; p < 3; p++) for (int q = 0; q < 4; q++) m[p][q] += v[p] * v[q];
+            }
+            double[] at = used < enough ? null : solve(m);
+            if (at == null) return null;
+            dx = at[0];
+            dy = at[1];
+            dr = at[2];
+        }
+        return new double[] {dx, dy, dr};
+    }
+
+    private static double[] solve(double[][] m) {
+        for (int i = 0; i < 3; i++) {
+            if (Math.abs(m[i][i]) < 1e-3) return null;
+            for (int j = 0; j < 3; j++) {
+                if (j == i) continue;
+                double f = m[j][i] / m[i][i];
+                for (int k = i; k < 4; k++) m[j][k] -= f * m[i][k];
+            }
+        }
+        return new double[] {m[0][3] / m[0][0], m[1][3] / m[1][1], m[2][3] / m[2][2]};
+    }
+
+    /** How far the colour between these pixels is from the cloth's. */
+    private double unlike(int[] px, double x, double y, int cloth) {
+        int ix = (int) Math.floor(x), iy = (int) Math.floor(y);
+        double fx = x - ix, fy = y - iy, sum = 0;
+        for (int i = 0; i < 4; i++) {
+            sum += ((i & 1) == 0 ? 1 - fx : fx) * (i < 2 ? 1 - fy : fy) * differ(px[(iy + (i >> 1)) * w + ix + (i & 1)], cloth);
+        }
+        return sum;
+    }
+
+    private boolean hidden(double x, double y, boolean[] covered, int scale) {
+        int ix = (int) Math.round(x), iy = (int) Math.round(y);
+        return ix < 1 || iy < 1 || ix >= w - 1 || iy >= h - 1 || covered != null && covered[iy / scale * ((w + scale - 1) / scale) + ix / scale];
+    }
+
+    /** How white a circle is all around, 0..1; 0 if too much of it is covered. */
+    private double ring(int[] px, double x, double y, double r, boolean[] covered, int scale) {
+        double sum = 0;
+        int n = 0;
+        for (int i = 0; i < 40; i++) {
+            double a = i * Math.PI / 20, u = x + r * Math.cos(a), v = y + r * Math.sin(a);
+            if (hidden(u, v, covered, scale)) continue;
+            n++;
+            sum += white(px, u, v);
+        }
+        return n < 24 ? 0 : sum / n;
+    }
+
+    private double white(int[] px, double x, double y) {
+        int ix = (int) Math.floor(x), iy = (int) Math.floor(y);
+        if (ix < 0 || iy < 0 || ix >= w - 1 || iy >= h - 1) return 0;
+        double fx = x - ix, fy = y - iy, sum = 0;
+        for (int i = 0; i < 4; i++) {
+            int c = px[(iy + (i >> 1)) * w + ix + (i & 1)], least = Math.min(c >> 16 & 255, Math.min(c >> 8 & 255, c & 255));
+            sum += ((i & 1) == 0 ? 1 - fx : fx) * (i < 2 ? 1 - fy : fy) * Math.max(0, least - 110) / 145.0;
+        }
+        return sum;
     }
 
     private final int[][] buffers = new int[2][];

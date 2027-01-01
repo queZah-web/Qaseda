@@ -41,6 +41,8 @@ final class Model {
     boolean locked = false;
     /** Whether the marks on the game's power and spin controls are being placed. */
     boolean marks = false;
+    /** Whether live lines show every ball's way and not only the three that matter for aiming. */
+    boolean everyBall;
     int spinMode = AutoPlayer.SPIN_OFF;
     /** The game's spin strength as learned by the auto player. */
     float spinScale = 1;
@@ -108,6 +110,7 @@ final class Model {
         rail = p.getFloat("rail", rail);
         along = p.getFloat("along", along);
         side = p.getFloat("side", side);
+        everyBall = p.getBoolean("everyBall", everyBall);
         bounce = p.getFloat("bounce", bounce);
         breaks = p.getString("breaks", breaks);
         ours = box(p.getString("ours", null));
@@ -140,7 +143,7 @@ final class Model {
         }
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
-                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("side", side).putFloat("bounce", bounce)
+                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("side", side).putBoolean("everyBall", everyBall).putFloat("bounce", bounce)
                 .putString("breaks", breaks).putString("ours", text(ours)).putString("theirs", text(theirs)).putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
@@ -242,6 +245,7 @@ final class Model {
         rail = m.rail;
         along = m.along;
         side = m.side;
+        everyBall = m.everyBall;
         bounce = m.bounce;
         breaks = m.breaks;
         ours = m.ours;

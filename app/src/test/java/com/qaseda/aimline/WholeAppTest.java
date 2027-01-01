@@ -297,6 +297,7 @@ public class WholeAppTest {
         touchGame(MotionEvent.ACTION_DOWN, ox + k * 147, oy + k * 270);
         for (int s = 1; s <= 10; s++) touchGame(MotionEvent.ACTION_MOVE, ox + k * 147, oy + k * (270 + 30 * s));
         waitFor(() -> false, 2);
+        assertTrue("only what matters for aiming", lines().tracks().size() <= 2);
         System.out.printf("live: power read as %.2f, really %.2f%n", service.model.power, game.power());
         assertEquals(game.power(), service.model.power, 0.05);
         shot("live-power");

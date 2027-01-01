@@ -18,8 +18,19 @@ public final class Sim {
             this.ball = ball;
         }
 
+        /** Whether the ball goes on from where the points end. */
+        public boolean open;
+
         public double[] end() {
             return points.get(points.size() - 1);
+        }
+
+        /** The same way, but only as far as this point. */
+        public Track upTo(int point) {
+            Track t = new Track(ball);
+            t.points.addAll(points.subList(0, point + 1));
+            t.open = true;
+            return t;
         }
     }
 

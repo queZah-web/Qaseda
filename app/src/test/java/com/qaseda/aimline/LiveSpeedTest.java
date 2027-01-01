@@ -15,7 +15,10 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
+import com.qaseda.engine.Sim;
+
 import java.util.ArrayList;
+import java.util.List;
 
 /** How long the live lines take for a picture, and how closely they keep to a cue that never rests. */
 @RunWith(RobolectricTestRunner.class)
@@ -41,7 +44,7 @@ public class LiveSpeedTest {
         Canvas screen = new Canvas(Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888));
         double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2, worst = 0;
         long mask = 0, read = 0, sim = 0;
-        int n = 0, aimed = 0;
+        int n = 0, aimed = 0, guides = 0;
         game.touch(0, ox + k * 1100, oy + k * 300);
         for (int i = 0; i < 90; i++) {
             game.touch(2, ox + k * (1100 - 2 * i), oy + k * (300 + 3 * i));
@@ -60,7 +63,8 @@ public class LiveSpeedTest {
             m.apply(r.seen, W, H);
             java.util.List<com.qaseda.engine.Sim.Track> way = m.shot(W, H).get();
             long t3 = System.nanoTime();
-            lines.present(m, way);
+            lines.present(m, ThreeLines.of(way, m.left() * W, m.top() * H, m.right() * W, m.bottom() * H, r.seen.radius, false), r.guide);
+            guides += r.guide ? 1 : 0;
             lines.draw(screen);
             android.os.SystemClock.setCurrentTimeMillis(android.os.SystemClock.uptimeMillis() + 16);
             double off = Math.toDegrees(Math.atan2(r.seen.aim[1], r.seen.aim[0]) - game.angle());
@@ -73,6 +77,7 @@ public class LiveSpeedTest {
         }
         System.out.printf("live speed: mask %.1f, read %.1f, lines %.1f ms a picture; aim seen in %d/90, off by up to %.2f%n",
                 mask / 1e6 / n, read / 1e6 / n, sim / 1e6 / n, aimed, worst);
+        assertTrue("guide seen " + guides, guides >= 80);
         assertTrue(aimed >= 88);
         assertTrue("worst " + worst, worst < 0.4);
     }
@@ -124,6 +129,83 @@ public class LiveSpeedTest {
         assertEquals(0.5, r.played[2], 0.06);
         assertEquals(-0.4, r.played[3], 0.06);
         assertEquals(15, r.before.balls.size());
+    }
+
+    /** What counts is where the ball that is hit goes: a hair's breadth at the cue is a ball's width there. */
+    @Test public void sendsTheOtherBallWhereItGoes() throws Exception {
+        RealGame game = new RealGame(RuntimeEnvironment.getApplication());
+        game.view().layout(0, 0, W, H);
+        game.start(true, 1);
+        for (int i = 0; i < 250; i++) game.tick();
+        game.scatter();
+        game.tick();
+        Model model = new Model();
+        int[] px = new int[W * H];
+        picture(game, px);
+        LiveReader eyes = new LiveReader(model, model.prepare(px, W, H));
+        LiveReader.Reading r = eyes.read(px, W, H, null, 4, 1);
+        LinesView lines = new LinesView(RuntimeEnvironment.getApplication(), model);
+        lines.layout(0, 0, W, H);
+        double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+        List<Double> misses = new ArrayList<>();
+        java.util.Random random = new java.util.Random(8);
+        for (int i = 0; i < 40; i++) {
+            game.touch(0, ox + k * 1100, oy + k * 300);
+            game.touch(2, ox + k * (600 + 800 * random.nextDouble()), oy + k * (220 + 450 * random.nextDouble()));
+            game.touch(1, ox + k * 1100, oy + k * 300);
+            game.tick();
+            List<Sim.Track> way = null;
+            Bitmap b = null;
+            // Twice, so that the second look is at a table with our own lines on it.
+            for (int look = 0; look < 2; look++) {
+                b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(b);
+                game.view().draw(c);
+                if (way != null) lines.draw(c);
+                b.getPixels(px = eyes.buffer(W * H), 0, W, 0, 0, W, H);
+                android.os.SystemClock.setCurrentTimeMillis(android.os.SystemClock.uptimeMillis() + 300);
+                r = eyes.read(px, W, H, way == null ? null : lines.covered(W, H, android.os.SystemClock.uptimeMillis() - 200), LinesView.MASK_SCALE, 100 + 300 * i + 20 * look);
+                Model m = new Model();
+                m.copy(model);
+                m.apply(r.seen, W, H);
+                m.power = 1;
+                way = ThreeLines.of(m.shot(W, H).get(), m.left() * W, m.top() * H, m.right() * W, m.bottom() * H, r.seen.radius, false);
+                lines.present(m, way, r.guide);
+            }
+            if (i == 5) {
+                Canvas c = new Canvas(b);
+                game.view().draw(c);
+                lines.draw(c);
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream("build/preview-three.png")) {
+                    b.compress(Bitmap.CompressFormat.PNG, 100, o);
+                }
+            }
+            if (way.size() < 2) continue;
+            // The truth, from the game's own numbers.
+            double a = game.angle(), px0 = game.match().pos[0][0], py0 = game.match().pos[0][1], near = 1e9, real = 0;
+            for (int q = 1; q < 16; q++) {
+                double x = game.match().pos[q][0] - px0, y = game.match().pos[q][1] - py0;
+                double along = x * Math.cos(a) + y * Math.sin(a), off = x * Math.sin(a) - y * Math.cos(a), two = 2 * com.qaseda.engine.Match.R;
+                if (along <= 0 || Math.abs(off) >= two) continue;
+                double d = along - Math.sqrt(two * two - off * off);
+                if (d >= near) continue;
+                near = d;
+                real = Math.atan2(y - d * Math.sin(a), x - d * Math.cos(a));
+            }
+            // Off a cushion first: another matter.
+            if (near > 1e8) continue;
+            double[] p = way.get(1).points.get(0), e = way.get(1).points.get(1);
+            double drawn = Math.atan2(e[1] - p[1], e[0] - p[0]), miss = Math.toDegrees(Math.abs(Math.atan2(Math.sin(drawn - real), Math.cos(drawn - real))));
+            misses.add(miss);
+        }
+        misses.sort(null);
+        int n = misses.size();
+        System.out.printf("live target: the other ball's line is off by %.2f degrees in the middle, %.2f in nine of ten, of %d shots%n",
+                misses.get(n / 2), misses.get(n * 9 / 10), n);
+        assertTrue(n > 15);
+        assertTrue(misses.get(n / 2) < 0.8);
+        // Where the ball is only just grazed, no picture can tell whether it is hit at all.
+        assertTrue(misses.get(n * 9 / 10) < 1.6);
     }
 
     /** Words that pop up over the table are not taken for balls. */
