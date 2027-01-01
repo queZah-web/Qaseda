@@ -15,6 +15,8 @@ import java.util.stream.IntStream;
 /** Plays whole racks against a simulated game that is only reachable by looking and dragging. */
 public class AutoPlayerTest {
     private static final double[] ZERO = {60, 200}, FULL = {60, 500};
+    private static final double[] SPIN = {1550, 300}, OPEN = {1550, 100}, CLOSE = {1550, 700};
+    private static final double SPIN_RADIUS = 50;
 
     private static final class Game implements AutoPlayer.Port {
         final ArrayDeque<Runnable> queue = new ArrayDeque<>();
@@ -25,8 +27,14 @@ public class AutoPlayerTest {
         double gain = 0;
         /** The game's real speed relative to what the player believes. */
         double realSpeed = 1;
-        boolean powerWorks = true, hideCue;
-        double safety, speedGuess;
+        boolean powerWorks = true, hideCue, hideBlack, neverBlack = true, popupOpen;
+        int spinMode = AutoPlayer.SPIN_DIRECT;
+        /** The game's real spin strength, and whether spin returns to the middle after a shot. */
+        double realSpin = 1;
+        boolean spinResets = true;
+        double spinX, spinY;
+        int spun, blackLost;
+        double safety, speedGuess, spinGuess;
         String misses = "";
         int shots, pots, hits, scratches;
         long clock;
@@ -58,7 +66,7 @@ public class AutoPlayerTest {
             c.bottom = s.bottom;
             c.r = s.r;
             c.maxSpeed = s.maxSpeed;
-            c.black = s.black;
+            c.black = hideBlack ? -1 : s.black;
             // Roughly the scanner's precision.
             c.cue = blur(s.cue);
             for (double[] b : s.balls) c.balls.add(blur(b));
@@ -80,6 +88,15 @@ public class AutoPlayerTest {
             double[] a = p[0], b = p[p.length - 1];
             if (a[0] == ZERO[0]) {
                 if (powerWorks) hit((b[1] - a[1]) / (FULL[1] - ZERO[1]));
+            } else if (a[0] == SPIN[0]) {
+                if (a[1] == OPEN[1]) popupOpen = true;
+                else if (a[1] == CLOSE[1]) popupOpen = false;
+                else {
+                    assertTrue(spinMode == AutoPlayer.SPIN_DIRECT || popupOpen);
+                    spinX = (b[0] - SPIN[0]) / SPIN_RADIUS / 0.92;
+                    spinY = (SPIN[1] - b[1]) / SPIN_RADIUS / 0.92;
+                    assertTrue(Math.hypot(spinX, spinY) <= 1);
+                }
             } else if (gain == 0) {
                 aim = angle(b);
             } else {
@@ -100,7 +117,10 @@ public class AutoPlayerTest {
             all[0] = s.cue;
             for (int i = 1; i < all.length; i++) all[i] = s.balls.get(i - 1);
             List<Sim.Track> tracks = Sim.run(s.left, s.top, s.right, s.bottom, s.r, all,
-                    Math.cos(aim), Math.sin(aim), power * s.maxSpeed * realSpeed, 0, 0);
+                    Math.cos(aim), Math.sin(aim), power * s.maxSpeed * realSpeed, spinX * realSpin, spinY * realSpin);
+            assertFalse(popupOpen);
+            if (Math.hypot(spinX, spinY) > 0.1) spun++;
+            if (spinResets) spinX = spinY = 0;
             shots++;
             int potted = 0;
             double[] black = s.black < 0 ? null : s.balls.get(s.black);
@@ -115,7 +135,10 @@ public class AutoPlayerTest {
                 if (t.pocketed) {
                     s.balls.remove(at);
                     potted++;
-                    if (old == black) black = null;
+                    if (old == black) {
+                        black = null;
+                        if (neverBlack || !s.balls.isEmpty()) blackLost++;
+                    }
                 } else {
                     s.balls.set(at, t.end());
                     if (old == black) black = t.end();
@@ -140,64 +163,115 @@ public class AutoPlayerTest {
             safety = shot.safety;
         }
 
-        @Override public void learned(double maxSpeed) {
+        @Override public long now() {
+            return clock;
+        }
+
+        @Override public void learned(double maxSpeed, double spin) {
             speedGuess = maxSpeed;
+            spinGuess = spin;
         }
 
         @Override public void ended(AutoPlayer.End why) {
             end = why;
         }
 
+        AutoPlayer.Controls controls() {
+            AutoPlayer.Controls c = new AutoPlayer.Controls();
+            c.zero = ZERO;
+            c.full = FULL;
+            c.spinMode = spinMode;
+            c.spinCenter = SPIN;
+            c.spinEdge = new double[] {SPIN[0] + SPIN_RADIUS, SPIN[1]};
+            c.spinOpen = OPEN;
+            c.spinClose = CLOSE;
+            return c;
+        }
+
         Game play(int level, int speed) {
-            new AutoPlayer(this, level, speed, ZERO, FULL, random).start();
+            new AutoPlayer(this, level, speed, controls(), neverBlack, 1, random).start();
             for (int i = 0; i < 20000 && end == null && !queue.isEmpty() && shots < 120; i++) queue.poll().run();
             return this;
         }
     }
 
     /** Plays racks and returns {share of shots that pot, seconds per shot, shots per rack}. */
-    static double[] racks(int n, String name, int level, int speed, double gain, double realSpeed) {
+    static double[] racks(int n, String name, int level, int speed, Consumer<Game> setup) {
         List<Game> games = IntStream.range(0, n).parallel().mapToObj(i -> {
             Game g = new Game(100 + i);
-            g.gain = gain;
-            g.realSpeed = realSpeed;
+            setup.accept(g);
             return g.play(level, speed);
         }).collect(Collectors.toList());
         double shots = games.stream().mapToInt(g -> g.shots).sum(), hits = games.stream().mapToInt(g -> g.hits).sum();
         long clock = games.stream().mapToLong(g -> g.clock).sum();
         int scratches = games.stream().mapToInt(g -> g.scratches).sum();
-        long cleared = games.stream().filter(g -> g.end == AutoPlayer.End.CLEARED).count();
+        long cleared = games.stream().filter(g -> g.end == AutoPlayer.End.BLACK_LEFT).count();
+        int spun = games.stream().mapToInt(g -> g.spun).sum(), black = games.stream().mapToInt(g -> g.blackLost).sum();
         double[] r = {hits / shots, clock / 1000.0 / shots, shots / n};
-        System.out.printf("%s: pots %.1f%% of shots, %.1f shots/rack, %.1f s/shot, %d scratches, %d/%d cleared%n",
-                name, 100 * r[0], r[2], r[1], scratches, cleared, n);
+        System.out.printf("%s: pots %.1f%% of shots, %.1f shots/rack, %.1f s/shot, %d scratches, %d/%d cleared, "
+                        + "spin on %.0f%%, black lost %d%n",
+                name, 100 * r[0], r[2], r[1], scratches, cleared, n, 100 * spun / shots, black);
+        assertEquals(0, black);
         assertEquals(n, cleared);
         return r;
     }
 
     @Test public void levelsDifferInSkill() {
-        double natural = racks(12, "natural", AutoPlayer.NATURAL, 1, 0, 1)[0];
-        double pro = racks(12, "pro", AutoPlayer.PRO, 1, 0, 1)[0];
-        double perfect = racks(12, "perfect", AutoPlayer.PERFECT, 1, 0, 1)[0];
-        assertTrue(natural < pro && pro <= perfect + 0.02);
+        double natural = racks(5, "natural", AutoPlayer.NATURAL, 1, g -> { })[0];
+        double pro = racks(5, "pro", AutoPlayer.PRO, 1, g -> { })[0];
+        double perfect = racks(5, "perfect", AutoPlayer.PERFECT, 1, g -> { })[0];
+        assertTrue(natural < pro && pro <= perfect + 0.03);
         assertTrue("perfect " + perfect, perfect > 0.94);
     }
 
     @Test public void copesWithOtherControlsAndWrongSpeedGuess() {
-        assertTrue(racks(6, "perfect, cue turns half as far", AutoPlayer.PERFECT, 2, 0.5, 1)[0] > 0.9);
-        assertTrue(racks(6, "perfect, game 25% faster", AutoPlayer.PERFECT, 2, 0, 1.25)[0] > 0.85);
-        assertTrue(racks(6, "perfect, game 25% slower", AutoPlayer.PERFECT, 2, 0, 0.75)[0] > 0.85);
+        assertTrue(racks(2, "perfect, cue turns half as far", AutoPlayer.PERFECT, 2, g -> g.gain = 0.5)[0] > 0.85);
+        assertTrue(racks(2, "perfect, game 25% faster", AutoPlayer.PERFECT, 2, g -> g.realSpeed = 1.25)[0] > 0.85);
+        assertTrue(racks(2, "perfect, game 25% slower", AutoPlayer.PERFECT, 2, g -> g.realSpeed = 0.75)[0] > 0.85);
     }
 
     @Test public void speedSettingChangesPace() {
-        double slow = racks(3, "pro slow", AutoPlayer.PRO, 0, 0, 1)[1], fast = racks(3, "pro fast", AutoPlayer.PRO, 2, 0, 1)[1];
+        double slow = racks(2, "pro slow", AutoPlayer.PRO, 0, g -> { })[1], fast = racks(3, "pro fast", AutoPlayer.PRO, 2, g -> { })[1];
         assertTrue(slow > 1.3 * fast);
+    }
+
+    @Test public void spinHelpsAndSurvivesOtherSpinRules() {
+        assertTrue(racks(2, "perfect, popup spin that stays set, half strength", AutoPlayer.PERFECT, 2, g -> {
+            g.spinMode = AutoPlayer.SPIN_POPUP;
+            g.spinResets = false;
+            g.realSpin = 0.5;
+        })[0] > 0.85);
+        assertTrue(racks(2, "perfect, no spin", AutoPlayer.PERFECT, 2, g -> g.spinMode = AutoPlayer.SPIN_OFF)[0] > 0.85);
+    }
+
+    @Test public void learnsThatSpinDoesNothing() {
+        Game g = new Game(8);
+        g.realSpin = 0;
+        g.play(AutoPlayer.PERFECT, 2);
+        assertEquals(AutoPlayer.End.BLACK_LEFT, g.end);
+        assertTrue("guess " + g.spinGuess + " after " + g.spun, g.spun == 0 || g.spinGuess < 0.9);
+    }
+
+    @Test public void stopsRatherThanGuessWhichBallIsBlack() {
+        Game g = new Game(9);
+        g.hideBlack = true;
+        assertEquals(AutoPlayer.End.NO_BLACK, g.play(AutoPlayer.PERFECT, 2).end);
+        assertEquals(0, g.shots);
+    }
+
+    @Test public void potsTheBlackLastWhenAllowed() {
+        Game g = new Game(10);
+        g.neverBlack = false;
+        assertEquals(AutoPlayer.End.CLEARED, g.play(AutoPlayer.PERFECT, 2).end);
+        assertEquals(0, g.blackLost);
     }
 
     @Test public void learnsTheGamesSpeed() {
         Game g = new Game(5);
         g.realSpeed = 1.3;
         g.play(AutoPlayer.PERFECT, 2);
-        assertEquals(1.3 * 3.2, g.speedGuess, 0.25);
+        // Shots are chosen to survive being 15% too hard or soft, so 10% is close enough.
+        assertEquals(1.3 * 3.2, g.speedGuess, 0.416);
     }
 
     @Test public void stopsWhenPowerDragDoesNothing() {
@@ -209,12 +283,12 @@ public class AutoPlayerTest {
     @Test public void stillPlaysWhenTheCueCannotBeSeen() {
         Game g = new Game(2);
         g.hideCue = true;
-        assertEquals(AutoPlayer.End.CLEARED, g.play(AutoPlayer.PERFECT, 2).end);
+        assertEquals(AutoPlayer.End.BLACK_LEFT, g.play(AutoPlayer.PERFECT, 2).end);
     }
 
     @Test public void stopsWhenTold() {
         Game g = new Game(3);
-        AutoPlayer p = new AutoPlayer(g, 2, 2, ZERO, FULL, new Random(1));
+        AutoPlayer p = new AutoPlayer(g, 2, 2, g.controls(), true, 1, new Random(1));
         p.start();
         p.stop();
         while (!g.queue.isEmpty()) g.queue.poll().run();

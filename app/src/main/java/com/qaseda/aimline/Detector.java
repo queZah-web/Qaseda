@@ -6,7 +6,7 @@ import java.util.List;
 /** Finds the balls on the cloth in a screenshot. Balls are solid discs; drawn lines are thin. */
 final class Detector {
     static final class Ball {
-        double x, y, r, white;
+        double x, y, r, white, dark;
         int color;
         boolean black;
     }
@@ -72,6 +72,10 @@ final class Detector {
             balls.add(b);
         }
         if (balls.isEmpty()) return;
+        // There is only one black ball: the darkest, if it is dark enough.
+        Ball darkest = balls.get(0);
+        for (Ball b : balls) if (b.dark > darkest.dark) darkest = b;
+        darkest.black = darkest.dark > 0.35;
         double[] sizes = balls.stream().mapToDouble(b -> b.r).sorted().toArray();
         radius = sizes[sizes.length / 2];
         balls.sort((a, b) -> Double.compare(b.white, a.white));
@@ -150,7 +154,7 @@ final class Detector {
 
     private void paint(Ball b) {
         double weight = 1e-6, r = 0, g = 0, bl = 0;
-        int n = 0, white = 0, reach = (int) (0.75 * b.r);
+        int n = 0, white = 0, dark = 0, reach = (int) (0.75 * b.r);
         for (int y = -reach; y <= reach; y++) {
             for (int x = -reach; x <= reach; x++) {
                 if (x * x + y * y > reach * reach) continue;
@@ -158,6 +162,7 @@ final class Detector {
                 int cr = c >> 16 & 255, cg = c >> 8 & 255, cb = c & 255;
                 n++;
                 if (isWhite(c)) white++;
+                if (Math.max(cr, Math.max(cg, cb)) < 75) dark++;
                 double k = Math.max(cr, Math.max(cg, cb)) - Math.min(cr, Math.min(cg, cb));
                 weight += k;
                 r += k * cr;
@@ -169,7 +174,7 @@ final class Detector {
         int cr = (int) (r / weight), cg = (int) (g / weight), cb = (int) (bl / weight);
         // A black ball's own colour would not show up as a line on the cloth.
         boolean grey = Math.max(cr, Math.max(cg, cb)) < 110 || weight / n < 40;
-        b.black = grey && b.white < 0.5;
+        b.dark = (double) dark / n;
         b.color = grey ? 0xFFB8BECC
                 : 0xFF000000 | cr << 16 | cg << 8 | cb;
     }

@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -60,7 +61,7 @@ public class OverlayService extends Service {
     private TextView menuButton;
     private LinearLayout items;
     private WindowManager.LayoutParams menuParams;
-    private TextView lockItem, tableItem, padItem, levelItem, speedItem, marksItem;
+    private TextView lockItem, tableItem, padItem, levelItem, speedItem, marksItem, spinItem, blackItem;
     private AutoPlayer auto;
     private boolean autoAfterConsent;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -251,15 +252,27 @@ public class OverlayService extends Service {
             askForScreen();
             return;
         }
-        model.powerMarks = false;
+        model.marks = false;
         items.setVisibility(View.GONE);
         menuButton.setText("■");
         // The button stays visible as the way to stop, so keep it clear of the cloth being scanned.
         placeMenu(0, 0);
         auto = new AutoPlayer(new GamePort(), model.level, model.speed,
-                at(Model.POWER_ZERO), at(Model.POWER_FULL), new Random());
+                controls(), model.neverBlack, Math.max(0.3, model.spinScale), new Random());
         showForAuto(false);
         auto.start();
+    }
+
+    private AutoPlayer.Controls controls() {
+        AutoPlayer.Controls c = new AutoPlayer.Controls();
+        c.zero = at(Model.POWER_ZERO);
+        c.full = at(Model.POWER_FULL);
+        c.spinMode = model.spinMode;
+        c.spinCenter = at(Model.SPIN_CENTER);
+        c.spinEdge = at(Model.SPIN_EDGE);
+        c.spinOpen = at(Model.SPIN_OPEN);
+        c.spinClose = at(Model.SPIN_CLOSE);
+        return c;
     }
 
     private double[] at(int i) {
@@ -324,13 +337,20 @@ public class OverlayService extends Service {
                 model.move(Model.FIRST_BALL + i, (float) s.balls.get(i)[0] / w, (float) s.balls.get(i)[1] / h);
             }
             model.power = (float) shot.power;
-            model.spin(0, 0);
+            model.spin((float) (shot.spinX * s.spin), (float) (shot.spinY * s.spin));
             showForAuto(true);
+            lines.fadeIn();
             lines.changed();
         }
 
         @Override
-        public void learned(double maxSpeed) {
+        public long now() {
+            return SystemClock.uptimeMillis();
+        }
+
+        @Override
+        public void learned(double maxSpeed, double spin) {
+            if (model.spinMode != AutoPlayer.SPIN_OFF) model.spinScale = (float) spin;
             model.maxSpeed = (float) Math.max(0.6, Math.min(8, maxSpeed));
         }
 
@@ -344,7 +364,8 @@ public class OverlayService extends Service {
             pad.invalidate();
             refresh();
             int[] text = {R.string.auto_stopped, R.string.auto_cleared, R.string.auto_no_picture,
-                    R.string.auto_no_cue, R.string.auto_not_shooting, R.string.auto_cannot_aim, R.string.auto_touched};
+                    R.string.auto_no_cue, R.string.auto_not_shooting, R.string.auto_cannot_aim, R.string.auto_touched,
+                    R.string.auto_black_left, R.string.auto_no_black};
             Toast.makeText(OverlayService.this, text[why.ordinal()], Toast.LENGTH_LONG).show();
         }
     }
@@ -373,6 +394,8 @@ public class OverlayService extends Service {
     private void setShown(boolean shown) {
         int v = shown ? View.VISIBLE : View.GONE;
         lines.setVisibility(v);
+        lines.animate().cancel();
+        lines.setAlpha(1);
         menu.setVisibility(v);
         pad.setVisibility(shown && model.pad ? View.VISIBLE : View.GONE);
         for (int i = 0; i < Model.COUNT; i++) {
@@ -396,7 +419,7 @@ public class OverlayService extends Service {
                 v -> model.level = (model.level + 1) % 3);
         levelItem = row[1];
         row = addPair(R.string.speed, v -> model.speed = (model.speed + 1) % 3, R.string.marks, v -> {
-            model.powerMarks = !model.powerMarks || model.locked;
+            model.marks = !model.marks || model.locked;
             model.locked = false;
         });
         speedItem = row[0];
@@ -415,6 +438,13 @@ public class OverlayService extends Service {
                 R.string.speed_down, v -> model.maxSpeed = Math.max(0.6f, model.maxSpeed / 1.06f));
         addPair(R.string.size_up, v -> model.ball = Math.min(0.04f, model.ball + 0.001f),
                 R.string.size_down, v -> model.ball = Math.max(0.006f, model.ball - 0.001f));
+        row = addPair(R.string.spin_off, v -> {
+            model.spinMode = (model.spinMode + 1) % 3;
+            model.marks = model.spinMode != AutoPlayer.SPIN_OFF;
+            model.locked = false;
+        }, R.string.black_never, v -> model.neverBlack = !model.neverBlack);
+        spinItem = row[0];
+        blackItem = row[1];
         add(v -> stopSelf()).setText(R.string.close);
 
         menuParams = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0);
@@ -520,7 +550,9 @@ public class OverlayService extends Service {
         lockItem.setText(model.locked ? R.string.unlock : R.string.lock);
         tableItem.setAlpha(model.table ? 1f : 0.6f);
         padItem.setAlpha(model.pad ? 1f : 0.6f);
-        marksItem.setAlpha(model.powerMarks ? 1f : 0.6f);
+        marksItem.setAlpha(model.marks ? 1f : 0.6f);
+        spinItem.setText(new int[] {R.string.spin_off, R.string.spin_direct, R.string.spin_popup}[model.spinMode]);
+        blackItem.setText(model.neverBlack ? R.string.black_never : R.string.black_last);
         levelItem.setText(new int[] {R.string.level_natural, R.string.level_pro, R.string.level_perfect}[model.level]);
         speedItem.setText(new int[] {R.string.speed_slow, R.string.speed_normal, R.string.speed_fast}[model.speed]);
         setShown(true);

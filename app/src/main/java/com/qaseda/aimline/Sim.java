@@ -38,7 +38,7 @@ final class Sim {
     /** Velocity the cloth contact would have if the ball were rolling with its current spin. */
     private final double[] wx, wy;
     private double side;
-    private final boolean[] gone;
+    private final boolean[] gone, active;
     private final Track[] tracks;
 
     private Sim(int n, double r, double height) {
@@ -52,6 +52,7 @@ final class Sim {
         wx = new double[n];
         wy = new double[n];
         gone = new boolean[n];
+        active = new boolean[n];
         tracks = new Track[n];
     }
 
@@ -96,20 +97,26 @@ final class Sim {
     private void play() {
         for (double time = 0; time < MAX_TIME; ) {
             double fastest = 0;
-            for (int i = 0; i < n; i++) if (!gone[i]) fastest = Math.max(fastest, Math.hypot(vx[i], vy[i]));
-            boolean spinning = false;
-            for (int i = 0; i < n; i++) spinning |= !gone[i] && (wx[i] != 0 || wy[i] != 0);
-            if (fastest == 0 && !spinning) return;
+            boolean any = false;
+            for (int i = 0; i < n; i++) {
+                // A ball can stand still for an instant while spin is about to move it.
+                active[i] = !gone[i] && (vx[i] != 0 || vy[i] != 0 || wx[i] != 0 || wy[i] != 0);
+                any |= active[i];
+                if (active[i]) fastest = Math.max(fastest, length(vx[i], vy[i]));
+            }
+            if (!any) return;
             double dt = Math.min(0.008, 0.3 * r / Math.max(fastest, 1e-9));
             time += dt;
             for (int i = 0; i < n; i++) {
-                if (gone[i]) continue;
+                if (!active[i]) continue;
                 friction(i, dt);
                 x[i] += vx[i] * dt;
                 y[i] += vy[i] * dt;
             }
             for (int i = 0; i < n; i++) {
-                for (int j = i + 1; j < n; j++) if (!gone[i] && !gone[j]) collide(i, j, dt);
+                for (int j = i + 1; j < n; j++) {
+                    if ((active[i] || active[j]) && !gone[i] && !gone[j]) collide(i, j, dt);
+                }
             }
             for (int i = 0; i < n; i++) {
                 if (gone[i] || (vx[i] == 0 && vy[i] == 0)) continue;
@@ -125,7 +132,7 @@ final class Sim {
     }
 
     private void friction(int i, double dt) {
-        double sx = vx[i] - wx[i], sy = vy[i] - wy[i], slip = Math.hypot(sx, sy);
+        double sx = vx[i] - wx[i], sy = vy[i] - wy[i], slip = length(sx, sy);
         // Slip shrinks by 7/2 of the friction: the ball slows while its spin catches up.
         double slide = Math.min(SLIDE * dt, slip * 2 / 7);
         if (slip > 1e-9) {
@@ -137,7 +144,7 @@ final class Sim {
         // Compare the slip itself: rounding in the leftover time must not end a slide early.
         if (slip * 2 / 7 > SLIDE * dt) return;
         double left = Math.max(0, dt - slide / SLIDE);
-        double v = Math.hypot(vx[i], vy[i]);
+        double v = length(vx[i], vy[i]);
         double k = v <= ROLL * left ? 0 : 1 - ROLL * left / v;
         vx[i] *= k;
         vy[i] *= k;
@@ -162,7 +169,7 @@ final class Sim {
         shift(b, -back);
         dx = x[b] - x[a];
         dy = y[b] - y[a];
-        double d = Math.hypot(dx, dy);
+        double d = length(dx, dy);
         if (d < 1e-9) return;
         double nx = dx / d, ny = dy / d;
         double push = -(1 + BALL_BOUNCE) / 2 * (ux * nx + uy * ny);
@@ -179,7 +186,7 @@ final class Sim {
 
     /** Crowded balls can end a step slightly inside each other; ease them apart. */
     private void separate(int a, int b) {
-        double dx = x[b] - x[a], dy = y[b] - y[a], d = Math.hypot(dx, dy);
+        double dx = x[b] - x[a], dy = y[b] - y[a], d = length(dx, dy);
         if (d >= 2 * r || d < 1e-9) return;
         double k = (2 * r - d) / 2 / d;
         x[a] -= dx * k;
@@ -228,7 +235,7 @@ final class Sim {
     private boolean inPocket(int i) {
         double py = y[i] < height / 2 ? y[i] : height - y[i];
         double px = Math.min(x[i], 1 - x[i]);
-        return Math.hypot(px, py) < CORNER_POCKET * r || Math.hypot(x[i] - 0.5, py) < SIDE_POCKET * r;
+        return length(px, py) < CORNER_POCKET * r || length(x[i] - 0.5, py) < SIDE_POCKET * r;
     }
 
     private void record(int i, boolean force) {
@@ -237,9 +244,14 @@ final class Sim {
         // A hit can land between crossing the rail and bouncing off it, a hair outside the cloth.
         double px = Math.max(r, Math.min(1 - r, x[i])), py = Math.max(r, Math.min(height - r, y[i]));
         if (!pts.isEmpty()) {
-            double d = Math.hypot(tracks[i].end()[0] - px, tracks[i].end()[1] - py);
+            double d = length(tracks[i].end()[0] - px, tracks[i].end()[1] - py);
             if (d < (force ? 1e-9 : RECORD_EVERY)) return;
         }
         pts.add(new double[] {px, py});
+    }
+
+    /** Math.hypot guards against overflow that cannot happen here, and is many times slower. */
+    private static double length(double a, double b) {
+        return Math.sqrt(a * a + b * b);
     }
 }

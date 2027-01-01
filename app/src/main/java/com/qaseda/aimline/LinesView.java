@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
+import android.view.animation.AnimationUtils;
 
 import java.util.Collections;
 import java.util.List;
@@ -17,7 +18,8 @@ import java.util.function.Supplier;
  * It glides towards the model each frame and simulates off the UI thread, so dragging stays smooth.
  */
 final class LinesView extends View {
-    private static final float EASE = 0.35f;
+    /** Time to cover about two thirds of the remaining way, whatever the screen's refresh rate. */
+    private static final float GLIDE_MS = 38;
     private final Model target;
     private final Model shown = new Model();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -26,6 +28,7 @@ final class LinesView extends View {
     private final float dp;
     private List<Sim.Track> tracks = Collections.emptyList();
     private boolean running, dirty, closed;
+    private long lastFrame;
 
     LinesView(Context c, Model target) {
         super(c);
@@ -44,6 +47,11 @@ final class LinesView extends View {
         postOnAnimation(this::step);
     }
 
+    void fadeIn() {
+        setAlpha(0);
+        animate().alpha(1).setDuration(160).start();
+    }
+
     void close() {
         closed = true;
         worker.shutdownNow();
@@ -53,7 +61,11 @@ final class LinesView extends View {
     private void step() {
         if (closed) return;
         dirty = false;
-        boolean arrived = shown.ease(target, EASE);
+        long now = AnimationUtils.currentAnimationTimeMillis();
+        // After a pause there is no previous frame to measure from.
+        float since = now - lastFrame > 100 || now <= lastFrame ? 16 : now - lastFrame;
+        lastFrame = now;
+        boolean arrived = shown.ease(target, 1 - (float) Math.exp(-since / GLIDE_MS));
         Supplier<List<Sim.Track>> shot = shown.shot(getWidth(), getHeight());
         worker.execute(() -> {
             List<Sim.Track> result = shot.get();

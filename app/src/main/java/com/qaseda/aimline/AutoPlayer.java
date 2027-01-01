@@ -11,7 +11,18 @@ import java.util.function.Supplier;
 final class AutoPlayer {
     static final int NATURAL = 0, PRO = 1, PERFECT = 2;
 
-    enum End { STOPPED, CLEARED, NO_PICTURE, NO_CUE_BALL, NOT_SHOOTING, CANNOT_AIM, TOUCHED }
+    enum End { STOPPED, CLEARED, NO_PICTURE, NO_CUE_BALL, NOT_SHOOTING, CANNOT_AIM, TOUCHED, BLACK_LEFT, NO_BLACK }
+
+    static final int SPIN_OFF = 0, SPIN_DIRECT = 1, SPIN_POPUP = 2;
+
+    /** Where the game's controls are on screen. */
+    static final class Controls {
+        /** Where the power drag begins, and where it means full power. */
+        double[] zero, full;
+        int spinMode = SPIN_OFF;
+        /** The spin ball's centre and right edge; in a popup, also what opens and closes it. */
+        double[] spinCenter, spinEdge, spinOpen, spinClose;
+    }
 
     interface Port {
         /** Gives what is on screen now, or null if there is no picture. */
@@ -22,38 +33,51 @@ final class AutoPlayer {
         void compute(Supplier<Planner.Shot> work, Consumer<Planner.Shot> then);
         /** Shows the chosen shot while "thinking". */
         void show(Planner.Scene scene, Planner.Shot shot);
-        /** The game's full-power speed, worked out from how the last shot ended. */
-        void learned(double maxSpeed);
+        /** The game's full-power speed, worked out from how the last shot ended. Also its spin strength. */
+        void learned(double maxSpeed, double spin);
+        long now();
         void ended(End why);
     }
 
     // Per level: aim error (degrees), power error, thinking time, drag time, accepted aim (degrees).
     private static final double[] AIM_ERROR = {0.7, 0.3, 0}, POWER_ERROR = {0.08, 0.04, 0};
     private static final int[] THINK = {3000, 1200, 250}, DRAG = {900, 500, 250};
-    private static final double[] TOLERANCE = {0.4, 0.2, 0.12};
+    private static final double[] TOLERANCE = {0.25, 0.2, 0.12};
     /** Slow, normal, fast. */
     private static final double[] PACE = {1.7, 1, 0.45};
+    /** Long enough to see the chosen lines before the cue moves. */
+    private static final int SHOW_MS = 200;
     private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 2, SETTLE_LOOKS = 60;
 
     private final Port port;
     private final int level;
     private final double pace;
-    /** Screen points where the power drag begins, and where it means full power. */
-    private final double[] zero, full;
+    private final Controls controls;
+    private final boolean neverBlack;
     private final Random random;
     private boolean over;
     private int idleShots;
     private Planner.Scene before;
-    private double shotAngle, shotPower;
+    private double shotAngle;
+    private Planner.Shot shot;
+    private double shotPower;
+    /** The angle and power to play, human error included. */
+    private double[] played;
     /** Learned full-power speed; 0 until the first shot has been seen. */
-    private double learned;
+    private double speed;
+    private double spin;
+    private boolean spinSet;
+    private int blackLooks;
+    private int lessons;
 
-    AutoPlayer(Port port, int level, int speed, double[] zero, double[] full, Random random) {
+    AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
+            double spin, Random random) {
         this.port = port;
         this.level = level;
         pace = PACE[speed];
-        this.zero = zero;
-        this.full = full;
+        this.controls = controls;
+        this.neverBlack = neverBlack;
+        this.spin = controls.spinMode == SPIN_OFF ? 0 : spin;
         this.random = random;
     }
 
@@ -86,7 +110,7 @@ final class AutoPlayer {
             } else if (looks >= SETTLE_LOOKS) {
                 end(now == null ? End.NO_PICTURE : End.NO_CUE_BALL);
             } else {
-                later(300, () -> settle(now, looks + 1));
+                later(220, () -> settle(now, looks + 1));
             }
         });
     }
@@ -104,9 +128,30 @@ final class AutoPlayer {
     }
 
     private void resting(Planner.Scene now) {
+        if (now.black < 0 && before != null && before.black >= 0) {
+            // Recognise a black ball that has not moved even if this picture of it is unclear.
+            double[] was = before.balls.get(before.black);
+            for (int i = 0; i < now.balls.size(); i++) {
+                double[] p = now.balls.get(i);
+                if (Math.hypot(p[0] - was[0], p[1] - was[1]) < 0.3 * now.r) now.black = i;
+            }
+        }
         if (now.balls.isEmpty()) {
             end(End.CLEARED);
             return;
+        }
+        if (neverBlack) {
+            // Playing on without knowing which ball is the black could lose the game.
+            if (now.black < 0) {
+                if (++blackLooks >= 5) end(End.NO_BLACK);
+                else later(300, () -> settle(null, 0));
+                return;
+            }
+            blackLooks = 0;
+            if (now.balls.size() == 1) {
+                end(End.BLACK_LEFT);
+                return;
+            }
         }
         if (before != null) {
             idleShots = same(before, now) ? idleShots + 1 : 0;
@@ -117,25 +162,81 @@ final class AutoPlayer {
         }
         Planner.Scene last = before;
         before = now;
-        if (learned > 0) now.maxSpeed = learned;
+        now.neverBlack = neverBlack;
+        now.spin = spin;
+        if (speed > 0) now.maxSpeed = speed;
+        long began = port.now();
         port.compute(() -> {
             if (last != null && idleShots == 0) {
-                // Move only part of the way, so one odd shot cannot spoil what was learned.
-                double seen = Planner.learnSpeed(last, shotAngle, shotPower, now);
-                now.maxSpeed = Math.sqrt(now.maxSpeed * seen);
+                double[] seen = Planner.learn(last, shotAngle, shotPower, shot.spinX, shot.spinY, now);
+                if (seen != null) {
+                    // Average over the shots so far, so one odd shot cannot spoil what was learned.
+                    double weight = Math.max(0.12, 1.0 / (++lessons + 1));
+                    now.maxSpeed *= Math.pow(seen[0] / now.maxSpeed, weight);
+                    now.spin += Math.min(0.25, weight) * (seen[1] - now.spin);
+                }
             }
-            return Planner.best(now, level != NATURAL);
-        }, shot -> {
+            Planner.Shot best = Planner.best(now, level);
+            played = withError(now, best);
+            return best;
+        }, next -> {
             if (over) return;
             if (last != null) {
-                learned = now.maxSpeed;
-                port.learned(learned);
+                speed = now.maxSpeed;
+                spin = now.spin;
+                port.learned(speed, spin);
             }
-            port.show(now, shot);
-            double angle = shot.angle + Math.toRadians(AIM_ERROR[level] * random.nextGaussian());
-            double power = shot.power * (1 + POWER_ERROR[level] * random.nextGaussian());
-            later(THINK[level] * pace * (0.75 + 0.5 * random.nextDouble()),
-                    () -> aim(now, angle, Math.max(0.05, Math.min(1, power)), 0, 0, 1, Double.NaN));
+            shot = next;
+            port.show(now, next);
+            double angle = played[0], power = played[1];
+            // Time spent working the shot out counts as thinking, so the rhythm stays even.
+            double wait = THINK[level] * pace * (0.75 + 0.5 * random.nextDouble()) - (port.now() - began);
+            later(Math.max(SHOW_MS, wait), () -> spin(now, () -> aim(now, angle, power, 0, 0, 1, Double.NaN)));
+        });
+    }
+
+    /** Misses like a person of this level would, but never in a way that could sink the black. */
+    private double[] withError(Planner.Scene s, Planner.Shot best) {
+        for (int i = 0; i < 12 && AIM_ERROR[level] > 0; i++) {
+            double angle = best.angle + Math.toRadians(AIM_ERROR[level] * random.nextGaussian());
+            double power = Math.max(0.05, Math.min(1, best.power * (1 + POWER_ERROR[level] * random.nextGaussian())));
+            if (!Planner.risksBlack(s, angle, power, best.spinX, best.spinY)) return new double[] {angle, power};
+        }
+        return new double[] {best.angle, best.power};
+    }
+
+    /** Sets the shot's spin before aiming, so a cue nudged by these touches is corrected after. */
+    private void spin(Planner.Scene s, Runnable then) {
+        boolean wanted = shot.spinX != 0 || shot.spinY != 0;
+        // Games differ in whether spin resets after a shot, so a used spin is always set back.
+        if (controls.spinMode == SPIN_OFF || !wanted && !spinSet) {
+            then.run();
+            return;
+        }
+        spinSet = wanted;
+        double reach = 0.92 * Math.hypot(controls.spinEdge[0] - controls.spinCenter[0],
+                controls.spinEdge[1] - controls.spinCenter[1]);
+        double[] spot = {controls.spinCenter[0] + reach * shot.spinX, controls.spinCenter[1] - reach * shot.spinY};
+        Runnable look = () -> later(120, () -> port.look(next -> {
+            if (over) return;
+            if (next == null) {
+                end(End.NO_PICTURE);
+                return;
+            }
+            s.aim = next.aim;
+            then.run();
+        }));
+        Runnable set = () -> touch(new double[][] {controls.spinCenter, spot}, 180, controls.spinMode == SPIN_DIRECT
+                ? look : () -> later(150, () -> touch(new double[][] {controls.spinClose}, 40, () -> later(250, look))));
+        if (controls.spinMode == SPIN_DIRECT) set.run();
+        else touch(new double[][] {controls.spinOpen}, 40, () -> later(400, set));
+    }
+
+    private void touch(double[][] points, int ms, Runnable then) {
+        port.drag(points, ms, ok -> {
+            if (over) return;
+            if (ok) then.run();
+            else end(End.TOUCHED);
         });
     }
 
@@ -168,23 +269,18 @@ final class AutoPlayer {
         }
         double by = Math.max(-Math.PI, Math.min(Math.PI, off / gain));
         double used = gain;
-        port.drag(arc(s, at, by), (int) Math.max(120, DRAG[level] * pace), ok -> {
+        // Small corrections are quicker, so the cue seems to glide to a stop.
+        double size = 0.35 + 0.65 * Math.min(1, Math.abs(by));
+        touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(110, () -> port.look(next -> {
             if (over) return;
-            if (!ok) {
-                end(End.TOUCHED);
+            if (next == null) {
+                end(End.NO_PICTURE);
                 return;
             }
-            later(150, () -> port.look(next -> {
-                if (over) return;
-                if (next == null) {
-                    end(End.NO_PICTURE);
-                    return;
-                }
-                // Positions are kept from the resting picture; only the cue has changed.
-                s.aim = next.aim;
-                aim(s, angle, power, tries + 1, by, used, seen ? at : Double.NaN);
-            }));
-        });
+            // Positions are kept from the resting picture; only the cue has changed.
+            s.aim = next.aim;
+            aim(s, angle, power, tries + 1, by, used, seen ? at : Double.NaN);
+        })));
     }
 
     private static double turn(double a) {
@@ -194,7 +290,7 @@ final class AutoPlayer {
     /** A drag around the cue ball, as wide as the cloth allows at both ends. */
     private static double[][] arc(Planner.Scene s, double from, double by) {
         double radius = Math.max(4 * s.r, Math.min(14 * s.r, Math.min(reach(s, from), reach(s, from + by))));
-        int n = Math.max(6, (int) Math.ceil(Math.abs(by) / 0.1));
+        int n = Math.max(6, (int) Math.ceil(Math.abs(by) / 0.03));
         double[][] pts = new double[n + 1][];
         for (int i = 0; i <= n; i++) {
             double a = from + by * i / n;
@@ -216,12 +312,9 @@ final class AutoPlayer {
         double[][] pull = new double[9][];
         for (int i = 0; i < pull.length; i++) {
             double k = power * i / (pull.length - 1);
-            pull[i] = new double[] {zero[0] + (full[0] - zero[0]) * k, zero[1] + (full[1] - zero[1]) * k};
+            pull[i] = new double[] {controls.zero[0] + (controls.full[0] - controls.zero[0]) * k,
+                    controls.zero[1] + (controls.full[1] - controls.zero[1]) * k};
         }
-        port.drag(pull, (int) Math.max(150, DRAG[level] * pace), ok -> {
-            if (over) return;
-            if (!ok) end(End.TOUCHED);
-            else later(600, () -> settle(null, 0));
-        });
+        touch(pull, (int) Math.max(150, DRAG[level] * pace), () -> later(500, () -> settle(null, 0)));
     }
 }

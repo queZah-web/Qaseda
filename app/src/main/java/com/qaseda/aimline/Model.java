@@ -10,7 +10,8 @@ import java.util.List;
 final class Model {
     static final int CUE = 0, AIM = 1, TOP_LEFT = 2, BOTTOM_RIGHT = 3, FIRST_BALL = 4;
     static final int MAX_BALLS = 15, POWER_ZERO = FIRST_BALL + MAX_BALLS,
-            POWER_FULL = POWER_ZERO + 1, COUNT = POWER_FULL + 1;
+            POWER_FULL = POWER_ZERO + 1, SPIN_CENTER = POWER_ZERO + 2, SPIN_EDGE = POWER_ZERO + 3,
+            SPIN_OPEN = POWER_ZERO + 4, SPIN_CLOSE = POWER_ZERO + 5, COUNT = SPIN_CLOSE + 1;
     private static final int[] PALETTE = {
             0xFFFFD83D, 0xFF4D8DFF, 0xFFFF4D5E, 0xFFB267FF, 0xFFFF9333, 0xFF3DDC84, 0xFFFF6BD6};
 
@@ -27,8 +28,12 @@ final class Model {
     boolean table = true;
     boolean pad = true;
     boolean locked = false;
-    /** Whether the two power-bar marks are being placed. */
-    boolean powerMarks = false;
+    /** Whether the marks on the game's power and spin controls are being placed. */
+    boolean marks = false;
+    int spinMode = AutoPlayer.SPIN_OFF;
+    /** The game's spin strength as learned by the auto player. */
+    float spinScale = 1;
+    boolean neverBlack = true;
     int level = AutoPlayer.PRO;
     int speed = 1;
 
@@ -42,6 +47,12 @@ final class Model {
         color[AIM] = 0xFF41D9FF;
         set(POWER_ZERO, 0.063f, 0.25f);
         set(POWER_FULL, 0.063f, 0.57f);
+        set(SPIN_CENTER, 0.5f, 0.45f);
+        set(SPIN_EDGE, 0.58f, 0.45f);
+        set(SPIN_OPEN, 0.94f, 0.2f);
+        set(SPIN_CLOSE, 0.3f, 0.93f);
+        color[SPIN_CENTER] = color[SPIN_EDGE] = 0xFFFF4D5E;
+        color[SPIN_OPEN] = color[SPIN_CLOSE] = 0xFFFFFFFF;
         color[POWER_ZERO] = 0xFF3DDC84;
         color[POWER_FULL] = 0xFFB537FF;
         for (int i = 0; i < MAX_BALLS; i++) {
@@ -70,6 +81,9 @@ final class Model {
         pad = p.getBoolean("pad", pad);
         level = p.getInt("level", level);
         speed = p.getInt("speed", speed);
+        spinMode = p.getInt("spinMode", spinMode);
+        spinScale = p.getFloat("spinScale", spinScale);
+        neverBlack = p.getBoolean("neverBlack", neverBlack);
     }
 
     void save(SharedPreferences p) {
@@ -80,7 +94,9 @@ final class Model {
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
                 .putBoolean("table", table).putBoolean("pad", pad)
-                .putInt("level", level).putInt("speed", speed).apply();
+                .putInt("level", level).putInt("speed", speed)
+                .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
+                .putBoolean("neverBlack", neverBlack).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -96,7 +112,9 @@ final class Model {
 
     boolean handleVisible(int i) {
         if (locked) return false;
-        if (i == POWER_ZERO || i == POWER_FULL) return powerMarks;
+        if (i == POWER_ZERO || i == POWER_FULL) return marks;
+        if (i == SPIN_CENTER || i == SPIN_EDGE) return marks && spinMode != AutoPlayer.SPIN_OFF;
+        if (i == SPIN_OPEN || i == SPIN_CLOSE) return marks && spinMode == AutoPlayer.SPIN_POPUP;
         if (i >= FIRST_BALL + balls) return false;
         return i != TOP_LEFT && i != BOTTOM_RIGHT || table;
     }

@@ -109,6 +109,11 @@ public class OverlayTest {
         assertEquals(AutoPlayer.PERFECT, s.model.level);
         click(items, R.string.marks);
         assertEquals(View.VISIBLE, views.get(1 + Model.POWER_FULL).getVisibility());
+        assertEquals(View.GONE, views.get(1 + Model.SPIN_CENTER).getVisibility());
+        click(items, R.string.spin_off);
+        assertEquals(View.VISIBLE, views.get(1 + Model.SPIN_EDGE).getVisibility());
+        assertEquals(View.GONE, views.get(1 + Model.SPIN_OPEN).getVisibility());
+        assertTrue(s.model.neverBlack);
 
         s.onConfigurationChanged(context.getResources().getConfiguration());
         c.destroy();
@@ -196,7 +201,9 @@ public class OverlayTest {
         Planner.Scene scene = m.scene(d, w, h);
         assertEquals(869, scene.balls.get(scene.black)[0], 2);
         t = System.nanoTime();
-        Planner.Shot shot = Planner.best(scene, true);
+        scene.neverBlack = true;
+        scene.spin = 1;
+        Planner.Shot shot = Planner.best(scene, 2);
         System.out.printf("plan ms %.0f angle %.1f power %.2f safety %.2f%n", (System.nanoTime() - t) / 1e6,
                 Math.toDegrees(shot.angle), shot.power, shot.safety);
         m.apply(d, w, h);
@@ -205,7 +212,7 @@ public class OverlayTest {
         render(game, m, "draw", 0.6f, 0.7f, -0.7f);
         m.move(Model.AIM, m.x[Model.CUE] + (float) (0.1 * h * Math.cos(shot.angle)) / w,
                 m.y[Model.CUE] + (float) (0.1 * Math.sin(shot.angle)));
-        render(game, m, "auto", (float) shot.power, 0, 0);
+        render(game, m, "auto", (float) shot.power, (float) shot.spinX, (float) shot.spinY);
         for (int i = 0; i < 200; i++) m.shot(w, h).get();
         t = System.nanoTime();
         for (int i = 0; i < 100; i++) m.shot(w, h).get();

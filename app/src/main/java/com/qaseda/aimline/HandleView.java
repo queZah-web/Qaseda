@@ -41,6 +41,16 @@ final class HandleView extends View {
             if (corner) canvas.drawRect(c - r, c - r, c + r, c + r, paint);
             else canvas.drawCircle(c, c, r, paint);
         }
+        if (kind >= Model.POWER_ZERO) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(11 * dp);
+            paint.setFakeBoldText(true);
+            canvas.drawText(getResources().getStringArray(R.array.mark_names)[kind - Model.POWER_ZERO],
+                    c, c - 4 * dp, paint);
+            canvas.drawCircle(c, c + 2 * dp, 2 * dp, paint);
+            return;
+        }
         canvas.drawLine(c - 4 * dp, c, c + 4 * dp, c, paint);
         canvas.drawLine(c, c - 4 * dp, c, c + 4 * dp, paint);
     }
