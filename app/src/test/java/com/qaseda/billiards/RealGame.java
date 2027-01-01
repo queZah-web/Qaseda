@@ -22,6 +22,34 @@ public final class RealGame {
         v.guide = guide;
     }
 
+    /** Spreads the balls out, so that no neighbour shows at a ball's edge. */
+    public void scatter() {
+        try {
+            java.lang.reflect.Field f = GameView.class.getDeclaredField("drawn");
+            f.setAccessible(true);
+            double[][] drawn = (double[][]) f.get(v);
+            for (int b = 1; b < 16; b++) {
+                v.match.pos[b] = new double[] {330 + 120 * (b % 5), 80 + 90 * (b / 5)};
+                drawn[b] = v.match.pos[b].clone();
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Rolls every ball over at random where it lies. */
+    public void tumble(java.util.Random r) {
+        try {
+            java.lang.reflect.Field f = GameView.class.getDeclaredField("balls");
+            f.setAccessible(true);
+            BallArt art = (BallArt) f.get(v);
+            for (int b = 1; b < 16; b++) for (int i = 0; i < 3; i++) art.rotate(b, 3 * r.nextFloat(), 3 * r.nextFloat());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+        v.invalidate();
+    }
+
     public void tick() {
         v.tick(0.016f);
     }

@@ -65,7 +65,7 @@ public final class Planner {
     /** Best shots so far, best first. */
     private final List<Shot> top = new ArrayList<>();
     private int keep = 1;
-    private long deadline;
+    private long deadline, budget;
     private static final long patience = 1500000000L;
     private volatile double floor = -1e9;
     private final double[][][] nudged = new double[NUDGED][][];
@@ -99,17 +99,19 @@ public final class Planner {
     /** As above, settling for the best shot found once this much time has passed. */
     public static Shot best(Scene s, int depth, int budgetMs) {
         Planner p = new Planner(s);
-        p.deadline = System.nanoTime() + budgetMs * 1000000L;
+        p.budget = budgetMs * 1000000L;
+        p.deadline = System.nanoTime() + p.budget;
         return p.search(depth);
     }
 
     /** With something to play already found, time is up; with nothing, twice the time is allowed. */
     private boolean late() {
         long over = System.nanoTime() - deadline;
-        return deadline != 0 && over > 0 && (!top.isEmpty() || over > patience);
+        return deadline != 0 && over > 0 && (!top.isEmpty() || over > Math.min(patience, budget));
     }
 
     private Shot search(int depth) {
+        if (racked(s)) return breakUp();
         keep = depth == 2 ? 10 : depth == 1 ? 6 : 1;
         List<double[]> direct = direct();
         rateAll(straight(direct), depth);
@@ -142,6 +144,47 @@ public final class Planner {
             top.sort((a, b) -> Double.compare(b.score, a.score));
         }
         return top.get(0);
+    }
+
+    /** Whether the balls still stand together as a game begins. */
+    public static boolean racked(Scene s) {
+        int n = s.balls.size();
+        if (n < 14 && n != 9) return false;
+        double l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+        for (double[] p : s.balls) {
+            l = Math.min(l, p[0]);
+            r = Math.max(r, p[0]);
+            t = Math.min(t, p[1]);
+            b = Math.max(b, p[1]);
+        }
+        return r - l < 11 * s.r && b - t < 11 * s.r && (n != 9 || Math.min(r - l, b - t) < 7 * s.r);
+    }
+
+    /** Hard and straight at the nearest ball; there is nothing to work out. */
+    private Shot breakUp() {
+        double[] near = s.balls.get(0);
+        for (double[] b : s.balls) {
+            if (Math.hypot(b[0] - s.cue[0], b[1] - s.cue[1]) < Math.hypot(near[0] - s.cue[0], near[1] - s.cue[1])) near = b;
+        }
+        Shot shot = new Shot();
+        shot.angle = Math.atan2(near[1] - s.cue[1], near[0] - s.cue[0]);
+        shot.power = 0.95;
+        return shot;
+    }
+
+    /** Whether a shot pots as it should, also when it comes out a little to either side. */
+    public static boolean pots(Scene s, double angle, double power, double spinX, double spinY) {
+        Planner p = new Planner(s);
+        for (double off : new double[] {0, 0.005, -0.005}) {
+            if (p.pots(p.play(p.all, angle + off, power, spinX, spinY)) <= 0) return false;
+        }
+        return true;
+    }
+
+    /** Index in balls of the first ball this shot reaches, or -1 if it reaches none. */
+    public static int reaches(Scene s, double angle, double power) {
+        Planner p = new Planner(s);
+        return Math.max(0, p.play(p.all, angle, power, 0, 0).firstHit) - 1;
     }
 
     /** How safely the next ball can be potted from here, 0..1. */
@@ -189,9 +232,11 @@ public final class Planner {
 
     /** Tries angle, power, spinX, spinY sets on all cores and keeps the best. */
     private void rateAll(List<double[]> tries, int depth) {
-        tries.parallelStream().forEach(t -> {
+        // In order, as the likeliest come first and time may run out.
+        java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.stream.IntStream.range(0, tries.size()).parallel().forEach(any -> {
             if (late()) return;
-            Shot shot = rate(t, depth > 0);
+            Shot shot = rate(tries.get(next.getAndIncrement()), depth > 0);
             if (shot == null) return;
             synchronized (this) {
                 int at = 0;

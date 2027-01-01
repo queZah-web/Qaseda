@@ -47,8 +47,16 @@ final class Model {
     volatile Taught looks;
     /** Whether this game shoots by pulling back from the cue ball instead. */
     boolean pull;
-    int level = AutoPlayer.PRO;
-    int speed = 1;
+    /** Which balls are striped, as seen over many pictures; started anew with each run of auto play. */
+    private Kinds kinds = new Kinds();
+
+    void forgetKinds() {
+        kinds = new Kinds();
+    }
+    int level = AutoPlayer.PERFECT;
+    int speed = 2;
+    /** Which balls the auto player takes for its own. */
+    int mine = AutoPlayer.MINE_AUTO;
 
     Model() {
         set(CUE, 0.55f, 0.51f);
@@ -94,12 +102,18 @@ final class Model {
         pad = p.getBoolean("pad", pad);
         level = p.getInt("level", level);
         speed = p.getInt("speed", speed);
+        if (!p.getBoolean("fast", false)) {
+            // Settings from before playing fast meant playing well: start from the best once.
+            level = AutoPlayer.PERFECT;
+            speed = 2;
+        }
         spinMode = p.getInt("spinMode", spinMode);
         spinScale = p.getFloat("spinScale", spinScale);
         neverBlack = p.getBoolean("neverBlack", neverBlack);
         fitted = p.getBoolean("fitted", fitted);
         taught = p.getBoolean("taught", taught);
         proven = p.getBoolean("proven", proven);
+        mine = p.getInt("mine", mine);
         pull = p.getBoolean("pull", pull);
     }
 
@@ -114,7 +128,7 @@ final class Model {
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
                 .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught)
-                .putBoolean("proven", proven).putBoolean("pull", pull).apply();
+                .putInt("mine", mine).putBoolean("fast", true).putBoolean("proven", proven).putBoolean("pull", pull).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -199,6 +213,7 @@ final class Model {
         fitted = m.fitted;
         taught = m.taught;
         proven = m.proven;
+        mine = m.mine;
         pull = m.pull;
         looks = m.looks;
     }
@@ -343,13 +358,15 @@ final class Model {
     /** As below, with whose turn it is and which balls are whose. */
     Planner.Scene scene(Detector d, Layout l, int w, int h) {
         Planner.Scene s = scene(d, w, h);
+        s.stripe = new boolean[s.balls.size()];
+        int first = d.cueFound ? 1 : 0;
+        boolean[] stripes = d.stripes();
+        kinds.settle(d, stripes, d.whiteness());
+        System.arraycopy(stripes, first, s.stripe, 0, s.stripe.length);
         if (l.turn == Layout.UNKNOWN) return s;
         s.match = true;
         s.myTurn = l.turn == Layout.MINE;
-        s.group = l.group;
-        s.stripe = new boolean[s.balls.size()];
-        int first = d.cueFound ? 1 : 0;
-        System.arraycopy(d.stripes(), first, s.stripe, 0, s.stripe.length);
+        s.group = kinds.group(l.group);
         return s;
     }
 

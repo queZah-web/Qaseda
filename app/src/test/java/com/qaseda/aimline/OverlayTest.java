@@ -106,8 +106,10 @@ public class OverlayTest {
         click(items, R.string.auto);
         assertEquals(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,
                 shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity().getAction());
-        click(items, R.string.level_pro);
+        // Starts at its best; the next press goes round to the first level.
         assertEquals(AutoPlayer.PERFECT, s.model.level);
+        click(items, R.string.level_perfect);
+        assertEquals(AutoPlayer.NATURAL, s.model.level);
         click(items, R.string.marks);
         assertEquals(View.VISIBLE, views.get(1 + Model.POWER_FULL).getVisibility());
         assertEquals(View.GONE, views.get(1 + Model.SPIN_CENTER).getVisibility());

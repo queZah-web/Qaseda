@@ -22,6 +22,9 @@ public class MatchPlayTest {
         int waited, fouls;
         /** The display is always read as the opponent's turn. */
         boolean turnMisread;
+        /** Nothing but the balls can be read. */
+        boolean noDisplay;
+        int early;
 
         MatchGame(long seed, boolean showGroup) {
             super(seed);
@@ -44,8 +47,8 @@ public class MatchPlayTest {
             c.r = Match.R;
             c.maxSpeed = Match.MAX_SPEED;
             c.cue = m.pos[0] == null ? null : m.pos[0].clone();
-            c.match = true;
-            c.myTurn = m.turn == 0 && !turnMisread;
+            c.match = !noDisplay;
+            c.myTurn = m.turn == 0 && !turnMisread && !noDisplay;
             c.group = !showGroup || m.group[0] == Match.OPEN ? 0 : m.group[0] == Match.SOLIDS ? 1 : 2;
             List<Boolean> stripes = new java.util.ArrayList<>();
             for (int b = 1; b < 16; b++) {
@@ -66,6 +69,10 @@ public class MatchPlayTest {
 
         @Override void hit(double power) {
             if (turnMisread && m.turn != 0) return;
+            if (noDisplay && m.turn != 0) {
+                early++;
+                return;
+            }
             assertEquals("played out of turn", 0, m.turn);
             assertEquals(-1, m.winner);
             shots++;
@@ -76,15 +83,22 @@ public class MatchPlayTest {
     }
 
     private static void play(boolean shown) {
+        play(shown, true);
+    }
+
+    private static void play(boolean shown, boolean display) {
         List<MatchGame> games = IntStream.range(0, 6).parallel().mapToObj(i -> {
             MatchGame g = new MatchGame(i, shown);
-            new AutoPlayer(g, AutoPlayer.PERFECT, 2, g.controls(), true, 1, new Random(i)).start();
+            g.noDisplay = !display;
+            AutoPlayer.Controls c = g.controls();
+            c.sure = true;
+            new AutoPlayer(g, AutoPlayer.PERFECT, 2, c, true, 1, new Random(i)).start();
             for (int k = 0; k < 20000 && g.end == null && g.m.winner < 0; k++) g.queue.poll().run();
             return g;
         }).collect(Collectors.toList());
         long won = games.stream().filter(g -> g.m.winner == 0).count();
         int shots = games.stream().mapToInt(g -> g.shots).sum(), fouls = games.stream().mapToInt(g -> g.fouls).sum();
-        System.out.printf("match, group %s: won %d/6, %d shots, %d fouls%n", shown ? "shown" : "hidden", won, shots, fouls);
+        System.out.printf("match, group %s: won %d/6, %d shots, %d fouls, %d too early%n", display ? shown ? "shown" : "hidden" : "and turn hidden", won, shots, fouls, games.stream().mapToInt(g -> g.early).sum());
         for (MatchGame g : games) assertTrue("ended " + g.end, g.m.winner >= 0);
         assertTrue(won >= 5);
         // Without the display, groups settled by the opponent's shots are only guessed at.
@@ -101,6 +115,10 @@ public class MatchPlayTest {
 
     @Test public void playsMatchesByTheRules() {
         play(true);
+    }
+
+    @Test public void managesWithoutAnyDisplay() {
+        play(false, false);
     }
 
     @Test public void managesWithoutTheGroupDisplay() {

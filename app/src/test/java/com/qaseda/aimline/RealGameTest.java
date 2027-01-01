@@ -47,7 +47,7 @@ public class RealGameTest {
         /** The phone is held upright, showing the game lying on its side. */
         boolean upright;
         /** Other colours and a chequered cloth, which nothing but being taught could prepare for. */
-        boolean strange;
+        boolean strange, practice = true;
         long clock;
         int shots, aimed, aiming, looks;
         double worst;
@@ -205,6 +205,9 @@ public class RealGameTest {
         /** As a user would: marks each ball a little off, the far end of the cue, and the power control. */
         void teach() {
             run(3000);
+            // At our turn, with the balls still: otherwise the picture is not of where they will be.
+            while (Double.isNaN(game.angle())) run(200);
+            run(300);
             int[] px = pixels();
             double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
             int left = (int) (ox + k * 360), top = (int) (oy + k * 203), right = (int) (ox + k * 1513), bottom = (int) (oy + k * 739);
@@ -237,18 +240,21 @@ public class RealGameTest {
             }
             assertFalse("no table or power control", places.isEmpty());
             AutoPlayer.Controls c = new AutoPlayer.Controls();
+            c.mine = practice ? AutoPlayer.MINE_ALL : AutoPlayer.MINE_AUTO;
+            long began = clock;
             c.zero = places.get(0)[0];
             c.full = places.get(0)[1];
             c.others.addAll(places.subList(1, places.size()));
             new AutoPlayer(this, AutoPlayer.PERFECT, 2, c, false, 0, new Random(1)).start();
-            while (end == null && !game.over() && shots < 60 && !queue.isEmpty()) queue.poll().run();
+            // Ten minutes of play is far more than any table takes.
+            while (end == null && !game.over() && shots < 60 && clock - began < 600000 && !queue.isEmpty()) queue.poll().run();
             Bitmap b = upright ? Report.draw(Layout.turned(pixels(), W, H), H, W, model, name) : Report.draw(pixels(), W, H, model, name);
             new File("build").mkdirs();
             try (FileOutputStream f = new FileOutputStream("build/preview-real-" + name + ".png")) {
                 b.compress(Bitmap.CompressFormat.PNG, 100, f);
             }
-            System.out.printf("real %s: %d shots, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s%n", name, shots,
-                    aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power));
+            System.out.printf("real %s: %d shots, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots,
+                    aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power), (clock - began) / 1000.0 / Math.max(1, shots));
         }
     }
 
@@ -284,12 +290,56 @@ public class RealGameTest {
         clear(0, "upright");
     }
 
+    /** A match whose display means nothing to the app, as in a game it has never seen. */
+    @Test public void playsAStrangeMatchOnceTaught() throws Exception {
+        Phone p = new Phone("strange-match");
+        p.practice = false;
+        p.game.start(false, 1);
+        p.strange = true;
+        p.teach();
+        p.play();
+        assertTrue("ended " + p.end, p.game.over());
+    }
+
     @Test public void playsAMatch() throws Exception {
         Phone p = new Phone("match");
+        p.practice = false;
         p.game.start(false, 1);
         p.play();
         assertTrue("ended " + p.end, p.game.over());
         assertTrue("kinds " + p.kindsRight + "/" + p.kinds, p.kindsRight >= 0.7 * p.kinds);
+    }
+
+    @Test public void tellsStripesHoweverTheBallsLie() {
+        Phone p = new Phone("stripes");
+        Random r = new Random(4);
+        p.game.start(true, 2);
+        p.run(400);
+        p.game.scatter();
+        p.run(200);
+        p.model.fit(Layout.find(p.pixels(), W, H), W, H);
+        p.model.prepare(p.pixels(), W, H);
+        double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+        int right = 0, all = 0;
+        for (int g = 0; g < 40; g++) {
+            p.game.tumble(r);
+            p.run(32);
+            Detector d = p.model.detect(p.pixels(), W, H, false);
+            boolean[] stripes = d.stripes();
+            for (int b = 1; b < 16; b++) {
+                double[] q = p.game.match().pos[b];
+                if (b == 8) continue;
+                double x = ox + k * (360 + 1.153 * q[0]), y = oy + k * (203 + 1.153 * q[1]);
+                for (Detector.Ball o : d.balls) {
+                    if (Math.hypot(o.x - x, o.y - y) > 8) continue;
+                    all++;
+                    if (stripes[d.balls.indexOf(o)] == b > 8) right++;
+                }
+            }
+        }
+        System.out.printf("stripes right %d/%d%n", right, all);
+        assertEquals(480, all, 20);
+        assertTrue(right + "/" + all, right >= 0.97 * all);
     }
 
     @Test public void dragsAreOneStrokeThatRestsAtItsEnd() {

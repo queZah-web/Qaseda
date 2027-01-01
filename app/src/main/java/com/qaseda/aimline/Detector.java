@@ -594,7 +594,7 @@ final class Detector {
         List<Double> sorted = new ArrayList<>();
         for (int i = first; i < n; i++) {
             Ball b = balls.get(i);
-            white[i] = 0.5 * b.light + 0.5 * b.rim + 3 * b.caps;
+            white[i] = whiteness(b);
             if (!b.black) sorted.add(white[i]);
         }
         sorted.sort(null);
@@ -607,27 +607,47 @@ final class Detector {
             }
         }
         // No clear gap: numbers on the solid balls blur it.
-        if (widest < 0.08) limit = 0.28;
+        if (widest < 0.15) limit = 0.26;
         for (int i = first; i < n; i++) {
             Ball b = balls.get(i);
             if (b.black) continue;
-            int twin = -1;
-            double near = 0.12;
-            for (int j = first; j < n; j++) {
-                Ball o = balls.get(j);
-                if (j == i || o.black || b.hue == null || o.hue == null) continue;
-                double d = 0.25 * Math.abs(b.hue[3] - o.hue[3]);
-                for (int k = 0; k < 3; k++) d += Math.abs(b.hue[k] - o.hue[k]);
-                if (d < near) {
-                    near = d;
-                    twin = j;
-                }
-            }
+            int twin = twin(i);
             if (b.caps > 0.06) out[i] = true;
-            else if (twin >= 0 && Math.abs(white[i] - white[twin]) > 0.06) out[i] = white[i] > white[twin];
+            else if (twin >= 0 && Math.abs(white[i] - white[twin]) > 0.02) out[i] = white[i] > white[twin];
             else out[i] = white[i] > limit;
         }
         return out;
+    }
+
+    private static double whiteness(Ball b) {
+        return 0.5 * b.light + 0.5 * b.rim + 3 * b.caps;
+    }
+
+    double[] whiteness() {
+        return balls.stream().mapToDouble(Detector::whiteness).toArray();
+    }
+
+    /** The other ball of the same colour, or -1. */
+    int twin(int i) {
+        int twin = -1;
+        double near = 0.12;
+        for (int j = cueFound ? 1 : 0; j < balls.size(); j++) {
+            if (j == i || balls.get(j).black) continue;
+            double d = apart(balls.get(i).hue, balls.get(j).hue);
+            if (d < near) {
+                near = d;
+                twin = j;
+            }
+        }
+        return twin;
+    }
+
+    /** How different two balls' colours are; large if one shows none. */
+    static double apart(double[] a, double[] b) {
+        if (a == null || b == null) return 9;
+        double d = 0.25 * Math.abs(a[3] - b[3]);
+        for (int k = 0; k < 3; k++) d += Math.abs(a[k] - b[k]);
+        return d;
     }
 
     private int at(int x, int y) {

@@ -66,7 +66,7 @@ public class OverlayService extends Service {
     private TextView menuButton;
     private LinearLayout items;
     private WindowManager.LayoutParams menuParams;
-    private TextView lockItem, tableItem, padItem, levelItem, speedItem, marksItem, spinItem, blackItem;
+    private TextView lockItem, tableItem, padItem, levelItem, speedItem, mineItem, marksItem, spinItem, blackItem;
     private AutoPlayer auto;
     /** What to do once the screen may be seen. */
     private Runnable afterConsent;
@@ -624,6 +624,7 @@ public class OverlayService extends Service {
         controls.others.addAll(power.subList(1, power.size()));
         auto = new AutoPlayer(new GamePort(upright), model.level, model.speed,
                 controls, model.neverBlack, Math.max(0.3, model.spinScale), new Random());
+        model.forgetKinds();
         showForAuto(false);
         auto.start();
     }
@@ -633,6 +634,8 @@ public class OverlayService extends Service {
         c.zero = at(Model.POWER_ZERO);
         c.full = at(Model.POWER_FULL);
         c.spinMode = model.spinMode;
+        c.mine = model.mine;
+        c.sure = (model.taught || model.proven) && !model.pull;
         c.spinCenter = at(Model.SPIN_CENTER);
         c.spinEdge = at(Model.SPIN_EDGE);
         c.spinOpen = at(Model.SPIN_OPEN);
@@ -697,7 +700,9 @@ public class OverlayService extends Service {
 
         @Override
         public void look(Consumer<Planner.Scene> then) {
-            showForAuto(false);
+            hideLines();
+            // Only what was still on the screen a moment ago needs time to disappear.
+            long wait = Math.max(0, hidden + 130 - SystemClock.uptimeMillis());
             main.postDelayed(() -> {
                 grab(px -> {
                     int gw = w, gh = h;
@@ -720,7 +725,14 @@ public class OverlayService extends Service {
                         });
                     });
                 });
-            }, 130);
+            }, wait);
+        }
+
+        private long hidden;
+
+        private void hideLines() {
+            if (lines.getVisibility() == View.VISIBLE) hidden = SystemClock.uptimeMillis();
+            showForAuto(false);
         }
 
         @Override
@@ -731,7 +743,8 @@ public class OverlayService extends Service {
             }
             // Some phones drop touches that pass through another app's window; stay out of the way
             // until the cue is known to follow.
-            if (!turned) lines.setVisibility(View.GONE);
+            // When playing fast they go at once, so that the next look need not wait for it.
+            if (!turned || model.speed == 2) hideLines();
             double[][] at = new double[points.length][];
             for (int i = 0; i < at.length; i++) at[i] = real(points[i]);
             main.postDelayed(() -> {
@@ -863,6 +876,7 @@ public class OverlayService extends Service {
                 R.string.speed, v -> model.speed = (model.speed + 1) % 3);
         levelItem = row[0];
         speedItem = row[1];
+        mineItem = add(v -> model.mine = (model.mine + 1) % 4);
         liveItem = addPair(R.string.live, v -> startLive(), R.string.report, v -> saveReport())[0];
         row = addPair(R.string.marks, v -> {
             model.marks = !model.marks || model.locked;
@@ -1000,6 +1014,7 @@ public class OverlayService extends Service {
         spinItem.setText(new int[] {R.string.spin_off, R.string.spin_direct, R.string.spin_popup}[model.spinMode]);
         blackItem.setText(model.neverBlack ? R.string.black_never : R.string.black_last);
         levelItem.setText(new int[] {R.string.level_natural, R.string.level_pro, R.string.level_perfect}[model.level]);
+        mineItem.setText(getResources().getStringArray(R.array.mine)[model.mine]);
         speedItem.setText(new int[] {R.string.speed_slow, R.string.speed_normal, R.string.speed_fast}[model.speed]);
         setShown(true);
         lines.changed();

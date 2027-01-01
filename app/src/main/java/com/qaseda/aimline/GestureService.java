@@ -9,6 +9,7 @@ import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -81,6 +82,7 @@ public class GestureService extends AccessibilityService {
     }
 
     private static boolean refused;
+    private long lastLook;
 
     /** Gives up on this way of looking until the service is started again. */
     static void cannotLook() {
@@ -101,6 +103,13 @@ public class GestureService extends AccessibilityService {
     @TargetApi(30)
     private void look(Picture then, int tries) {
         Handler main = new Handler(Looper.getMainLooper());
+        // Asking sooner than Android allows is refused, which would only cost time.
+        long wait = lastLook + (Build.VERSION.SDK_INT >= 31 ? 340 : 1010) - SystemClock.uptimeMillis();
+        if (wait > 0 && tries == 0) {
+            main.postDelayed(() -> look(then, 1), wait);
+            return;
+        }
+        lastLook = SystemClock.uptimeMillis();
         boolean[] answered = {false};
         Picture once = (px, w, h) -> main.post(() -> {
             if (answered[0]) return;
@@ -133,12 +142,12 @@ public class GestureService extends AccessibilityService {
                 @Override
                 public void onFailure(int error) {
                     // Android allows only a few a second (one a second on Android 11).
-                    if (error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && tries < 8) {
+                    if (error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && tries < 24) {
                         main.postDelayed(() -> {
                             if (answered[0]) return;
                             answered[0] = true;
                             look(then, tries + 1);
-                        }, 180);
+                        }, 60);
                     } else {
                         once.taken(null, 0, 0);
                     }

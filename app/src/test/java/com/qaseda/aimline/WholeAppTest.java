@@ -42,6 +42,7 @@ public class WholeAppTest {
     private ServiceController<OverlayService> controller;
     private OverlayService service;
     private int looks, touches;
+    private long lastLook;
 
     /** Stands where Android would: pictures of the game go in, touches on it come out. */
     private final class Hands extends GestureService {
@@ -49,7 +50,10 @@ public class WholeAppTest {
 
         @Override void look(Picture then) {
             looks++;
-            main.postDelayed(() -> then.taken(pixels(), W, H), 60);
+            // As on a phone: a few pictures a second at most, each taking a moment to arrive.
+            long now = SystemClock.uptimeMillis(), start = Math.max(now, lastLook + 340);
+            lastLook = start;
+            main.postDelayed(() -> then.taken(pixels(), W, H), start - now + 90);
         }
 
         @Override void drag(double[][] pts, int ms, Consumer<Boolean> done) {
@@ -136,8 +140,11 @@ public class WholeAppTest {
     }
 
     @Test public void onePressPlaysTheGame() throws Exception {
+        service.model.mine = AutoPlayer.MINE_ALL;
         press(R.string.auto);
+        long began = SystemClock.uptimeMillis();
         waitFor(() -> game.match().potted.size() >= 6, 300);
+        System.out.printf("took %.1f s%n", (SystemClock.uptimeMillis() - began) / 1000.0);
         System.out.printf("whole app: %d looks, %d touches, %d potted%n", looks, touches, game.match().potted.size());
         assertTrue("potted " + game.match().potted.size(), game.match().potted.size() >= 6);
         assertNull("asked for something", shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity());
@@ -200,6 +207,7 @@ public class WholeAppTest {
         int before = looks;
         waitFor(() -> looks > before + 1 && service.model.balls == 15, 20);
         assertEquals(15, service.model.balls);
+        service.model.mine = AutoPlayer.MINE_ALL;
         press(R.string.auto);
         waitFor(() -> game.match().potted.size() >= 6, 300);
         assertTrue("potted " + game.match().potted.size(), game.match().potted.size() >= 6);

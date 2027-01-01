@@ -19,6 +19,9 @@ final class AutoPlayer {
 
     enum Step { LOOKING, WAITING, THINKING, AIMING, SHOOTING }
 
+    /** Which balls are ours: worked out from the game, as told by the user, or every ball (no opponent). */
+    static final int MINE_AUTO = 0, MINE_SOLIDS = 1, MINE_STRIPES = 2, MINE_ALL = 3;
+
     static final int SPIN_OFF = 0, SPIN_DIRECT = 1, SPIN_POPUP = 2;
 
     /** Where the game's controls are on screen. */
@@ -28,6 +31,9 @@ final class AutoPlayer {
         /** Other places the power control may be, each {zero, full}; tried when a shot does nothing. */
         List<double[][]> others = new ArrayList<>();
         int spinMode = SPIN_OFF;
+        int mine = MINE_AUTO;
+        /** Whether the power control is known to be right: shown by the user, or it has worked before. */
+        boolean sure;
         /** The spin ball's centre and right edge; in a popup, also what opens and closes it. */
         double[] spinCenter, spinEdge, spinOpen, spinClose;
     }
@@ -57,7 +63,9 @@ final class AutoPlayer {
     /** Slow, normal, fast. */
     private static final double[] PACE = {1.7, 1, 0.45};
     /** Long enough to see the chosen lines before the cue moves. */
-    private static final int SHOW_MS = 200;
+    private static final int[] SHOW_MS = {300, 200, 40};
+    /** Pause between looks, and the time allowed for working out a shot. */
+    private static final int[] LOOK_MS = {220, 120, 30}, BUDGET_MS = {3000, 1800, 800};
     private static final int MAX_AIM_TRIES = 7, MAX_IDLE_SHOTS = 3, MAX_CANCELS = 3, MAX_LOST_AIMS = 4, SETTLE_LOOKS = 60;
     /** In a match, looks that must agree: the turn changes a moment after the balls stop. */
     private static final int MATCH_AGREE = 3, MAX_WAITS = 450;
@@ -65,6 +73,7 @@ final class AutoPlayer {
     private final Port port;
     private final int level;
     private final double pace;
+    private final int speedSetting;
     private final Controls controls;
     private final boolean neverBlack;
     private final Random random;
@@ -80,7 +89,7 @@ final class AutoPlayer {
     private double speed;
     private double spin;
     private boolean spinSet;
-    private int blackLooks;
+    private int blackLooks, emptyLooks;
     private boolean blackSeen;
     private int lessons;
     /** Looks spent waiting for the opponent, and whether they have played since our last shot. */
@@ -105,13 +114,30 @@ final class AutoPlayer {
     private long idleSince;
     /** Whether we are playing although the display says it is not our turn, and whether that proved right. */
     private boolean forced, turnWrong;
-    private static final int STUCK_MS = 12000, BUDGET_MS = 3500;
+    private static final int STUCK_MS = 12000, RIVAL_MS = 8000;
+    /** How much the cue turns per turn of the finger, as measured so far. */
+    private double response = 1, measured = 1;
+    /** The table as it last came to rest, and whether the shot since then was ours. */
+    private Planner.Scene rest;
+    private boolean ourShot;
+    /** Without a display to read: the table we left to the opponent, since when, and how long to wait. */
+    private Planner.Scene left;
+    private long leftSince;
+    private double patience = RIVAL_MS;
+    /** Whether we are playing because the opponent did not. */
+    private boolean impatient;
+    /** How our last shot ended, kept to learn from while the opponent plays. */
+    private Planner.Scene outcome;
+    /** What the last shot should have hit first, and balls that stayed put although hit: likely not balls. */
+    private double[] aimedAt;
+    private final List<double[]> doubted = new ArrayList<>();
 
     AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
             double spin, Random random) {
         this.port = port;
         this.level = level;
         pace = PACE[speed];
+        speedSetting = speed;
         this.controls = controls;
         slingshot = controls.zero == null;
         this.neverBlack = neverBlack;
@@ -150,28 +176,126 @@ final class AutoPlayer {
     /** Two looks in a row that agree mean everything has stopped. */
     private void settle(Planner.Scene last, int looks, int agreed) {
         look(now -> {
+            if (now != null && odd(now) && ++oddLooks < 8) {
+                // Most likely a message over the table: wait until it is gone.
+                later(150, () -> settle(null, looks, 0));
+                return;
+            }
+            // It did not go away, so it is another game after all.
+            restarted = now != null && oddLooks >= 8 && now.balls.size() > rest(now) + 2;
+            if (now != null && !odd(now)) oddLooks = 0;
             if (now != null && now.match && !now.myTurn && !turnWrong && !stuck(now)) {
+                // What goes down meanwhile tells whose balls are whose.
+                if (now.cue != null && last != null && last.cue != null && same(last, now)) rested(now);
                 opponentPlayed = true;
                 port.doing(Step.WAITING);
                 if (++waits > MAX_WAITS) end(End.NO_TURN);
-                else later(400, () -> settle(null, 0, 0));
+                else later(300, () -> settle(now, 0, 0));
                 return;
             }
             if (now != null && now.cue != null && last != null && last.cue != null
                     && (same(last, now) || looks > 12 && nearly(last, now))) {
-                if (now.match && agreed + 1 < MATCH_AGREE) {
-                    later(220, () -> settle(now, looks + 1, agreed + 1));
+                if (now.match && agreed + 1 < MATCH_AGREE && turnMayEnd(now)) {
+                    later(Math.max(100, LOOK_MS[speedSetting]), () -> settle(now, looks + 1, agreed + 1));
                 } else {
                     waits = 0;
-                    resting(now);
+                    if (!rivalsTurn(now)) resting(now);
                 }
             } else if (looks >= SETTLE_LOOKS) {
                 end(now == null ? End.NO_PICTURE : End.NO_CUE_BALL);
             } else {
-                later(220, () -> settle(now, looks + 1, 0));
+                later(LOOK_MS[speedSetting], () -> settle(now, looks + 1, 0));
             }
         });
     }
+
+    /** Balls never become more during a game; only a new one brings them all back. */
+    private boolean odd(Planner.Scene now) {
+        int n = now.balls.size();
+        return n > 15 || rest != null && n > rest.balls.size() && !Planner.racked(now);
+    }
+
+    private int oddLooks;
+    private boolean restarted;
+
+    private int rest(Planner.Scene now) {
+        return rest == null ? now.balls.size() : rest.balls.size();
+    }
+
+    private boolean newGame(Planner.Scene now) {
+        return restarted || Planner.racked(now);
+    }
+
+    /** Whether someone has played: that moves the cue ball and at least one other. */
+    private static boolean played(Planner.Scene a, Planner.Scene b) {
+        if (Math.hypot(a.cue[0] - b.cue[0], a.cue[1] - b.cue[1]) <= 0.25 * b.r) return false;
+        for (double[] p : a.balls) {
+            boolean there = false;
+            for (double[] q : b.balls) there |= Math.hypot(p[0] - q[0], p[1] - q[1]) <= 0.25 * b.r;
+            if (!there) return true;
+        }
+        return false;
+    }
+
+    /** The display changes a moment after the balls stop, so it is given time where it may change. */
+    private boolean turnMayEnd(Planner.Scene now) {
+        return ourShot && (rest == null || now.balls.size() >= rest.balls.size());
+    }
+
+    /** Whether the rules of eight-ball apply, as far as can be told. */
+    private boolean rules(Planner.Scene s) {
+        return controls.mine != MINE_ALL && (s.match || s.stripe != null);
+    }
+
+    /**
+     * For games whose display cannot be read: leaves the table to the opponent after a shot that did not
+     * pot one of ours, until they have played. Returns false when it is our turn.
+     */
+    private boolean rivalsTurn(Planner.Scene now) {
+        if (left == null) return false;
+        if (!played(left, now)) {
+            if (port.now() - leftSince < patience) {
+                port.doing(Step.WAITING);
+                later(200, () -> settle(null, 0, 0));
+                return true;
+            }
+            // Perhaps there is none, or the rules differ.
+            left = null;
+            impatient = true;
+            return false;
+        }
+        patience = RIVAL_MS;
+        opponentPlayed = true;
+        int had = left.balls.size(), theirs = ownGroup == 0 ? 0 : count(left, ownGroup == 1) - count(now, ownGroup == 1);
+        rested(now);
+        boolean again = now.balls.size() < had && (ownGroup == 0 || theirs > 0);
+        left = again ? now : null;
+        leftSince = port.now();
+        if (again) later(200, () -> settle(null, 0, 0));
+        return again;
+    }
+
+    /** Notes the table at rest: on an open table, what went down shows which balls are whose. */
+    private void rested(Planner.Scene now) {
+        Planner.Scene was = rest;
+        boolean ours = ourShot;
+        rest = now;
+        ourShot = false;
+        if (was == null || now.stripe == null || was.stripe == null) return;
+        if (newGame(now)) {
+            ownGroup = 0;
+            doubted.clear();
+            return;
+        }
+        int stripes = count(was, true) - count(now, true), solids = count(was, false) - count(now, false);
+        // After the break the table is still open in most games, but the kind that fell is allowed in all.
+        if ((ownGroup == 0 || groupFromBreak) && stripes >= 0 && solids >= 0 && (stripes == 0) != (solids == 0)) {
+            ownGroup = ours == stripes > 0 ? 2 : 1;
+            groupFromBreak = Planner.racked(was);
+        }
+    }
+
+    private boolean groupFromBreak;
 
     /** An opponent who never moves is no opponent: the display has been misread, so it is worth a try. */
     private boolean stuck(Planner.Scene now) {
@@ -221,16 +345,15 @@ final class AutoPlayer {
                 if (Math.hypot(p[0] - was[0], p[1] - was[1]) < 0.3 * now.r) now.black = i;
             }
         }
-        if (now.balls.isEmpty()) {
-            end(End.CLEARED);
+        if (now.balls.isEmpty() || rules(now) && atBlack && now.black < 0) {
+            // One ball can be missed in a picture or two, so look again before calling it over.
+            if (++emptyLooks >= 4) end(End.CLEARED);
+            else later(250, () -> settle(null, 0, 0));
             return;
         }
-        if (now.match && atBlack && now.black < 0) {
-            end(End.CLEARED);
-            return;
-        }
+        emptyLooks = 0;
         // In a match the black has to go down in the end, but never before its time.
-        if (neverBlack || now.match) {
+        if (neverBlack || rules(now)) {
             // Playing on without knowing which ball is the black could lose the game.
             if (now.black < 0) {
                 if (++blackLooks < 5) {
@@ -246,13 +369,26 @@ final class AutoPlayer {
                 blackLooks = 0;
                 blackSeen = true;
             }
-            if (now.black >= 0 && !now.match && now.balls.size() == 1) {
+            if (now.black >= 0 && !rules(now) && now.balls.size() == 1) {
                 end(End.BLACK_LEFT);
                 return;
             }
         }
         if (before != null) {
-            boolean idle = same(before, now) && !opponentPlayed;
+            // Any real shot moves the cue ball.
+            boolean idle = Math.hypot(before.cue[0] - now.cue[0], before.cue[1] - now.cue[1]) <= 0.25 * now.r && !opponentPlayed;
+            if (impatient && outcome == null && ourShot) {
+                impatient = false;
+                if (idle) {
+                    // It was not our turn after all.
+                    ourShot = false;
+                    left = now;
+                    leftSince = port.now();
+                    later(200, () -> settle(null, 0, 0));
+                    return;
+                }
+                if (mismatch(now, shotAngle) < 1.5 * now.r) patience = Math.max(1200, patience / 2);
+            }
             if (forced) {
                 forced = false;
                 idleTable = null;
@@ -277,7 +413,9 @@ final class AutoPlayer {
                 tried = 0;
                 if (!opponentPlayed) {
                     port.powerWorks(controls.zero, controls.full);
+                    controls.sure |= controls.zero != null;
                     checkDirection(now);
+                    if (ourShot) doubt(now);
                 }
             } else if (tried < controls.others.size()) {
                 // Nothing moved: the power control is probably somewhere else.
@@ -292,19 +430,36 @@ final class AutoPlayer {
                 return;
             }
         }
-        if (now.match) chooseTargets(now);
+        if (rules(now) && !now.match && before != null && idleShots == 0 && !opponentPlayed && ourShot) {
+            int had = rest == null ? before.balls.size() : rest.balls.size(), group = ownGroup;
+            int ours = group == 0 || rest == null ? had - now.balls.size() : count(rest, group == 2) - count(now, group == 2);
+            rested(now);
+            if (ours <= 0) {
+                outcome = now;
+                left = now;
+                leftSince = port.now();
+                port.doing(Step.WAITING);
+                later(200, () -> settle(null, 0, 0));
+                return;
+            }
+        } else {
+            rested(now);
+        }
+        chooseTargets(now);
         // What the opponent moved says nothing about our own shot.
-        Planner.Scene last = opponentPlayed ? null : before;
+        Planner.Scene last = opponentPlayed && outcome == null ? null : before, ended = outcome == null ? now : outcome;
+        boolean moved = idleShots == 0;
+        outcome = null;
         opponentPlayed = false;
         before = now;
-        now.neverBlack = neverBlack && !now.match;
+        now.neverBlack = neverBlack && !rules(now);
         now.spin = spin;
         if (speed > 0) now.maxSpeed = speed;
         long began = port.now();
         port.doing(Step.THINKING);
         port.compute(() -> {
-            if (last != null && idleShots == 0) {
-                double[] seen = Planner.learn(last, shotAngle, shotPower, shot.spinX, shot.spinY, now);
+            if (last != null && moved && shot != null) {
+                double[] seen = Planner.learn(last, shotAngle, shotPower, shot.spinX, shot.spinY, ended);
                 if (seen != null) {
                     // Average over the shots so far, so one odd shot cannot spoil what was learned.
                     double weight = Math.max(0.12, 1.0 / (++lessons + 1));
@@ -312,7 +467,7 @@ final class AutoPlayer {
                     now.spin += Math.min(0.25, weight) * (seen[1] - now.spin);
                 }
             }
-            Planner.Shot best = Planner.best(now, level, BUDGET_MS);
+            Planner.Shot best = Planner.best(now, level, BUDGET_MS[speedSetting]);
             played = withError(now, best);
             return best;
         }, next -> {
@@ -327,9 +482,9 @@ final class AutoPlayer {
             double angle = played[0], power = played[1];
             // Time spent working the shot out counts as thinking, so the rhythm stays even.
             double wait = THINK[level] * pace * (0.75 + 0.5 * random.nextDouble()) - (port.now() - began);
-            later(Math.max(SHOW_MS, wait), () -> {
+            later(Math.max(SHOW_MS[speedSetting], wait), () -> {
                 port.doing(Step.AIMING);
-                spin(now, () -> aim(now, angle, power, 0, 0, 1, Double.NaN));
+                spin(now, () -> aim(now, angle, power, 0, 0, response, Double.NaN));
             });
         });
     }
@@ -367,21 +522,44 @@ final class AutoPlayer {
     /** Sets which balls are ours to hit. */
     private void chooseTargets(Planner.Scene now) {
         int all = now.balls.size();
+        boolean rules = rules(now);
+        atBlack = false;
+        if (!rules && doubted.isEmpty()) return;
         // More balls than before: a new game.
-        if (all == 15 || before != null && all > before.balls.size() + 2) ownGroup = 0;
-        if (ownGroup == 0 && now.group != 0) {
+        if (newGame(now)) ownGroup = 0;
+        if (now.group != 0) {
             ownGroup = now.group;
-        } else if (ownGroup == 0 && before != null && before.match && !opponentPlayed && before.balls.size() < 15) {
-            // Still our turn after balls of one kind went down on an open table: that kind is ours.
-            int stripes = count(before, true) - count(now, true), solids = count(before, false) - count(now, false);
-            if (stripes > 0 && solids == 0) ownGroup = 2;
-            if (solids > 0 && stripes == 0) ownGroup = 1;
+            groupFromBreak = false;
         }
+        int group = !rules ? 0 : controls.mine == MINE_AUTO ? ownGroup : controls.mine;
         now.target = new boolean[all];
-        atBlack = true;
+        int ours = 0, sure = 0;
         for (int i = 0; i < all; i++) {
-            now.target[i] = i != now.black && (ownGroup == 0 || now.stripe[i] == (ownGroup == 2));
-            atBlack &= !now.target[i];
+            now.target[i] = i != now.black && (group == 0 || now.stripe[i] == (group == 2));
+            if (!now.target[i]) continue;
+            ours++;
+            if (!isDoubted(now, i)) sure++;
+        }
+        atBlack = rules && ours == 0;
+        if (sure == 0) doubted.clear();
+        else for (int i = 0; i < all; i++) now.target[i] &= !isDoubted(now, i);
+        if (!rules && now.target != null && doubted.isEmpty()) now.target = null;
+    }
+
+    private boolean isDoubted(Planner.Scene s, int ball) {
+        double[] b = s.balls.get(ball);
+        for (double[] d : doubted) if (Math.hypot(b[0] - d[0], b[1] - d[1]) < 0.2 * s.r) return true;
+        return false;
+    }
+
+    /** A ball that was hit has to move. One that did not may be a mark on the cloth: others come first. */
+    private void doubt(Planner.Scene now) {
+        if (aimedAt == null || !aimSeen || Math.hypot(now.cue[0] - before.cue[0], now.cue[1] - before.cue[1]) < 2 * now.r) return;
+        for (double[] b : now.balls) {
+            if (Math.hypot(b[0] - aimedAt[0], b[1] - aimedAt[1]) < 0.12 * now.r) {
+                doubted.add(b);
+                return;
+            }
         }
     }
 
@@ -462,6 +640,14 @@ final class AutoPlayer {
             shoot(at, power);
             return;
         }
+        // Where it points now may do just as well, which saves another touch.
+        if (seen && AIM_ERROR[level] == 0 && Math.abs(off) < Math.toRadians(0.3)
+                && Planner.pots(s, at, power, shot.spinX, shot.spinY)) {
+            lostAims = 0;
+            aimSeen = true;
+            shoot(at, power);
+            return;
+        }
         if (!seen && tries >= 2) {
             // This game's cue is not recognisable: trust the drag, which ended on the target line.
             aimSeen = false;
@@ -470,12 +656,17 @@ final class AutoPlayer {
         }
         if (tries >= MAX_AIM_TRIES) {
             boolean close = Math.abs(off) < Math.toRadians(1);
+            response = measured = 1;
             if (!close && ++lostAims >= MAX_LOST_AIMS) {
                 end(End.CANNOT_AIM);
                 return;
             }
             aimSeen = close;
-            if (close) {
+            if (close && Planner.reaches(s, at, power) < 0) {
+                // That would hit nothing at all: start over instead.
+                before = null;
+                settle(null, 0, 0);
+            } else if (close) {
                 shoot(at, power);
             } else {
                 // What is read does not follow the drags, so it is not the cue: trust a drag to the line.
@@ -486,21 +677,30 @@ final class AutoPlayer {
         // Only a large turn tells the response reliably; small ones drown in measuring error.
         if (seen && !Double.isNaN(previous) && Math.abs(sent) > 0.03) {
             gain = Math.max(0.15, Math.min(4, turn(at - previous) / sent));
+            // Kept for the next shots only if the turn was large enough to measure it well.
+            if (Math.abs(sent) > 0.15 && Math.abs(sent) < 2.5) measured = gain;
         }
         double by = Math.max(-Math.PI, Math.min(Math.PI, off / gain));
         double used = gain;
         // Small corrections are quicker, so the cue seems to glide to a stop.
         double size = 0.35 + 0.65 * Math.min(1, Math.abs(by));
-        touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(110, () -> look(next -> {
+        touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(speedSetting == 2 ? 40 : 110, () -> look(next -> {
             if (next == null) {
                 end(End.NO_PICTURE);
                 return;
             }
             if (next.cue != null && Math.hypot(next.cue[0] - s.cue[0], next.cue[1] - s.cue[1]) > 2 * s.r) {
+                before = null;
+                if (controls.sure) {
+                    // The opponent was still playing.
+                    opponentPlayed = true;
+                    ourShot = false;
+                    later(200, () -> settle(null, 0, 0));
+                    return;
+                }
                 // That turned out to be a shot, so this game has no separate power control.
                 slingshot = true;
                 controls.zero = controls.full = null;
-                before = null;
                 later(500, () -> settle(null, 0, 0));
                 return;
             }
@@ -537,6 +737,10 @@ final class AutoPlayer {
         port.doing(Step.SHOOTING);
         shotAngle = angle;
         shotPower = power;
+        response = aimSeen ? measured : 1;
+        ourShot = true;
+        int hit = Planner.reaches(before, angle, power);
+        aimedAt = hit < 0 ? null : before.balls.get(hit);
         double[] zero = controls.zero, full = controls.full;
         if (zero == null) {
             // Away from the shot, as far as the screen around the table allows.
@@ -549,6 +753,6 @@ final class AutoPlayer {
             double k = power * i / (pull.length - 1);
             pull[i] = new double[] {zero[0] + (full[0] - zero[0]) * k, zero[1] + (full[1] - zero[1]) * k};
         }
-        touch(pull, (int) Math.max(150, DRAG[level] * pace), () -> later(500, () -> settle(null, 0, 0)));
+        touch(pull, (int) Math.max(150, DRAG[level] * pace), () -> later(speedSetting == 2 ? 300 : 500, () -> settle(null, 0, 0)));
     }
 }
