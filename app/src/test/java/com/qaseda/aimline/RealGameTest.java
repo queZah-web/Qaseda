@@ -37,13 +37,15 @@ import java.util.function.Supplier;
 public class RealGameTest {
     private static final int W = 2000, H = 900;
 
-    private static final class Phone implements AutoPlayer.Port {
+    private static class Phone implements AutoPlayer.Port {
         final RealGame game = new RealGame(RuntimeEnvironment.getApplication());
         final View v = game.view();
         final Bitmap shot = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         final Model model = new Model();
         final ArrayDeque<Runnable> queue = new ArrayDeque<>();
         final String name;
+        /** The phone is held upright, showing the game lying on its side. */
+        boolean upright;
         long clock;
         int shots, aimed, aiming, looks;
         double worst;
@@ -124,7 +126,7 @@ public class RealGameTest {
         @Override public void look(Consumer<Planner.Scene> then) {
             queue.add(() -> {
                 run(130);
-                Planner.Scene s = model.see(pixels(), W, H);
+                Planner.Scene s = upright ? model.see(Layout.turned(pixels(), W, H), H, W) : model.see(pixels(), W, H);
                 looks++;
                 double truth = game.angle();
                 if (!Double.isNaN(truth)) {
@@ -193,7 +195,10 @@ public class RealGameTest {
 
         void play() throws Exception {
             run(3000);
-            List<double[][]> places = model.prepare(pixels(), W, H);
+            List<double[][]> places = upright ? model.prepare(Layout.turned(pixels(), W, H), H, W) : model.prepare(pixels(), W, H);
+            if (upright) {
+                places.replaceAll(p -> p == Model.PULL ? p : new double[][] {Model.flip(p[0]), Model.flip(p[1])});
+            }
             assertFalse("no table or power control", places.isEmpty());
             AutoPlayer.Controls c = new AutoPlayer.Controls();
             c.zero = places.get(0)[0];
@@ -201,7 +206,7 @@ public class RealGameTest {
             c.others.addAll(places.subList(1, places.size()));
             new AutoPlayer(this, AutoPlayer.PERFECT, 2, c, false, 0, new Random(1)).start();
             while (end == null && !game.over() && shots < 60 && !queue.isEmpty()) queue.poll().run();
-            Bitmap b = Report.draw(pixels(), W, H, model, name);
+            Bitmap b = upright ? Report.draw(Layout.turned(pixels(), W, H), H, W, model, name) : Report.draw(pixels(), W, H, model, name);
             new File("build").mkdirs();
             try (FileOutputStream f = new FileOutputStream("build/preview-real-" + name + ".png")) {
                 b.compress(Bitmap.CompressFormat.PNG, 100, f);
@@ -213,6 +218,7 @@ public class RealGameTest {
 
     private static void clear(int guide, String name) throws Exception {
         Phone p = new Phone(name);
+        p.upright = name.equals("upright");
         p.game.start(true, guide);
         p.play();
         assertTrue("ended " + p.end, p.game.over());
@@ -226,6 +232,10 @@ public class RealGameTest {
 
     @Test public void clearsATableWithNoLinesAtAll() throws Exception {
         clear(2, "none");
+    }
+
+    @Test public void clearsAnUprightTable() throws Exception {
+        clear(0, "upright");
     }
 
     @Test public void playsAMatch() throws Exception {

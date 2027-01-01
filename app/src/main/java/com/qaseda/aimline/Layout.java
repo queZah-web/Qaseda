@@ -34,7 +34,22 @@ final class Layout {
     /** Returns null if no table is recognisable. */
     static Layout find(int[] px, int w, int h) {
         Layout l = new Layout(px, w, h);
-        return l.findCloth() ? l : null;
+        if (l.findCloth()) return l;
+        // A table standing upright, as in many games held like a book.
+        Layout t = new Layout(turned(px, w, h), h, w);
+        if (!t.findCloth()) return null;
+        l.left = t.top;
+        l.top = t.left;
+        l.right = t.bottom;
+        l.bottom = t.right;
+        return l;
+    }
+
+    /** The picture with x and y exchanged. */
+    static int[] turned(int[] px, int w, int h) {
+        int[] out = new int[px.length];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) out[x * h + y] = px[y * w + x];
+        return out;
     }
 
     /** Reads only the players' display, for a cloth whose place is already known. */
@@ -44,7 +59,7 @@ final class Layout {
         l.top = top;
         l.right = right;
         l.bottom = bottom;
-        l.readPlayers();
+        if (right - left > bottom - top) l.readPlayers();
         return l;
     }
 

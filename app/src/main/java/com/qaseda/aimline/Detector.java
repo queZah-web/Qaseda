@@ -65,11 +65,19 @@ final class Detector {
     private void find(double guess) {
         cloth = commonColor(px, w, left, top, left + cw, top + ch);
         float[] depth = depthMap(cloth);
+        int[] deep = new int[1024];
+        int deepest = 0;
+        for (int i = 0; i < depth.length; i++) {
+            if (depth[i] < 0.65 * guess) continue;
+            if (deepest == deep.length) deep = java.util.Arrays.copyOf(deep, 2 * deepest);
+            deep[deepest++] = i;
+        }
         // Ball centres are the deepest points; take them deepest first.
         double min = 0.65 * guess, max = 1.6 * guess;
         while (balls.size() < 24) {
             int best = -1;
-            for (int i = 0; i < depth.length; i++) {
+            for (int k = 0; k < deepest; k++) {
+                int i = deep[k];
                 if (depth[i] >= min && (best < 0 || depth[i] > depth[best])) best = i;
             }
             if (best < 0) break;
@@ -123,8 +131,10 @@ final class Detector {
     }
 
     private boolean nearPocket(double x, double y, double r) {
-        double py = Math.min(y, ch - y);
-        return Math.hypot(Math.min(x, cw - x), py) < 1.8 * r || Math.hypot(x - cw / 2.0, py) < 1.5 * r;
+        double px = Math.min(x, cw - x), py = Math.min(y, ch - y);
+        // The middle pockets are on the long sides.
+        double middle = cw > ch ? Math.hypot(x - cw / 2.0, py) : Math.hypot(px, y - ch / 2.0);
+        return Math.hypot(px, py) < 1.8 * r || middle < 1.5 * r;
     }
 
     /** Moves a ball's centre to the middle of its own pixels, which is finer than the depth map. */
@@ -184,38 +194,48 @@ final class Detector {
         return (c >> 20 & 15) << 8 | (c >> 12 & 15) << 4 | (c >> 4 & 15);
     }
 
-    /** Distance from every cloth pixel to the nearest bare cloth. */
+    /** Distance from every pixel that is not cloth to the nearest bare cloth; bare outside the cloth too. */
     private float[] depthMap(int cloth) {
         float[] d = new float[cw * ch];
+        // Neighbouring pixels are mostly the same shade, so the last answer often holds.
+        int last = ~px[top * w + left];
+        boolean bare = false;
         for (int y = 0; y < ch; y++) {
-            for (int x = 0; x < cw; x++) {
-                d[y * cw + x] = likeCloth(at(left + x, top + y), cloth) ? 0 : 1e6f;
+            for (int x = 0, i = y * cw, p = (top + y) * w + left; x < cw; x++, i++, p++) {
+                int c = px[p];
+                if (c != last) {
+                    last = c;
+                    bare = likeCloth(c, cloth);
+                }
+                if (!bare) d[i] = 1e6f;
             }
         }
         float s = 1.4142f;
         for (int y = 0; y < ch; y++) {
-            for (int x = 0; x < cw; x++) {
-                near(d, x, y, -1, 0, 1);
-                near(d, x, y, 0, -1, 1);
-                near(d, x, y, -1, -1, s);
-                near(d, x, y, 1, -1, s);
+            for (int x = 0, i = y * cw; x < cw; x++, i++) {
+                float v = d[i];
+                if (v == 0) continue;
+                if (x == 0 || y == 0 || x == cw - 1) v = Math.min(v, 1);
+                else {
+                    v = Math.min(v, Math.min(d[i - 1], d[i - cw]) + 1);
+                    v = Math.min(v, Math.min(d[i - cw - 1], d[i - cw + 1]) + s);
+                }
+                d[i] = v;
             }
         }
         for (int y = ch - 1; y >= 0; y--) {
-            for (int x = cw - 1; x >= 0; x--) {
-                near(d, x, y, 1, 0, 1);
-                near(d, x, y, 0, 1, 1);
-                near(d, x, y, 1, 1, s);
-                near(d, x, y, -1, 1, s);
+            for (int x = cw - 1, i = y * cw + x; x >= 0; x--, i--) {
+                float v = d[i];
+                if (v == 0) continue;
+                if (x == 0 || y == ch - 1 || x == cw - 1) v = Math.min(v, 1);
+                else {
+                    v = Math.min(v, Math.min(d[i + 1], d[i + cw]) + 1);
+                    v = Math.min(v, Math.min(d[i + cw + 1], d[i + cw - 1]) + s);
+                }
+                d[i] = v;
             }
         }
         return d;
-    }
-
-    private void near(float[] d, int x, int y, int ox, int oy, float cost) {
-        int nx = x + ox, ny = y + oy;
-        float from = nx < 0 || ny < 0 || nx >= cw || ny >= ch ? 0 : d[ny * cw + nx];
-        d[y * cw + x] = Math.min(d[y * cw + x], from + cost);
     }
 
     private void paint(Ball b) {

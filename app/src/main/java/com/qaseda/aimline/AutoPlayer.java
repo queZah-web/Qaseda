@@ -23,7 +23,7 @@ final class AutoPlayer {
 
     /** Where the game's controls are on screen. */
     static final class Controls {
-        /** Where the power drag begins, and where it means full power. */
+        /** Where the power drag begins, and where it means full power; null to pull back from the cue ball. */
         double[] zero, full;
         /** Other places the power control may be, each {zero, full}; tried when a shot does nothing. */
         List<double[][]> others = new ArrayList<>();
@@ -45,7 +45,7 @@ final class AutoPlayer {
         void learned(double maxSpeed, double spin);
         long now();
         void doing(Step step);
-        /** A drag between these two places did shoot. */
+        /** A drag between these two places did shoot; null for pulling back from the cue ball. */
         void powerWorks(double[] zero, double[] full);
         void ended(End why);
     }
@@ -98,6 +98,14 @@ final class AutoPlayer {
     private boolean aimSeen;
     /** Power places tried since a shot last worked. */
     private int tried;
+    /** Whether a touch on the table shoots as it lifts, away from where the finger pulled. */
+    private boolean slingshot;
+    /** While the display says it is the opponent's turn: the table as first seen, and when. */
+    private Planner.Scene idleTable;
+    private long idleSince;
+    /** Whether we are playing although the display says it is not our turn, and whether that proved right. */
+    private boolean forced, turnWrong;
+    private static final int STUCK_MS = 12000, BUDGET_MS = 3500;
 
     AutoPlayer(Port port, int level, int speed, Controls controls, boolean neverBlack,
             double spin, Random random) {
@@ -105,6 +113,7 @@ final class AutoPlayer {
         this.level = level;
         pace = PACE[speed];
         this.controls = controls;
+        slingshot = controls.zero == null;
         this.neverBlack = neverBlack;
         this.spin = controls.spinMode == SPIN_OFF ? 0 : spin;
         this.random = random;
@@ -141,7 +150,7 @@ final class AutoPlayer {
     /** Two looks in a row that agree mean everything has stopped. */
     private void settle(Planner.Scene last, int looks, int agreed) {
         look(now -> {
-            if (now != null && now.match && !now.myTurn) {
+            if (now != null && now.match && !now.myTurn && !turnWrong && !stuck(now)) {
                 opponentPlayed = true;
                 port.doing(Step.WAITING);
                 if (++waits > MAX_WAITS) end(End.NO_TURN);
@@ -162,6 +171,18 @@ final class AutoPlayer {
                 later(220, () -> settle(now, looks + 1, 0));
             }
         });
+    }
+
+    /** An opponent who never moves is no opponent: the display has been misread, so it is worth a try. */
+    private boolean stuck(Planner.Scene now) {
+        if (forced) return true;
+        if (now.cue == null) return false;
+        if (idleTable == null || !same(idleTable, now)) {
+            idleTable = now;
+            idleSince = port.now();
+        }
+        forced = port.now() - idleSince > STUCK_MS;
+        return forced;
     }
 
     private static boolean same(Planner.Scene a, Planner.Scene b) {
@@ -232,6 +253,17 @@ final class AutoPlayer {
         }
         if (before != null) {
             boolean idle = same(before, now) && !opponentPlayed;
+            if (forced) {
+                forced = false;
+                idleTable = null;
+                if (!idle && mismatch(now, shotAngle) < 1.5 * now.r) turnWrong = true;
+                if (idle) {
+                    // It really was not our turn.
+                    before = null;
+                    later(400, () -> settle(null, 0, 0));
+                    return;
+                }
+            }
             if (idle && !rechecked) {
                 // It may be an opponent's turn that could not be recognised: give them time.
                 rechecked = true;
@@ -280,7 +312,7 @@ final class AutoPlayer {
                     now.spin += Math.min(0.25, weight) * (seen[1] - now.spin);
                 }
             }
-            Planner.Shot best = Planner.best(now, level);
+            Planner.Shot best = Planner.best(now, level, BUDGET_MS);
             played = withError(now, best);
             return best;
         }, next -> {
@@ -417,6 +449,10 @@ final class AutoPlayer {
      */
     private void aim(Planner.Scene s, double angle, double power, int tries,
             double sent, double gain, double previous) {
+        if (slingshot) {
+            shoot(angle, power);
+            return;
+        }
         boolean seen = s.aim != null;
         double at = seen ? Math.atan2(s.aim[1], s.aim[0]) : angle - 0.3;
         double off = turn(angle - at);
@@ -460,6 +496,14 @@ final class AutoPlayer {
                 end(End.NO_PICTURE);
                 return;
             }
+            if (next.cue != null && Math.hypot(next.cue[0] - s.cue[0], next.cue[1] - s.cue[1]) > 2 * s.r) {
+                // That turned out to be a shot, so this game has no separate power control.
+                slingshot = true;
+                controls.zero = controls.full = null;
+                before = null;
+                later(500, () -> settle(null, 0, 0));
+                return;
+            }
             // Positions are kept from the resting picture; only the cue has changed.
             s.aim = next.aim;
             aim(s, angle, power, tries + 1, by, used, seen ? at : Double.NaN);
@@ -493,11 +537,17 @@ final class AutoPlayer {
         port.doing(Step.SHOOTING);
         shotAngle = angle;
         shotPower = power;
+        double[] zero = controls.zero, full = controls.full;
+        if (zero == null) {
+            // Away from the shot, as far as the screen around the table allows.
+            double length = Math.min(0.3 * (before.right - before.left), reach(before, angle + Math.PI) + 2 * before.r);
+            zero = before.cue;
+            full = new double[] {zero[0] - length * Math.cos(angle), zero[1] - length * Math.sin(angle)};
+        }
         double[][] pull = new double[9][];
         for (int i = 0; i < pull.length; i++) {
             double k = power * i / (pull.length - 1);
-            pull[i] = new double[] {controls.zero[0] + (controls.full[0] - controls.zero[0]) * k,
-                    controls.zero[1] + (controls.full[1] - controls.zero[1]) * k};
+            pull[i] = new double[] {zero[0] + (full[0] - zero[0]) * k, zero[1] + (full[1] - zero[1]) * k};
         }
         touch(pull, (int) Math.max(150, DRAG[level] * pace), () -> later(500, () -> settle(null, 0, 0)));
     }

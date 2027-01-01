@@ -30,6 +30,10 @@ final class LinesView extends View {
     private List<Sim.Track> tracks = Collections.emptyList();
     private boolean running, dirty, closed;
     private long lastFrame;
+    /** Rings around the balls that were found: {x, y, kind}, and their radius. Null for none. */
+    private double[][] found;
+    private float ring;
+    static final int BALL = 0, WHITE = 1, BLACK = 2, STRIPE = 3;
 
     LinesView(Context c, Model target) {
         super(c);
@@ -46,6 +50,12 @@ final class LinesView extends View {
         if (running || closed || getWidth() == 0) return;
         running = true;
         postOnAnimation(this::step);
+    }
+
+    void mark(double[][] balls, double radius) {
+        found = balls;
+        ring = (float) radius * 1.25f;
+        invalidate();
     }
 
     void fadeIn() {
@@ -102,12 +112,22 @@ final class LinesView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         int w = getWidth(), h = getHeight();
-        float r = shown.radius(w);
+        float r = shown.radius(w, h);
         paint.setStyle(Paint.Style.STROKE);
         if (shown.table && !shown.locked) {
             paint.setColor(0x99FF6BD6);
             paint.setStrokeWidth(dp);
             canvas.drawRect(shown.left() * w, shown.top() * h, shown.right() * w, shown.bottom() * h, paint);
+        }
+        if (found != null) {
+            path.rewind();
+            for (double[] b : found) {
+                int color = b[2] == WHITE ? 0xFFFFFFFF : b[2] == BLACK ? 0xFFFF3B3B : b[2] == STRIPE ? 0xFF41D9FF : 0xFFFFE04A;
+                path.rewind();
+                path.addCircle((float) b[0], (float) b[1], ring, Path.Direction.CW);
+                stroke(canvas, path, 0xAA000000, 4 * dp);
+                stroke(canvas, path, color, 2 * dp);
+            }
         }
         // Cue ball last, so its path stays on top.
         for (int i = tracks.size() - 1; i >= 0; i--) draw(canvas, tracks.get(i), r);

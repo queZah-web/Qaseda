@@ -44,7 +44,7 @@ public class OverlayTest {
         ShadowSettings.setCanDrawOverlays(true);
     }
 
-    private static List<View> windows(OverlayService s) {
+    static List<View> windows(OverlayService s) {
         return ((ShadowWindowManagerImpl) Shadow.extract(s.getSystemService(WindowManager.class))).getViews();
     }
 

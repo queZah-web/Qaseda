@@ -2,12 +2,21 @@ package com.qaseda.aimline;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.annotation.TargetApi;
+import android.graphics.Bitmap;
 import android.graphics.Path;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** Performs the auto player's drags. It asks for no access to what other apps show. */
+/** Performs the auto player's drags, and takes the pictures of the screen it plays by. */
 public class GestureService extends AccessibilityService {
     private static final int HOLD_MS = 120;
     static GestureService instance;
@@ -15,11 +24,13 @@ public class GestureService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         instance = this;
+        refused = false;
     }
 
     @Override
     public void onDestroy() {
         instance = null;
+        worker.shutdown();
         super.onDestroy();
     }
 
@@ -63,6 +74,84 @@ public class GestureService extends AccessibilityService {
     private static float at(double v) {
         return (float) Math.max(0, v);
     }
+
+    /** Whether pictures can be taken here: that needs no consent dialog, which some phones suppress. */
+    static boolean canLook() {
+        return Build.VERSION.SDK_INT >= 30 && instance != null && !refused;
+    }
+
+    private static boolean refused;
+
+    /** Gives up on this way of looking until the service is started again. */
+    static void cannotLook() {
+        refused = true;
+    }
+
+    interface Picture {
+        /** Null if none could be taken. */
+        void taken(int[] px, int w, int h);
+    }
+
+    /** Takes a picture; the answer comes on the main thread, always exactly once. */
+    @TargetApi(30)
+    void look(Picture then) {
+        look(then, 0);
+    }
+
+    @TargetApi(30)
+    private void look(Picture then, int tries) {
+        Handler main = new Handler(Looper.getMainLooper());
+        boolean[] answered = {false};
+        Picture once = (px, w, h) -> main.post(() -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            then.taken(px, w, h);
+        });
+        main.postDelayed(() -> once.taken(null, 0, 0), 4000);
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, worker, new TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(ScreenshotResult result) {
+                    int[] px = null;
+                    int w = 0, h = 0;
+                    try (HardwareBuffer buffer = result.getHardwareBuffer()) {
+                        Bitmap hard = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                        Bitmap soft = hard == null ? null : hard.copy(Bitmap.Config.ARGB_8888, false);
+                        if (soft != null) {
+                            w = soft.getWidth();
+                            h = soft.getHeight();
+                            px = new int[w * h];
+                            soft.getPixels(px, 0, w, 0, 0, w, h);
+                            soft.recycle();
+                        }
+                    } catch (RuntimeException | OutOfMemoryError e) {
+                        px = null;
+                    }
+                    once.taken(px, w, h);
+                }
+
+                @Override
+                public void onFailure(int error) {
+                    // Android allows only a few a second (one a second on Android 11).
+                    if (error == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && tries < 8) {
+                        main.postDelayed(() -> {
+                            if (answered[0]) return;
+                            answered[0] = true;
+                            look(then, tries + 1);
+                        }, 180);
+                    } else {
+                        once.taken(null, 0, 0);
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            // Not granted, such as right after an update: the other way of looking is used instead.
+            refused = true;
+            once.taken(null, 0, 0);
+        }
+    }
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     private void send(GestureDescription.StrokeDescription stroke, Consumer<Boolean> done) {
         boolean sent = dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),

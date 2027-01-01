@@ -45,11 +45,12 @@ final class Report {
         for (int i = Model.POWER_ZERO; i <= marks; i++) c.drawCircle(m.x[i] * w, m.y[i] * h, h / 50f, p);
         p.setStyle(Paint.Style.FILL);
         p.setTextSize(h / 30f);
-        String text = message + " | " + w + "x" + h + " balls " + d.balls.size() + " cue " + d.cueFound + " aim " + (d.aim != null)
+        String text = message.replace('\n', ' ') + " | " + w + "x" + h + " balls " + d.balls.size() + " cue " + d.cueFound + " aim " + (d.aim != null)
                 + " turn " + l.turn + " group " + l.group + " taught " + m.taught + " fitted " + m.fitted + " spin " + m.spinMode;
         p.setColor(0xFF000000);
         c.drawRect(0, h - h / 20f, w, h, p);
         p.setColor(0xFFFFFFFF);
+        p.setTextSize(Math.min(p.getTextSize(), p.getTextSize() * (w - h / 25f) / p.measureText(text)));
         c.drawText(text, h / 50f, h - h / 60f, p);
         return out;
     }

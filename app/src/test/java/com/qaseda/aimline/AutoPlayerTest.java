@@ -297,6 +297,35 @@ public class AutoPlayerTest {
         assertTrue("shots " + g.shots, g.shots < 24);
     }
 
+    /** No power control: pulling back from the cue ball and letting go shoots, as any touch does. */
+    private static final class Slingshot extends Game {
+        int taps;
+
+        Slingshot(long seed) {
+            super(seed);
+            hideCue = true;
+            spinMode = AutoPlayer.SPIN_OFF;
+        }
+
+        @Override public void drag(double[][] p, int ms, Consumer<Boolean> then) {
+            clock += ms;
+            double[] b = p[p.length - 1];
+            if (p[0][0] != ZERO[0]) {
+                aim = Math.atan2(s.cue[1] - b[1], s.cue[0] - b[0]);
+                hit(Math.min(1, Math.hypot(b[0] - s.cue[0], b[1] - s.cue[1]) / (0.3 * (s.right - s.left))));
+            }
+            queue.add(() -> then.accept(true));
+        }
+    }
+
+    @Test public void worksOutGamesThatShootByPullingBack() {
+        Slingshot g = new Slingshot(5);
+        g.play(AutoPlayer.PERFECT, 2);
+        assertEquals(AutoPlayer.End.BLACK_LEFT, g.end);
+        assertNull(g.working);
+        assertTrue("shots " + g.shots, g.shots < 40);
+    }
+
     @Test public void goesOnAfterABriefInterruption() {
         Game g = new Game(13);
         g.cancel = 2;

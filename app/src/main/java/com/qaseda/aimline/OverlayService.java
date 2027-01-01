@@ -76,6 +76,13 @@ public class OverlayService extends Service {
     private int[] lastPicture;
     private int lastW, lastH;
     private String lastMessage = "";
+    /** Whether the balls are being found and marked all the time. */
+    private boolean live;
+    /** The screen with our marks on it, thinly sampled; looked at anew only once it changes. */
+    private int[] liveSample;
+    private TextView liveItem;
+    /** What the auto player has met so far, told when it stops. */
+    private String seen = "";
     private final DisplayManager.DisplayListener rotation = new DisplayManager.DisplayListener() {
         @Override
         public void onDisplayAdded(int id) {
@@ -280,7 +287,8 @@ public class OverlayService extends Service {
     /** Takes one picture of the bare game, or asks for permission and then starts over with retry. */
     private void picture(Runnable retry, Consumer<int[]> then) {
         if (lines == null || scanning || auto != null || teach != null) return;
-        if (screen == null) {
+        stopLive();
+        if (!canLook()) {
             afterConsent = retry;
             askForScreen();
             return;
@@ -297,6 +305,48 @@ public class OverlayService extends Service {
     private void grab(Consumer<int[]> then) {
         fitScreen();
         int gw = w, gh = h;
+        if (GestureService.canLook()) {
+            GestureService.instance.look((px, pw, ph) -> {
+                if (lines == null) return;
+                fitScreen();
+                // Some phones picture the screen finer or coarser than apps see it.
+                if (px != null && (pw != w || ph != h) && Math.abs((double) pw / ph * h / w - 1) < 0.02) {
+                    px = scaled(px, pw, ph, w, h);
+                    pw = w;
+                    ph = h;
+                }
+                if (px == null || pw != w || ph != h || blank(px)) px = null;
+                else {
+                    lastPicture = px;
+                    lastW = pw;
+                    lastH = ph;
+                }
+                if (px == null && screen != null) grabShared(w, h, then);
+                else then.accept(px);
+            });
+            return;
+        }
+        grabShared(gw, gh, then);
+    }
+
+    private static int[] scaled(int[] px, int pw, int ph, int w, int h) {
+        int[] out = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) out[y * w + x] = px[y * ph / h * pw + x * pw / w];
+        return out;
+    }
+
+    /** Some games forbid pictures; they come out all black. */
+    private static boolean blank(int[] px) {
+        for (int i = 0; i < px.length; i += 997) if ((px[i] & 0xFFFFFF) != 0) return false;
+        return true;
+    }
+
+    private boolean canLook() {
+        return GestureService.canLook() || screen != null;
+    }
+
+    /** Through screen sharing, for phones where the accessibility service cannot take pictures. */
+    private void grabShared(int gw, int gh, Consumer<int[]> then) {
         if (screen == null) {
             then.accept(null);
             return;
@@ -311,6 +361,113 @@ public class OverlayService extends Service {
             }
             then.accept(px);
         });
+    }
+
+    private void stopLive() {
+        live = false;
+        liveSample = null;
+        main.removeCallbacks(liveTick);
+        if (lines != null) lines.mark(null, 0);
+    }
+
+    private void startLive() {
+        if (live) {
+            stopLive();
+            return;
+        }
+        picture(() -> {
+            if (!live) startLive();
+        }, px -> {
+            live = px != null;
+            if (!live) {
+                refresh();
+                message(getString(R.string.auto_no_picture));
+            } else {
+                showFound(px);
+            }
+        });
+    }
+
+    private final Runnable liveTick = this::lookAgain;
+
+    /** Looks with the marks still on. Only if something has moved are they taken off for a clean look. */
+    private void lookAgain() {
+        if (!live || lines == null) return;
+        grab(px -> {
+            if (!live || lines == null) return;
+            if (px == null) {
+                main.postDelayed(liveTick, 1000);
+                return;
+            }
+            int[] now = sample(px);
+            boolean moved = liveSample != null && differs(liveSample, now);
+            if (liveSample == null) liveSample = now;
+            if (!moved) {
+                main.postDelayed(liveTick, 500);
+                return;
+            }
+            lines.setVisibility(View.GONE);
+            pad.setVisibility(View.GONE);
+            main.postDelayed(() -> {
+                if (live) grab(this::showFound);
+            }, 200);
+        });
+    }
+
+    /** Marks every ball in this picture and draws where the present aim would send them. */
+    private void showFound(int[] px) {
+        if (!live || lines == null) return;
+        liveSample = null;
+        if (px == null) {
+            main.postDelayed(liveTick, 1000);
+            return;
+        }
+        int gw = w, gh = h;
+        worker.execute(() -> {
+            Layout l = Layout.find(px, gw, gh);
+            main.post(() -> {
+                if (!live || lines == null) return;
+                model.fit(l, gw, gh);
+                if (!model.taught) model.suggestCloth(l, gw, gh);
+                worker.execute(() -> {
+                    Detector d = model.detect(px, gw, gh, model.players(px, gw, gh).turn != Layout.UNKNOWN);
+                    boolean[] stripes = d.stripes();
+                    main.post(() -> {
+                        if (!live || lines == null) return;
+                        model.apply(d, gw, gh);
+                        // Without a cue in sight a line would point anywhere.
+                        if (d.aim == null) model.move(Model.AIM, model.x[Model.CUE], model.y[Model.CUE]);
+                        double[][] marks = new double[d.balls.size()][];
+                        for (int i = 0; i < marks.length; i++) {
+                            Detector.Ball b = d.balls.get(i);
+                            marks[i] = new double[] {b.x, b.y, i == 0 && d.cueFound ? LinesView.WHITE
+                                    : b.black ? LinesView.BLACK : stripes[i] ? LinesView.STRIPE : LinesView.BALL};
+                        }
+                        refresh();
+                        lines.mark(marks, d.radius);
+                        lines.changed();
+                        // By then the lines have come to rest.
+                        main.postDelayed(liveTick, 700);
+                    });
+                });
+            });
+        });
+    }
+
+    private int[] sample(int[] px) {
+        int[] out = new int[160 * 90];
+        for (int i = 0; i < out.length; i++) out[i] = px[(i / 160 * 2 + 1) * h / 180 * w + (i % 160 * 2 + 1) * w / 320];
+        return out;
+    }
+
+    private static boolean differs(int[] a, int[] b) {
+        int n = 0;
+        for (int i = 0; i < a.length; i++) {
+            int d = Math.abs((a[i] >> 16 & 255) - (b[i] >> 16 & 255)) + Math.abs((a[i] >> 8 & 255) - (b[i] >> 8 & 255))
+                    + Math.abs((a[i] & 255) - (b[i] & 255));
+            if (d > 60) n++;
+        }
+        return n > 6;
     }
 
     private void askForScreen() {
@@ -391,6 +548,17 @@ public class OverlayService extends Service {
     }
 
     private void beginAuto(int[] px) {
+        if (GestureService.instance == null) {
+            refresh();
+            message(getString(R.string.need_gestures));
+            return;
+        }
+        if (px == null && GestureService.canLook() && screen == null) {
+            // Try the other way of looking, which asks first.
+            GestureService.cannotLook();
+            startAuto();
+            return;
+        }
         java.util.List<double[][]> power = px == null ? new java.util.ArrayList<>() : model.prepare(px, w, h);
         if (power.isEmpty()) {
             // An unknown game: playing with guessed places would only tap at random.
@@ -404,10 +572,20 @@ public class OverlayService extends Service {
         // The button stays visible as the way to stop, so keep it clear of the cloth being scanned.
         placeMenu(0, 0);
         AutoPlayer.Controls controls = controls();
+        // The player thinks of every table as lying flat.
+        boolean upright = model.upright(w, h);
+        if (upright) {
+            for (double[][] p : power) {
+                if (p == Model.PULL) continue;
+                p[0] = Model.flip(p[0]);
+                p[1] = Model.flip(p[1]);
+            }
+            controls.spinMode = AutoPlayer.SPIN_OFF;
+        }
         controls.zero = power.get(0)[0];
         controls.full = power.get(0)[1];
         controls.others.addAll(power.subList(1, power.size()));
-        auto = new AutoPlayer(new GamePort(), model.level, model.speed,
+        auto = new AutoPlayer(new GamePort(upright), model.level, model.speed,
                 controls, model.neverBlack, Math.max(0.3, model.spinScale), new Random());
         showForAuto(false);
         auto.start();
@@ -437,17 +615,46 @@ public class OverlayService extends Service {
 
     private final class GamePort implements AutoPlayer.Port {
         private final String[] steps = getResources().getStringArray(R.array.steps);
+        private final boolean upright;
+        /** For telling what worked: balls last seen, whether the cue has turned, and how touches went. */
+        private int balls, shots, touches, cut;
+        private boolean cueBall, turned;
+        private double[] lastAim;
+
+        GamePort(boolean upright) {
+            this.upright = upright;
+        }
+
+        private double[] real(double[] p) {
+            return upright ? Model.flip(p) : p;
+        }
+
+        private void note(Planner.Scene s) {
+            if (s == null) return;
+            balls = s.balls.size();
+            cueBall = s.cue != null;
+            if (s.aim == null) return;
+            if (lastAim != null && touches > 0 && s.aim[0] * lastAim[0] + s.aim[1] * lastAim[1] < 0.9998) turned = true;
+            lastAim = s.aim;
+        }
+
+        private String told() {
+            return getString(R.string.auto_seen, balls, cueBall ? "✓" : "✗", touches, cut, turned ? "✓" : "✗", shots);
+        }
 
         @Override
         public void doing(AutoPlayer.Step step) {
-            menuButton.setText(steps[step.ordinal()]);
+            if (step == AutoPlayer.Step.SHOOTING) shots++;
+            menuButton.setText(steps[step.ordinal()] + (balls > 0 ? " " + balls : ""));
         }
 
         @Override
         public void powerWorks(double[] zero, double[] full) {
-            if (model.proven) return;
-            model.move(Model.POWER_ZERO, (float) zero[0] / w, (float) zero[1] / h);
-            model.move(Model.POWER_FULL, (float) full[0] / w, (float) full[1] / h);
+            model.pull = zero == null;
+            if (model.pull) return;
+            double[] from = real(zero), to = real(full);
+            model.move(Model.POWER_ZERO, (float) from[0] / w, (float) from[1] / h);
+            model.move(Model.POWER_FULL, (float) to[0] / w, (float) to[1] / h);
             model.proven = true;
         }
 
@@ -462,8 +669,18 @@ public class OverlayService extends Service {
                         return;
                     }
                     worker.execute(() -> {
-                        Planner.Scene scene = model.see(px, gw, gh);
-                        main.post(() -> then.accept(scene));
+                        Planner.Scene scene = null;
+                        try {
+                            scene = model.see(px, gw, gh);
+                        } catch (RuntimeException e) {
+                            // One odd picture must not end everything; the next look may go well.
+                            android.util.Log.e("AimLine", "look", e);
+                        }
+                        Planner.Scene s = scene;
+                        main.post(() -> {
+                            note(s);
+                            then.accept(s);
+                        });
                     });
                 });
             }, 130);
@@ -471,8 +688,26 @@ public class OverlayService extends Service {
 
         @Override
         public void drag(double[][] points, int ms, Consumer<Boolean> then) {
-            if (GestureService.instance == null) then.accept(false);
-            else GestureService.instance.drag(points, ms, then);
+            if (GestureService.instance == null) {
+                then.accept(false);
+                return;
+            }
+            // Some phones drop touches that pass through another app's window; stay out of the way
+            // until the cue is known to follow.
+            if (!turned) lines.setVisibility(View.GONE);
+            double[][] at = new double[points.length][];
+            for (int i = 0; i < at.length; i++) at[i] = real(points[i]);
+            main.postDelayed(() -> {
+                if (GestureService.instance == null) {
+                    then.accept(false);
+                    return;
+                }
+                GestureService.instance.drag(at, ms, ok -> {
+                    touches++;
+                    if (!ok) cut++;
+                    then.accept(ok);
+                });
+            }, turned ? 0 : 60);
         }
 
         @Override
@@ -490,13 +725,20 @@ public class OverlayService extends Service {
 
         @Override
         public void show(Planner.Scene s, Planner.Shot shot) {
-            model.move(Model.CUE, (float) s.cue[0] / w, (float) s.cue[1] / h);
-            model.move(Model.AIM, (float) (s.cue[0] + 0.15 * h * Math.cos(shot.angle)) / w,
-                    (float) (s.cue[1] + 0.15 * h * Math.sin(shot.angle)) / h);
+            double[] cue = real(s.cue), ahead = real(new double[] {
+                    s.cue[0] + 5 * s.r * Math.cos(shot.angle), s.cue[1] + 5 * s.r * Math.sin(shot.angle)});
+            model.move(Model.CUE, (float) cue[0] / w, (float) cue[1] / h);
+            model.move(Model.AIM, (float) ahead[0] / w, (float) ahead[1] / h);
             model.balls = Math.min(Model.MAX_BALLS, s.balls.size());
-            for (int i = 0; i < model.balls; i++) {
-                model.move(Model.FIRST_BALL + i, (float) s.balls.get(i)[0] / w, (float) s.balls.get(i)[1] / h);
+            double[][] marks = new double[s.balls.size() + 1][];
+            marks[0] = new double[] {cue[0], cue[1], LinesView.WHITE};
+            for (int i = 0; i < s.balls.size(); i++) {
+                double[] b = real(s.balls.get(i));
+                marks[i + 1] = new double[] {b[0], b[1], i == s.black ? LinesView.BLACK
+                        : s.stripe != null && s.stripe[i] ? LinesView.STRIPE : LinesView.BALL};
+                if (i < model.balls) model.move(Model.FIRST_BALL + i, (float) b[0] / w, (float) b[1] / h);
             }
+            lines.mark(marks, s.r);
             model.power = (float) shot.power;
             model.spin((float) (shot.spinX * s.spin), (float) (shot.spinY * s.spin));
             showForAuto(true);
@@ -519,6 +761,8 @@ public class OverlayService extends Service {
         public void ended(AutoPlayer.End why) {
             auto = null;
             if (lines == null) return;
+            lines.mark(null, 0);
+            seen = told();
             model.save(prefs);
             menuButton.setText("🎱");
             placeHandles();
@@ -528,7 +772,7 @@ public class OverlayService extends Service {
                     R.string.auto_no_cue, R.string.auto_not_shooting, R.string.auto_cannot_aim, R.string.auto_touched,
                     R.string.auto_black_left, R.string.auto_no_black,
                     R.string.auto_no_turn};
-            message(getString(text[why.ordinal()]));
+            message(getString(text[why.ordinal()]) + "\n" + seen);
         }
     }
 
@@ -556,7 +800,7 @@ public class OverlayService extends Service {
         menu.setVisibility(v);
         pad.setVisibility(shown && model.pad ? View.VISIBLE : View.GONE);
         for (int i = 0; i < Model.COUNT; i++) {
-            handles[i].setVisibility(shown && model.handleVisible(i) ? View.VISIBLE : View.GONE);
+            handles[i].setVisibility(shown && !live && model.handleVisible(i) ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -577,18 +821,19 @@ public class OverlayService extends Service {
         messageItem.setTextColor(0xFFFFE04A);
         messageItem.setVisibility(View.GONE);
         items.addView(messageItem);
-        addPair(R.string.auto, v -> startAuto(), R.string.teach, v -> startTeaching());
+        liveItem = addPair(R.string.auto, v -> startAuto(), R.string.live, v -> startLive())[1];
         TextView[] row = addPair(R.string.level, v -> model.level = (model.level + 1) % 3,
                 R.string.speed, v -> model.speed = (model.speed + 1) % 3);
         levelItem = row[0];
         speedItem = row[1];
+        addPair(R.string.teach, v -> startTeaching(), R.string.report, v -> saveReport());
         row = addPair(R.string.marks, v -> {
             model.marks = !model.marks || model.locked;
             model.locked = false;
-        }, R.string.report, v -> saveReport());
+        }, R.string.lock, v -> model.locked = !model.locked);
         marksItem = row[0];
-        row = addPair(R.string.scan, v -> scan(), R.string.lock, v -> model.locked = !model.locked);
         lockItem = row[1];
+        add(v -> scan()).setText(R.string.scan);
         row = addPair(R.string.table, v -> {
             model.table = !model.table || model.locked;
             model.locked = false;
@@ -710,6 +955,7 @@ public class OverlayService extends Service {
     }
 
     private void refresh() {
+        liveItem.setText(live ? R.string.live_off : R.string.live);
         lockItem.setText(model.locked ? R.string.unlock : R.string.lock);
         tableItem.setAlpha(model.table ? 1f : 0.6f);
         padItem.setAlpha(model.pad ? 1f : 0.6f);
@@ -735,6 +981,8 @@ public class OverlayService extends Service {
         measureScreen();
         if (w == oldW && h == oldH) return;
         if (auto != null) auto.stop();
+        liveSample = null;
+        lines.mark(null, 0);
         if (teach != null) {
             stopTeaching();
             model.load(prefs);

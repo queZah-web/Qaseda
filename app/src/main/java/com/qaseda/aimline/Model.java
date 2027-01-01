@@ -11,6 +11,7 @@ import java.util.List;
 /** Everything the user has set. Points are fractions of the screen, so they survive resizing. */
 final class Model {
     static final int CUE = 0, AIM = 1, TOP_LEFT = 2, BOTTOM_RIGHT = 3, FIRST_BALL = 4;
+    static final double[][] PULL = {null, null};
     static final int MAX_BALLS = 15, POWER_ZERO = FIRST_BALL + MAX_BALLS,
             POWER_FULL = POWER_ZERO + 1, SPIN_CENTER = POWER_ZERO + 2, SPIN_EDGE = POWER_ZERO + 3,
             SPIN_OPEN = POWER_ZERO + 4, SPIN_CLOSE = POWER_ZERO + 5, COUNT = SPIN_CLOSE + 1;
@@ -42,6 +43,8 @@ final class Model {
     boolean taught;
     /** Whether the power marks are known to shoot, from having done so. */
     boolean proven;
+    /** Whether this game shoots by pulling back from the cue ball instead. */
+    boolean pull;
     int level = AutoPlayer.PRO;
     int speed = 1;
 
@@ -95,6 +98,7 @@ final class Model {
         fitted = p.getBoolean("fitted", fitted);
         taught = p.getBoolean("taught", taught);
         proven = p.getBoolean("proven", proven);
+        pull = p.getBoolean("pull", pull);
     }
 
     void save(SharedPreferences p) {
@@ -108,7 +112,7 @@ final class Model {
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
                 .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught)
-                .putBoolean("proven", proven).apply();
+                .putBoolean("proven", proven).putBoolean("pull", pull).apply();
     }
 
     void move(int i, float nx, float ny) {
@@ -151,6 +155,21 @@ final class Model {
         return ball * (right() - left()) * w;
     }
 
+    /** Whether the table stands upright on a screen of this size. All thinking is done as if it lay flat. */
+    boolean upright(int w, int h) {
+        return (bottom() - top()) * h > (right() - left()) * w;
+    }
+
+    /** The ball's radius whichever way the table lies. */
+    float radius(int w, int h) {
+        return upright(w, h) ? ball * (bottom() - top()) * h : radius(w);
+    }
+
+    /** Exchanges x and y. */
+    static double[] flip(double[] p) {
+        return new double[] {p[1], p[0]};
+    }
+
     /** Index into x, y and color for a ball numbered as in {@link Sim}. */
     static int slot(int simBall) {
         return simBall == 0 ? CUE : FIRST_BALL + simBall - 1;
@@ -178,6 +197,7 @@ final class Model {
         fitted = m.fitted;
         taught = m.taught;
         proven = m.proven;
+        pull = m.pull;
     }
 
     /** Moves this model part of the way to another. Returns true once it has arrived. */
@@ -213,8 +233,18 @@ final class Model {
         for (int i = 0; i <= balls; i++) at[i] = new double[] {x[slot(i)] * w, y[slot(i)] * h};
         double dx = (x[AIM] - x[CUE]) * w, dy = (y[AIM] - y[CUE]) * h;
         double l = left() * w, t = top() * h, r = right() * w, b = bottom() * h;
-        double radius = radius(w), speed = power * maxSpeed, sx = spinX, sy = spinY;
+        double radius = radius(w, h), speed = power * maxSpeed, sx = spinX, sy = spinY;
         if (speed <= 0) return Collections::emptyList;
+        if (upright(w, h)) {
+            double[][] flat = new double[at.length][];
+            for (int i = 0; i < at.length; i++) flat[i] = flip(at[i]);
+            return () -> {
+                // Seen in a mirror, side spin goes the other way.
+                List<Sim.Track> tracks = Sim.run(t, l, b, r, radius, flat, dy, dx, speed, -sx, sy);
+                for (Sim.Track track : tracks) track.points.replaceAll(Model::flip);
+                return tracks;
+            };
+        }
         return () -> Sim.run(l, t, r, b, radius, at, dx, dy, speed, sx, sy);
     }
 
@@ -239,7 +269,8 @@ final class Model {
 
     /**
      * Gets ready to play from a picture: puts the corners on the cloth, and lists places where the
-     * power control may be, likeliest first, each as {start, full}. Empty if there is no table.
+     * power control may be, likeliest first, each as {start, full}, or PULL for pulling back from the
+     * cue ball. Empty if there is no table.
      */
     List<double[][]> prepare(int[] px, int w, int h) {
         List<double[][]> power = new java.util.ArrayList<>();
@@ -252,13 +283,22 @@ final class Model {
         if (taught || fitted || proven) {
             power.add(new double[][] {{x[POWER_ZERO] * w, y[POWER_ZERO] * h}, {x[POWER_FULL] * w, y[POWER_FULL] * h}});
         }
+        if (pull) power.add(0, PULL);
+        // Upright bars beside the table, then lying ones above and below it.
         List<double[]> bars = PowerBar.find(px, w, h, left() * w, right() * w);
         for (double[] b : bars) {
             double inset = 0.03 * (b[2] - b[1]);
             power.add(new double[][] {{b[0], b[1] + inset}, {b[0], b[2] - inset}});
         }
+        List<double[]> lying = PowerBar.find(Layout.turned(px, w, h), h, w, top() * h, bottom() * h);
+        for (double[] b : lying) {
+            double inset = 0.03 * (b[2] - b[1]);
+            power.add(new double[][] {{b[1] + inset, b[0]}, {b[2] - inset, b[0]}});
+        }
+        if (!pull) power.add(PULL);
         // A few games pull upwards.
         for (double[] b : bars) power.add(new double[][] {{b[0], b[2] - 0.05 * (b[2] - b[1])}, {b[0], b[1]}});
+        for (double[] b : lying) power.add(new double[][] {{b[2] - 0.05 * (b[2] - b[1]), b[0]}, {b[1], b[0]}});
         return power;
     }
 
@@ -278,7 +318,7 @@ final class Model {
     /** Finds the balls in a picture, for the cloth as it is set. */
     Detector detect(int[] px, int w, int h, boolean match) {
         return Detector.scan(px, w, h, Math.round(left() * w), Math.round(top() * h),
-                Math.round(right() * w), Math.round(bottom() * h), radius(w), match);
+                Math.round(right() * w), Math.round(bottom() * h), radius(w, h), match);
     }
 
     /** Reads the players' display above the cloth as it is set. */
@@ -306,7 +346,7 @@ final class Model {
         s.top = top() * h;
         s.right = right() * w;
         s.bottom = bottom() * h;
-        s.r = d.radius > 0 ? d.radius : radius(w);
+        s.r = d.radius > 0 ? d.radius : radius(w, h);
         s.maxSpeed = maxSpeed;
         s.aim = d.aim;
         for (Detector.Ball b : d.balls) {
@@ -317,6 +357,16 @@ final class Model {
             }
             if (b.black) s.black = s.balls.size();
             s.balls.add(at);
+        }
+        if (upright(w, h)) {
+            double l = s.left, r = s.right;
+            s.left = s.top;
+            s.right = s.bottom;
+            s.top = l;
+            s.bottom = r;
+            if (s.cue != null) s.cue = flip(s.cue);
+            if (s.aim != null) s.aim = flip(s.aim);
+            s.balls.replaceAll(Model::flip);
         }
         return s;
     }
@@ -336,7 +386,7 @@ final class Model {
         }
         if (d.balls.isEmpty()) return 0;
         balls = next;
-        ball = (float) Math.max(0.006, Math.min(0.04, d.radius / ((right() - left()) * w)));
+        ball = (float) Math.max(0.006, Math.min(0.04, d.radius / (radius(w, h) / ball)));
         if (d.aim != null) {
             move(AIM, x[CUE] + (float) d.aim[0] * 0.15f * h / w, y[CUE] + (float) d.aim[1] * 0.15f);
         }

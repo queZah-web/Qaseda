@@ -20,6 +20,8 @@ public class MatchPlayTest {
         final boolean showGroup;
         final Random random;
         int waited, fouls;
+        /** The display is always read as the opponent's turn. */
+        boolean turnMisread;
 
         MatchGame(long seed, boolean showGroup) {
             super(seed);
@@ -43,7 +45,7 @@ public class MatchPlayTest {
             c.maxSpeed = Match.MAX_SPEED;
             c.cue = m.pos[0] == null ? null : m.pos[0].clone();
             c.match = true;
-            c.myTurn = m.turn == 0;
+            c.myTurn = m.turn == 0 && !turnMisread;
             c.group = !showGroup || m.group[0] == Match.OPEN ? 0 : m.group[0] == Match.SOLIDS ? 1 : 2;
             List<Boolean> stripes = new java.util.ArrayList<>();
             for (int b = 1; b < 16; b++) {
@@ -63,6 +65,7 @@ public class MatchPlayTest {
         }
 
         @Override void hit(double power) {
+            if (turnMisread && m.turn != 0) return;
             assertEquals("played out of turn", 0, m.turn);
             assertEquals(-1, m.winner);
             shots++;
@@ -86,6 +89,14 @@ public class MatchPlayTest {
         assertTrue(won >= 5);
         // Without the display, groups settled by the opponent's shots are only guessed at.
         assertTrue(fouls <= shots / (shown ? 20.0 : 5.0));
+    }
+
+    @Test public void playsEvenIfTheTurnIsAlwaysMisread() {
+        MatchGame g = new MatchGame(2, true);
+        g.turnMisread = true;
+        new AutoPlayer(g, AutoPlayer.PERFECT, 2, g.controls(), true, 1, new Random(2)).start();
+        for (int k = 0; k < 20000 && g.end == null && g.m.winner < 0; k++) g.queue.poll().run();
+        assertTrue("ended " + g.end + " after " + g.shots, g.m.winner >= 0 && g.shots > 2);
     }
 
     @Test public void playsMatchesByTheRules() {

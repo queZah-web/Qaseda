@@ -65,6 +65,8 @@ public final class Planner {
     /** Best shots so far, best first. */
     private final List<Shot> top = new ArrayList<>();
     private int keep = 1;
+    private long deadline;
+    private static final long patience = 1500000000L;
     private volatile double floor = -1e9;
     private final double[][][] nudged = new double[NUDGED][][];
 
@@ -94,6 +96,19 @@ public final class Planner {
         return new Planner(s).search(depth);
     }
 
+    /** As above, settling for the best shot found once this much time has passed. */
+    public static Shot best(Scene s, int depth, int budgetMs) {
+        Planner p = new Planner(s);
+        p.deadline = System.nanoTime() + budgetMs * 1000000L;
+        return p.search(depth);
+    }
+
+    /** With something to play already found, time is up; with nothing, twice the time is allowed. */
+    private boolean late() {
+        long over = System.nanoTime() - deadline;
+        return deadline != 0 && over > 0 && (!top.isEmpty() || over > patience);
+    }
+
     private Shot search(int depth) {
         keep = depth == 2 ? 10 : depth == 1 ? 6 : 1;
         List<double[]> direct = direct();
@@ -121,7 +136,9 @@ public final class Planner {
         }
         if (top.isEmpty()) return safe();
         if (depth == 2) {
-            top.parallelStream().forEach(t -> t.score += 4 * followUp(t.after));
+            top.parallelStream().forEach(t -> {
+                if (!late()) t.score += 4 * followUp(t.after);
+            });
             top.sort((a, b) -> Double.compare(b.score, a.score));
         }
         return top.get(0);
@@ -173,6 +190,7 @@ public final class Planner {
     /** Tries angle, power, spinX, spinY sets on all cores and keeps the best. */
     private void rateAll(List<double[]> tries, int depth) {
         tries.parallelStream().forEach(t -> {
+            if (late()) return;
             Shot shot = rate(t, depth > 0);
             if (shot == null) return;
             synchronized (this) {
@@ -462,7 +480,9 @@ public final class Planner {
         for (int b = 1; b < all.length; b++) if (first == s.cue || !skip(b)) first = all[b];
         best.angle = Math.atan2(first[1] - s.cue[1], first[0] - s.cue[0]);
         for (int i = 0; i < 720; i++) {
-            double angle = Math.PI * i / 360;
+            // Spread over all directions from the start, in case time runs out.
+            double angle = Math.PI * (i * 7 % 720) / 360;
+            if (best.score > -10 && late()) break;
             for (double power : new double[] {0.25, 0.5, 0.8}) {
                 Sim.Result result = play(all, angle, power, 0, 0);
                 if (result.firstHit < 0 || pots(result) < 0 || s.target != null && !result.railAfterHit) continue;
