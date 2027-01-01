@@ -30,7 +30,8 @@ public class AutoPlayerTest {
         /** The game's real speed relative to what the player believes. */
         double realSpeed = 1;
         /** How lively the real cushions are. */
-        double realRail = 1;
+        final Sim.Physics real = new Sim.Physics();
+        double realCurve = 1;
         /** Share of pictures in which the cue is not seen, or is read as pointing anywhere. */
         double unseen, wild;
         /** Marks on the cloth that look like balls. */
@@ -53,6 +54,8 @@ public class AutoPlayerTest {
         int shots, pots, hits, scratches;
         long clock;
         AutoPlayer.End end;
+        Planner.Scene learnt;
+        String breaks = "";
 
         Game(long seed) {
             random = new Random(seed);
@@ -138,7 +141,7 @@ public class AutoPlayerTest {
             all[0] = s.cue;
             for (int i = 1; i < all.length; i++) all[i] = s.balls.get(i - 1);
             Sim.Result result = Sim.play(s.left, s.top, s.right, s.bottom, s.r, all, Math.cos(aim), Math.sin(aim),
-                    power * s.maxSpeed * realSpeed, spinX * realSpin, spinY * realSpin, false, realRail);
+                    Math.pow(power, realCurve) * s.maxSpeed * realSpeed, spinX * realSpin, spinY * realSpin, false, real);
             List<Sim.Track> tracks = result.tracks;
             if (result.firstHit < 0) whiffs++;
             if (result.railsBeforeHit > 0) railFirst++;
@@ -198,9 +201,14 @@ public class AutoPlayerTest {
             return clock;
         }
 
-        @Override public void learned(double maxSpeed, double spin) {
-            speedGuess = maxSpeed;
-            spinGuess = spin;
+        @Override public void learned(Planner.Scene game) {
+            speedGuess = game.maxSpeed;
+            spinGuess = game.spin;
+            learnt = game;
+        }
+
+        @Override public void broke(String record) {
+            breaks = record;
         }
 
         @Override public void ended(AutoPlayer.End why) {
@@ -254,7 +262,7 @@ public class AutoPlayerTest {
             int of = level;
             List<Game> games = IntStream.range(0, 6).parallel().mapToObj(i -> {
                 Game g = new Game(300 + i);
-                g.realRail = i % 2 == 0 ? 0.8 : 1.15;
+                g.real.rail = i % 2 == 0 ? 0.8 : 1.15;
                 g.realSpeed = 0.85 + 0.06 * i;
                 g.unseen = 0.25;
                 g.wild = 0.06;
@@ -382,6 +390,28 @@ public class AutoPlayerTest {
         assertEquals(AutoPlayer.End.CLEARED, g.play(AutoPlayer.PERFECT, 2).end);
         assertEquals(0, g.blackLost);
     }
+
+    /** A game whose power, cushions and balls all behave unlike ours. */
+    @Test public void learnsAnotherGamesPhysics() {
+        double[] share = racks(6, "perfect, foreign physics", AutoPlayer.PERFECT, 2, g -> {
+            g.realSpeed = 1.1;
+            g.realCurve = 1.5;
+            g.real.rail = 1.2;
+            g.real.along = 0.88;
+            g.real.ball = 0.95;
+            g.spinMode = AutoPlayer.SPIN_OFF;
+            foreign.add(g);
+        });
+        for (Game g : foreign) {
+            System.out.printf("learnt speed %.2f (3.52) curve %.2f (1.5) rail %.2f (1.2) along %.2f (0.88) ball %.2f (0.95)%n", g.learnt.maxSpeed,
+                    g.learnt.curve, g.learnt.physics.rail, g.learnt.physics.along, g.learnt.physics.ball);
+        }
+        assertTrue("pots " + share[0], share[0] > 0.85);
+        double curve = foreign.stream().mapToDouble(g -> g.learnt.curve).average().orElse(0);
+        assertEquals(1.5, curve, 0.25);
+    }
+
+    private final java.util.Queue<Game> foreign = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     @Test public void learnsTheGamesSpeed() {
         Game g = new Game(5);

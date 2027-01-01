@@ -22,8 +22,23 @@ public final class Planner {
         public boolean neverBlack;
         /** Strength of the game's spin relative to {@link Sim}; 0 when spin cannot be used. */
         public double spin;
-        /** How lively the cushions are relative to {@link Sim}. */
-        public double rail = 1;
+        public Sim.Physics physics = new Sim.Physics();
+        /** How speed grows with power: 1 evenly, 2 slowly at first. */
+        public double curve = 1;
+
+        /** Cue-ball speed for this power, in table widths per second. */
+        public double speed(double power) {
+            return Math.pow(Math.max(0, Math.min(1, power)), curve) * maxSpeed;
+        }
+
+        /** Takes over what is known of the game itself. */
+        public void game(Scene from) {
+            maxSpeed = from.maxSpeed;
+            curve = from.curve;
+            spin = from.spin;
+            physics = from.physics.copy();
+        }
+
         /** Current cue direction, or null if it could not be seen. */
         public double[] aim;
         /** Whether this is a match whose display could be read, and if so whether it is our turn. */
@@ -32,6 +47,10 @@ public final class Planner {
         public int group;
         /** In a match, which of balls are striped. */
         public boolean[] stripe;
+        /** Which of balls the game's own display shows as ours; null if it shows none or cannot be read. */
+        public boolean[] mine;
+        /** How many balls that display shows as ours; -1 if it cannot be read. */
+        public int shown = -1;
     }
 
     public static final class Shot {
@@ -40,6 +59,8 @@ public final class Planner {
         private Scene after;
         /** Share of slightly-off versions of this shot that still pot cleanly, 0..1. */
         public double safety;
+        /** For a break, which of the ways it is. */
+        public int note = -1;
     }
 
     private static final double[] POWERS = {0.15, 0.2, 0.27, 0.35, 0.45, 0.6, 0.8};
@@ -115,7 +136,7 @@ public final class Planner {
     }
 
     private Shot search(int depth) {
-        if (racked(s)) return breakUp();
+        if (racked(s)) return breaks().get(0);
         keep = depth == 2 ? 10 : depth == 1 ? 6 : 1;
         List<double[]> direct = direct();
         rateAll(straight(direct), depth);
@@ -180,8 +201,15 @@ public final class Planner {
         return r - l < 11 * s.r && b - t < 11 * s.r && (n != 9 || Math.min(r - l, b - t) < 7 * s.r);
     }
 
-    /** Hard and straight at the nearest ball; there is nothing to work out. */
-    private Shot breakUp() {
+    /** Ways to break, likeliest to pot first; safety tells how often, and note names the way. */
+    public static List<Shot> breaks(Scene s, int budgetMs) {
+        Planner p = new Planner(s);
+        p.budget = budgetMs * 1000000L;
+        p.deadline = System.nanoTime() + p.budget;
+        return p.breaks();
+    }
+
+    private List<Shot> breaks() {
         double[] near = s.balls.get(0);
         for (double[] b : s.balls) {
             if (Math.hypot(b[0] - s.cue[0], b[1] - s.cue[1]) < Math.hypot(near[0] - s.cue[0], near[1] - s.cue[1])) near = b;
@@ -193,9 +221,11 @@ public final class Planner {
             double off = Math.toRadians(0.28 * (i % 2 == 0 ? i / 2 : -(i + 1) / 2));
             for (double power : new double[] {1, 0.88}) ways.add(new double[] {straight + off, power, 0});
         }
+        int rounds = 0;
         for (int round = 0; round < BREAK_ROUNDS; round++) {
             int seed = round;
             if (deadline != 0 && round > 2 && System.nanoTime() > deadline) break;
+            rounds++;
             ways.parallelStream().forEach(way -> {
                 Random random = new Random(31L * seed + 5);
                 double[][] balls = new double[all.length][];
@@ -215,12 +245,17 @@ public final class Planner {
                 way[2] += black ? -2 : scratch ? -1 : potted > 0 ? 1 + 0.15 * (potted - 1) : 0;
             });
         }
-        double[] best = ways.get(0);
-        for (double[] way : ways) if (way[2] > best[2]) best = way;
-        Shot shot = new Shot();
-        shot.angle = best[0];
-        shot.power = best[1];
-        return shot;
+        List<Shot> out = new ArrayList<>();
+        for (int i = 0; i < ways.size(); i++) {
+            Shot shot = new Shot();
+            shot.angle = ways.get(i)[0];
+            shot.power = ways.get(i)[1];
+            shot.safety = ways.get(i)[2] / rounds;
+            shot.note = i;
+            out.add(shot);
+        }
+        out.sort((a, b) -> Double.compare(b.safety, a.safety));
+        return out;
     }
 
     /** Whether a shot pots as it should, also when it comes out a little to either side. */
@@ -375,7 +410,7 @@ public final class Planner {
 
     /** Where a place beyond a cushion seems to be, for a ball that comes off it slower than it came. */
     private double[] image(double[] p, int side) {
-        double back = Math.min(1, 0.8 * s.rail);
+        double back = Math.min(1, 0.8 * s.physics.rail) / Math.min(1, s.physics.along);
         double line = side == 0 ? s.left + s.r : side == 1 ? s.right - s.r : side == 2 ? s.top + s.r : s.bottom - s.r;
         double away = (side < 2 ? p[0] : p[1]) - line;
         if (side % 2 == 0 ? away < s.r : away > -s.r) return null;
@@ -446,50 +481,6 @@ public final class Planner {
         });
     }
 
-    /**
-     * Learns how hard the game really hits and spins: the full-power speed and spin strength that
-     * best explain where the balls of a finished shot came to rest. Returns {speed, spin, misfit, cushions},
-     * or null if nothing explains it.
-     */
-    public static double[] learn(Scene before, double angle, double power, double spinX, double spinY, Scene after) {
-        Planner p = new Planner(before);
-        double cap = 4 * before.r;
-        boolean spun = before.spin > 0 && Math.hypot(spinX, spinY) > 0.1;
-        List<double[]> guesses = new ArrayList<>();
-        for (int i = -30; i <= 30; i++) {
-            double speed = before.maxSpeed * Math.exp(i * 0.025);
-            if (!spun) for (int k = -3; k <= 3; k++) guesses.add(new double[] {speed, before.spin, 0, before.rail * (1 + 0.07 * k)});
-            else for (double k = 0; k <= 1.81; k += 0.2) guesses.add(new double[] {speed, k, 0, before.rail});
-        }
-        guesses.parallelStream().forEach(g -> {
-            double[][] at = p.all.clone();
-            for (Sim.Track t : Sim.play(before.left, before.top, before.right, before.bottom, before.r, p.all,
-                    Math.cos(angle), Math.sin(angle), power * g[0], spinX * g[1], spinY * g[1], false, g[3]).tracks) {
-                at[t.ball] = t.pocketed ? null : t.end();
-            }
-            // Long chains of hits are unpredictable, so no single ball may dominate.
-            g[2] = at[0] == null ? cap
-                    : Math.min(cap, Math.hypot(at[0][0] - after.cue[0], at[0][1] - after.cue[1]));
-            for (double[] b : after.balls) {
-                double d = cap;
-                for (int k = 1; k < at.length; k++) {
-                    if (at[k] != null) d = Math.min(d, Math.hypot(at[k][0] - b[0], at[k][1] - b[1]));
-                }
-                g[2] += d;
-            }
-        });
-        for (double[] g : guesses) {
-            // Several speeds can explain one shot equally well; then the one nearest to what earlier
-            // shots taught is right.
-            g[2] += 2 * before.r * Math.abs(Math.log(g[0] / before.maxSpeed))
-                    + 0.5 * before.r * Math.abs(g[1] - before.spin)
-                    + 2 * before.r * Math.abs(Math.log(g[3] / before.rail));
-        }
-        double[] best = guesses.get(0);
-        for (double[] g : guesses) if (g[2] < best[2]) best = g;
-        return best[2] < cap ? best : null;
-    }
-
     private boolean skip(int ball) {
         if (s.target != null) return !(ball == s.black + 1 ? blackNext() : s.target[ball - 1]);
         return s.black >= 0 && ball == s.black + 1 && (s.neverBlack || s.balls.size() > 1);
@@ -510,8 +501,13 @@ public final class Planner {
     }
 
     private Sim.Result play(double[][] balls, double angle, double power, double spinX, double spinY, double rail) {
+        Sim.Physics physics = s.physics;
+        if (rail != 1) {
+            physics = physics.copy();
+            physics.rail *= rail;
+        }
         return Sim.play(s.left, s.top, s.right, s.bottom, s.r, balls, Math.cos(angle), Math.sin(angle),
-                Math.min(1, power) * s.maxSpeed, spinX * s.spin, spinY * s.spin, false, s.rail * rail);
+                s.speed(power), spinX * s.spin, spinY * s.spin, false, physics);
     }
 
     /** Balls usefully potted; -1 for a foul, -2 if the black goes down in a way that loses. */
@@ -641,7 +637,8 @@ public final class Planner {
         a.bottom = s.bottom;
         a.r = s.r;
         a.maxSpeed = s.maxSpeed;
-        a.rail = s.rail;
+        a.curve = s.curve;
+        a.physics = s.physics;
         a.neverBlack = s.neverBlack;
         if (s.target != null) a.target = new boolean[0];
         double[][] at = all.clone();

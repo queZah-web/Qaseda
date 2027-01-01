@@ -28,6 +28,10 @@ final class Model {
     /** Full-power speed in table widths per second; tuned by the user to match the game. */
     float maxSpeed = 3.2f;
     float spinX, spinY;
+    /** The rest of the game's physics as learned, see {@link Planner.Scene}. */
+    float curve = 1, rail = 1, along = 1, bounce = 1;
+    /** What each way of breaking has brought, see {@link Breaks}. */
+    String breaks = "";
     boolean table = true;
     boolean pad = true;
     boolean locked = false;
@@ -96,6 +100,11 @@ final class Model {
         ball = p.getFloat("ball", ball);
         power = p.getFloat("power", power);
         maxSpeed = p.getFloat("maxSpeed", maxSpeed);
+        curve = p.getFloat("curve", curve);
+        rail = p.getFloat("rail", rail);
+        along = p.getFloat("along", along);
+        bounce = p.getFloat("bounce", bounce);
+        breaks = p.getString("breaks", breaks);
         spinX = p.getFloat("spinX", spinX);
         spinY = p.getFloat("spinY", spinY);
         table = p.getBoolean("table", table);
@@ -124,7 +133,8 @@ final class Model {
         }
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
-                .putBoolean("table", table).putBoolean("pad", pad)
+                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("bounce", bounce)
+                .putString("breaks", breaks).putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
                 .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught)
@@ -201,6 +211,11 @@ final class Model {
         ball = m.ball;
         power = m.power;
         maxSpeed = m.maxSpeed;
+        curve = m.curve;
+        rail = m.rail;
+        along = m.along;
+        bounce = m.bounce;
+        breaks = m.breaks;
         spinX = m.spinX;
         spinY = m.spinY;
         table = m.table;
@@ -236,6 +251,10 @@ final class Model {
         balls = to.balls;
         ball = to.ball;
         maxSpeed = to.maxSpeed;
+        curve = to.curve;
+        rail = to.rail;
+        along = to.along;
+        bounce = to.bounce;
         table = to.table;
         locked = to.locked;
         return done;
@@ -251,19 +270,20 @@ final class Model {
         for (int i = 0; i <= balls; i++) at[i] = new double[] {x[slot(i)] * w, y[slot(i)] * h};
         double dx = (x[AIM] - x[CUE]) * w, dy = (y[AIM] - y[CUE]) * h;
         double l = left() * w, t = top() * h, r = right() * w, b = bottom() * h;
-        double radius = radius(w, h), speed = power * maxSpeed, sx = spinX, sy = spinY;
+        double radius = radius(w, h), speed = game().speed(power), sx = spinX, sy = spinY;
+        Sim.Physics physics = game().physics;
         if (speed <= 0) return Collections::emptyList;
         if (upright(w, h)) {
             double[][] flat = new double[at.length][];
             for (int i = 0; i < at.length; i++) flat[i] = flip(at[i]);
             return () -> {
                 // Seen in a mirror, side spin goes the other way.
-                List<Sim.Track> tracks = Sim.run(t, l, b, r, radius, flat, dy, dx, speed, -sx, sy);
+                List<Sim.Track> tracks = Sim.play(t, l, b, r, radius, flat, dy, dx, speed, -sx, sy, false, physics).tracks;
                 for (Sim.Track track : tracks) track.points.replaceAll(Model::flip);
                 return tracks;
             };
         }
-        return () -> Sim.run(l, t, r, b, radius, at, dx, dy, speed, sx, sy);
+        return () -> Sim.play(l, t, r, b, radius, at, dx, dy, speed, sx, sy, false, physics).tracks;
     }
 
     /**
@@ -370,6 +390,27 @@ final class Model {
         return s;
     }
 
+    /** A scene holding nothing but this game's physics. */
+    Planner.Scene game() {
+        Planner.Scene s = new Planner.Scene();
+        s.maxSpeed = maxSpeed;
+        s.curve = curve;
+        s.spin = spinScale;
+        s.physics.rail = rail;
+        s.physics.along = along;
+        s.physics.ball = bounce;
+        return s;
+    }
+
+    void learn(Planner.Scene game) {
+        if (spinMode != AutoPlayer.SPIN_OFF) spinScale = (float) game.spin;
+        maxSpeed = (float) Math.max(0.6, Math.min(8, game.maxSpeed));
+        curve = (float) game.curve;
+        rail = (float) game.physics.rail;
+        along = (float) game.physics.along;
+        bounce = (float) game.physics.ball;
+    }
+
     /** What the auto player needs to know about a picture. */
     Planner.Scene scene(Detector d, int w, int h) {
         Planner.Scene s = new Planner.Scene();
@@ -378,7 +419,7 @@ final class Model {
         s.right = right() * w;
         s.bottom = bottom() * h;
         s.r = d.radius > 0 ? d.radius : radius(w, h);
-        s.maxSpeed = maxSpeed;
+        s.game(game());
         s.aim = d.aim;
         for (Detector.Ball b : d.balls) {
             double[] at = {b.x, b.y};

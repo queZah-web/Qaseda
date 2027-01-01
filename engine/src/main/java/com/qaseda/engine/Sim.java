@@ -37,6 +37,22 @@ public final class Sim {
         }
     }
 
+    /** What differs from game to game, each relative to the usual. */
+    public static final class Physics {
+        /** How fast balls come off a cushion, across it and along it. */
+        public double rail = 1, along = 1;
+        /** How bouncy balls are with each other. */
+        public double ball = 1;
+
+        public Physics copy() {
+            Physics p = new Physics();
+            p.rail = rail;
+            p.along = along;
+            p.ball = ball;
+            return p;
+        }
+    }
+
     public static final class Result {
         /** The balls that moved, cue ball first. */
         public final List<Track> tracks = new ArrayList<>();
@@ -71,8 +87,7 @@ public final class Sim {
     private final Result result = new Result();
     private final boolean detailed;
     private double time;
-    /** How lively the cushions are; 1 is the usual. */
-    private double lively = 1;
+    private Physics physics = new Physics();
 
     private Sim(int n, double r, double height, boolean detailed) {
         this.detailed = detailed;
@@ -106,18 +121,18 @@ public final class Sim {
     public static Result play(double left, double top, double right, double bottom, double radius,
             double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY,
             boolean detailed) {
-        return play(left, top, right, bottom, radius, balls, dirX, dirY, speed, spinX, spinY, detailed, 1);
+        return play(left, top, right, bottom, radius, balls, dirX, dirY, speed, spinX, spinY, detailed, new Physics());
     }
 
-    /** For a game whose cushions are livelier or duller by this factor. */
+    /** For a game that differs from the usual. */
     public static Result play(double left, double top, double right, double bottom, double radius,
             double[][] balls, double dirX, double dirY, double speed, double spinX, double spinY,
-            boolean detailed, double lively) {
+            boolean detailed, Physics physics) {
         double w = right - left, len = Math.hypot(dirX, dirY);
         if (len < 1e-6 || speed <= 0 || radius <= 0 || w <= 4 * radius || bottom - top <= 4 * radius) return new Result();
 
         Sim s = new Sim(balls.length, radius / w, (bottom - top) / w, detailed);
-        s.lively = lively;
+        s.physics = physics;
         for (int i = 0; i < s.n; i++) {
             s.x[i] = Math.max(s.r, Math.min(1 - s.r, (balls[i][0] - left) / w));
             s.y[i] = Math.max(s.r, Math.min(s.height - s.r, (balls[i][1] - top) / w));
@@ -227,7 +242,7 @@ public final class Sim {
         double d = length(dx, dy);
         if (d < 1e-9) return;
         double nx = dx / d, ny = dy / d;
-        double push = -(1 + BALL_BOUNCE) / 2 * (ux * nx + uy * ny);
+        double push = -(1 + Math.min(1, BALL_BOUNCE * physics.ball)) / 2 * (ux * nx + uy * ny);
         if (a == 0 && result.firstHit < 0) result.firstHit = b;
         note(Event.BALL, push);
         record(a, true);
@@ -275,14 +290,18 @@ public final class Sim {
         record(i, true);
         if (result.firstHit >= 0) result.railAfterHit = true;
         else if (i == 0) result.railsBeforeHit++;
-        double back = Math.min(1, RAIL_BOUNCE * lively);
+        double back = Math.min(1, RAIL_BOUNCE * physics.rail), along = Math.min(1, physics.along);
         note(Event.RAIL, Math.abs(mx != 0 ? vx[i] : vy[i]));
         if (mx != 0) {
             vx[i] *= -back;
             wx[i] *= -back;
+            vy[i] *= along;
+            wy[i] *= along;
         } else {
             vy[i] *= -back;
             wy[i] *= -back;
+            vx[i] *= along;
+            wx[i] *= along;
         }
         if (i == 0 && side != 0) {
             // Right spin throws the ball to the right of the direction it met the rail in.

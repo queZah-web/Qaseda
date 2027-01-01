@@ -51,7 +51,7 @@ public class RealGameTest {
         long clock;
         int shots, aimed, aiming, looks;
         double worst;
-        int wrongCue, miscounted, kinds, kindsRight, groups, groupsRight;
+        int drags, wrongCue, miscounted, kinds, kindsRight, groups, groupsRight;
         AutoPlayer.End end;
         double[] power;
 
@@ -152,6 +152,7 @@ public class RealGameTest {
 
         /** Moves the finger the way Android plays a gesture: at an even speed along the path. */
         @Override public void drag(double[][] p, int ms, Consumer<Boolean> then) {
+            drags++;
             queue.add(() -> {
                 Path path = GestureService.path(p, ms);
                 PathMeasure m = new PathMeasure(path, false);
@@ -184,8 +185,11 @@ public class RealGameTest {
         @Override public void show(Planner.Scene scene, Planner.Shot shot) {
         }
 
-        @Override public void learned(double maxSpeed, double spin) {
-            model.maxSpeed = (float) maxSpeed;
+        @Override public void learned(Planner.Scene game) {
+            model.learn(game);
+        }
+
+        @Override public void broke(String record) {
         }
 
         @Override public long now() {
@@ -255,7 +259,7 @@ public class RealGameTest {
             try (FileOutputStream f = new FileOutputStream("build/preview-real-" + name + ".png")) {
                 b.compress(Bitmap.CompressFormat.PNG, 100, f);
             }
-            System.out.printf("real %s: %d shots, wrong cue %d, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots, wrongCue,
+            System.out.printf("real %s: %d shots, %.1f touches each, wrong cue %d, aim right in %d/%d looks, balls off by up to %.1f px, miscounted %d, kinds %d/%d, groups %d/%d, potted %d, winner %d, ended %s, power at %s, %.1f s a shot%n", name, shots, (double) drags / Math.max(1, shots), wrongCue,
                     aimed, aiming, worst, miscounted, kindsRight, kinds, groupsRight, groups, game.match().potted.size(), game.match().winner, end, java.util.Arrays.toString(power), (clock - began) / 1000.0 / Math.max(1, shots));
         }
     }

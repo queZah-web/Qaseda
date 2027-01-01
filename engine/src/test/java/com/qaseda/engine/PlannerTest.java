@@ -32,7 +32,7 @@ public class PlannerTest {
             }
             double a = shot.angle + Math.toRadians(0.06 * r.nextGaussian());
             Sim.Result result = Sim.play(0, 0, W, H, R, all, Math.cos(a), Math.sin(a), shot.power * s.maxSpeed * (1 + 0.04 * r.nextGaussian()),
-                    0, 0, false, 1 + 0.03 * r.nextGaussian());
+                    0, 0, false, rail(1 + 0.03 * r.nextGaussian()));
             boolean ok = result.firstHit > 0 && (s.target == null || s.target[result.firstHit - 1]), potted = false;
             for (Sim.Track t : result.tracks) {
                 if (!t.pocketed) continue;
@@ -42,6 +42,12 @@ public class PlannerTest {
             if (ok && potted) good++;
         }
         return good / 200.0;
+    }
+
+    private static Sim.Physics rail(double k) {
+        Sim.Physics p = new Sim.Physics();
+        p.rail = k;
+        return p;
     }
 
     private static Sim.Result play(Planner.Scene s, Planner.Shot shot) {

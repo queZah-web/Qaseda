@@ -635,6 +635,8 @@ public class OverlayService extends Service {
         c.full = at(Model.POWER_FULL);
         c.spinMode = model.spinMode;
         c.mine = model.mine;
+        c.game = model.game();
+        c.breaks = model.breaks;
         c.sure = (model.taught || model.proven) && !model.pull;
         c.spinCenter = at(Model.SPIN_CENTER);
         c.spinEdge = at(Model.SPIN_EDGE);
@@ -802,9 +804,13 @@ public class OverlayService extends Service {
         }
 
         @Override
-        public void learned(double maxSpeed, double spin) {
-            if (model.spinMode != AutoPlayer.SPIN_OFF) model.spinScale = (float) spin;
-            model.maxSpeed = (float) Math.max(0.6, Math.min(8, maxSpeed));
+        public void learned(Planner.Scene game) {
+            model.learn(game);
+        }
+
+        @Override
+        public void broke(String record) {
+            model.breaks = record;
         }
 
         @Override

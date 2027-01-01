@@ -576,12 +576,34 @@ final class Detector {
     }
 
     /** Fits a line through the middle of the stroke of this kind near this angle; its slope is the aim. */
+    /** The slope of the line through these points, minding not those that stray from the rest. */
+    private static double slope(double[] x, double[] y, int n, double stray) {
+        double slope = 0, base = 0;
+        for (int round = 0; round < 4; round++) {
+            double limit = round == 0 ? 1e9 : Math.max(stray, stray * (8 >> round)), sx = 0, sy = 0, sxx = 0, sxy = 0;
+            int used = 0;
+            for (int i = 0; i < n; i++) {
+                if (Math.abs(y[i] - base - slope * x[i]) > limit) continue;
+                used++;
+                sx += x[i];
+                sy += y[i];
+                sxx += x[i] * x[i];
+                sxy += x[i] * y[i];
+            }
+            if (used < 0.4 * n || used < 3) break;
+            slope = (used * sxy - sx * sy) / (used * sxx - sx * sx);
+            base = (sy - slope * sx) / used;
+        }
+        return slope;
+    }
+
     private double refine(Ball cue, double a, int kind) {
         fitted = 0;
         double reach = (kind == WHITE ? 20 : 34) * cue.r, band = (kind == WHITE ? 0.5 : 0.8) * cue.r;
         double widest = (kind == WHITE ? 0.6 : 1.1) * cue.r, gap = (kind == WHITE ? 0.4 : 1) * cue.r;
         for (int pass = 0; pass < 2; pass++) {
-            double dx = Math.cos(a), dy = Math.sin(a), st = 0, so = 0, stt = 0, sto = 0;
+            double dx = Math.cos(a), dy = Math.sin(a);
+            double[] ts = new double[(int) reach + 2], os = new double[ts.length];
             int misses = 0, count = 0;
             for (double t = 1.4 * cue.r; t <= reach && misses < gap; t += 1) {
                 double off = 0, sum = 0;
@@ -596,19 +618,16 @@ final class Detector {
                     if (k > 0.5) n++;
                 }
                 misses = n > 0 ? 0 : count > 0 || t > 6 * cue.r ? misses + 1 : 0;
-                // Wider than a line: a ring or a ball at its end.
+                // Wider than a line: a ring or a ball at its end. What leaves that goes another way.
+                if (kind == WHITE && n * 0.25 > widest && count > 3 * cue.r) break;
                 if (n == 0 || n * 0.25 > widest) continue;
-                off /= sum;
-                count++;
-                st += t;
-                so += off;
-                stt += t * t;
-                sto += t * off;
+                ts[count] = t;
+                os[count++] = off / sum;
             }
             // Too short to have a slope of its own.
             if (count < 2 * cue.r) return a;
             fitted = count;
-            a += Math.atan((count * sto - st * so) / (count * stt - st * st));
+            a += Math.atan(slope(ts, os, count, 0.1 * cue.r));
         }
         return a;
     }
