@@ -60,6 +60,10 @@
     <string name="choose_game">اختار اللعبة</string>
     <string name="chosen_game">اللعبة: %s (اضغط للتغيير)</string>
     <string name="open_game">▶ افتح اللعبة</string>
+    <string name="keep_game">📦 احفظ ملف اللعبة</string>
+    <string name="keeping_game">جاي أحفظ…</string>
+    <string name="kept_game">✅ انحفظ بمجلد التنزيلات:\n%1$s\n\nنوع اللعبة: %2$s\nالحجم: %3$d ميغا\n\nصوّر هاي الرسالة ودزها ويه الملف.</string>
+    <string name="not_kept">❌ ما انحفظ الملف: %s</string>
     <string name="teach">✋ اللعبة</string>
     <string name="teach_rows">🎱 خانات كراتي</string>
     <string name="teach_rows_done">انحفظ ✅ هسه يعرف كراتك من خاناتها</string>

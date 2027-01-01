@@ -22,6 +22,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -36,7 +38,7 @@ public class MainActivity extends Activity {
     }
 
     private SharedPreferences prefs;
-    private TextView overlay, gestures, choose, open;
+    private TextView overlay, gestures, choose, open, keep;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -63,6 +65,10 @@ public class MainActivity extends Activity {
         Ui.add(card, open, ui.px(8));
         Ui.add(card, ui.row(ui.button(getString(R.string.start), Ui.FIELD, Ui.FIELD, v -> startOverlay()),
                 ui.button(getString(R.string.stop), Ui.FIELD, Ui.FIELD, v -> stopService(new Intent(this, OverlayService.class)))), ui.px(8));
+
+        keep = button(ui, card, v -> keepGame());
+        keep.setText(R.string.keep_game);
+        keep.setVisibility(Build.VERSION.SDK_INT >= 29 ? View.VISIBLE : View.GONE);
 
         card = card(ui, box, R.string.step_help);
         TextView help = ui.text(getString(R.string.help), 15, Ui.TEXT, false);
@@ -106,6 +112,7 @@ public class MainActivity extends Activity {
         choose.setText(name == null ? getString(R.string.choose_game) : getString(R.string.chosen_game, name));
         open.setEnabled(name != null);
         open.setAlpha(name != null ? 1 : 0.45f);
+        keep.setAlpha(name != null ? 1 : 0.45f);
     }
 
     private String nameOf(String id) {
@@ -155,6 +162,32 @@ public class MainActivity extends Activity {
             prefs.edit().putString(GAME, apps.get(i).id).apply();
             onResume();
         }).show();
+    }
+
+    /** Saves the chosen game as a file, so that lines can be built into the game itself. */
+    private void keepGame() {
+        String id = prefs.getString(GAME, null);
+        if (nameOf(id) == null || !keep.isEnabled()) return;
+        keep.setEnabled(false);
+        keep.setText(R.string.keeping_game);
+        new Thread(() -> {
+            String said;
+            try {
+                List<File> parts = GameFile.parts(getPackageManager().getApplicationInfo(id, 0));
+                long size = 0;
+                for (File f : parts) size += f.length();
+                GameFile.save(this, parts);
+                said = getString(R.string.kept_game, GameFile.NAME, GameFile.madeWith(parts), Math.max(1, size >> 20));
+            } catch (PackageManager.NameNotFoundException | IOException | RuntimeException e) {
+                said = getString(R.string.not_kept, String.valueOf(e.getMessage()));
+            }
+            String text = said;
+            runOnUiThread(() -> {
+                keep.setEnabled(true);
+                keep.setText(R.string.keep_game);
+                if (!isFinishing()) new AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show();
+            });
+        }).start();
     }
 
     private boolean startOverlay() {

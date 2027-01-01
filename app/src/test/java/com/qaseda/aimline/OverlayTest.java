@@ -347,6 +347,27 @@ public class OverlayTest {
         }
     }
 
+    /** The saved game holds every part of it, byte for byte. */
+    @Test public void packsTheGame() throws Exception {
+        java.io.File web = java.io.File.createTempFile("base", ".apk"), lib = java.io.File.createTempFile("split", ".apk");
+        for (java.io.File f : new java.io.File[] {web, lib}) {
+            try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(f))) {
+                z.putNextEntry(new java.util.zip.ZipEntry(f == web ? "assets/www/index.html" : "lib/arm64-v8a/libflutter.so"));
+                z.write(new byte[100000]);
+            }
+        }
+        assertEquals("HTML", GameFile.madeWith(java.util.Arrays.asList(web)));
+        assertEquals("Flutter", GameFile.madeWith(java.util.Arrays.asList(web, lib)));
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        GameFile.pack(java.util.Arrays.asList(web, lib), out);
+        java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(out.toByteArray()));
+        for (java.io.File f : new java.io.File[] {web, lib}) {
+            assertTrue(in.getNextEntry().getName().endsWith(f.getName()));
+            org.junit.Assert.assertArrayEquals(java.nio.file.Files.readAllBytes(f.toPath()), in.readAllBytes());
+        }
+        assertNull(in.getNextEntry());
+    }
+
     @Test public void easingArrives() {
         Model to = new Model(), m = new Model();
         to.move(Model.AIM, 0.9f, 0.9f);
