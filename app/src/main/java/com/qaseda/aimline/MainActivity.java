@@ -17,7 +17,6 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -37,33 +36,41 @@ public class MainActivity extends Activity {
     }
 
     private SharedPreferences prefs;
-    private Button overlay, gestures, choose, open;
+    private TextView overlay, gestures, choose, open;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        box.setPadding(pad, 2 * pad, pad, pad);
+        Ui ui = new Ui(this);
+        LinearLayout box = ui.column();
+        box.setPadding(ui.px(20), ui.px(36), ui.px(20), ui.px(28));
+        Ui.add(box, ui.text("🎱  " + getString(R.string.app_name), 28, Ui.TEXT, true), 0);
 
-        text(box, R.string.app_name, 28);
-        text(box, R.string.step_allow, 18);
-        overlay = button(box, v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, self())));
-        gestures = button(box, v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        button(box, v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self())))
-                .setText(R.string.restricted);
-        text(box, R.string.step_game, 18);
-        choose = button(box, v -> chooseGame());
-        open = button(box, v -> openGame());
-        open.setText(R.string.open_game);
-        button(box, v -> startOverlay()).setText(R.string.start);
-        button(box, v -> stopService(new Intent(this, OverlayService.class))).setText(R.string.stop);
-        text(box, R.string.help, 16);
+        LinearLayout card = card(ui, box, R.string.step_allow);
+        overlay = button(ui, card, v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, self())));
+        gestures = button(ui, card, v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        TextView locked = button(ui, card, v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self())));
+        locked.setText(R.string.restricted);
+        locked.setTextSize(12);
+        locked.setTextColor(Ui.FAINT);
+
+        card = card(ui, box, R.string.step_game);
+        choose = button(ui, card, v -> chooseGame());
+        open = ui.button(getString(R.string.open_game), Ui.GREEN, Ui.GREEN_2, v -> openGame());
+        open.setTextSize(17);
+        open.setMinHeight(ui.px(52));
+        Ui.add(card, open, ui.px(8));
+        Ui.add(card, ui.row(ui.button(getString(R.string.start), Ui.FIELD, Ui.FIELD, v -> startOverlay()),
+                ui.button(getString(R.string.stop), Ui.FIELD, Ui.FIELD, v -> stopService(new Intent(this, OverlayService.class)))), ui.px(8));
+
+        card = card(ui, box, R.string.step_help);
+        TextView help = ui.text(getString(R.string.help), 15, Ui.TEXT, false);
+        help.setLineSpacing(0, 1.15f);
+        Ui.add(card, help, ui.px(4));
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(0xFF080C17);
         scroll.addView(box);
         setContentView(scroll);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -75,19 +82,18 @@ public class MainActivity extends Activity {
         return Uri.parse("package:" + getPackageName());
     }
 
-    private void text(LinearLayout box, int text, int size) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(size);
-        t.setPadding(0, 24, 0, 12);
-        box.addView(t);
+    private static LinearLayout card(Ui ui, LinearLayout box, int title) {
+        LinearLayout card = ui.column();
+        card.setPadding(ui.px(16), ui.px(12), ui.px(16), ui.px(16));
+        card.setBackground(ui.box(0xFF0F1628, 0xFF141D33, 18, Ui.LINE));
+        card.addView(ui.text(ui.context.getString(title), 16, Ui.TEXT, true));
+        Ui.add(box, card, ui.px(16));
+        return card;
     }
 
-    private Button button(LinearLayout box, View.OnClickListener action) {
-        Button b = new Button(this);
-        b.setAllCaps(false);
-        b.setOnClickListener(action);
-        box.addView(b);
+    private static TextView button(Ui ui, LinearLayout box, View.OnClickListener action) {
+        TextView b = ui.button("", Ui.FIELD, Ui.FIELD, action);
+        Ui.add(box, b, ui.px(8));
         return b;
     }
 
@@ -99,6 +105,7 @@ public class MainActivity extends Activity {
         String name = nameOf(prefs.getString(GAME, null));
         choose.setText(name == null ? getString(R.string.choose_game) : getString(R.string.chosen_game, name));
         open.setEnabled(name != null);
+        open.setAlpha(name != null ? 1 : 0.45f);
     }
 
     private String nameOf(String id) {

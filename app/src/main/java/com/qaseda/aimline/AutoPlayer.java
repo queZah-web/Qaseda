@@ -113,7 +113,10 @@ final class AutoPlayer {
     /** Whether the cue has turned out to point the other way from how it is read. */
     private boolean reversed;
     private boolean aimSeen;
-    private int straightShots;
+    /** Evidence that the cue is read the right way round; below -1 it is not. */
+    private double straight;
+    /** Whether the last shot went rather as if the cue had been read backwards, and so teaches nothing. */
+    private boolean odd;
     /** Power places tried since a shot last worked. */
     private int tried;
     /** Whether a touch on the table shoots as it lifts, away from where the finger pulled. */
@@ -148,7 +151,7 @@ final class AutoPlayer {
     private boolean cueKnown;
     private int confirmed;
     /** Pictures in a row that did not show the cue, and shots in a row that looked reversed. */
-    private int blinks, oppositeShots;
+    private int blinks;
     /** Where the last drag should have left the cue, and how often lately it did. */
     private double expected = Double.NaN;
     private int obedient;
@@ -428,12 +431,12 @@ final class AutoPlayer {
                     later(200, () -> settle(null, 0, 0));
                     return;
                 }
-                if (mismatch(now, shotAngle) < 1.5 * now.r) patience = Math.max(1200, patience / 2);
+                if (mismatch(now, shotAngle, 1) < 1.5 * now.r) patience = Math.max(1200, patience / 2);
             }
             if (forced) {
                 forced = false;
                 idleTable = null;
-                if (!idle && mismatch(now, shotAngle) < 1.5 * now.r) turnWrong = true;
+                if (!idle && mismatch(now, shotAngle, 1) < 1.5 * now.r) turnWrong = true;
                 if (idle) {
                     // It really was not our turn.
                     before = null;
@@ -502,7 +505,7 @@ final class AutoPlayer {
         port.doing(Step.THINKING);
         port.compute(() -> {
             if (last != null && moved && shot != null) {
-                learner.add(last, shotAngle, shotPower, shot.spinX, shot.spinY, ended);
+                if (!odd) learner.add(last, shotAngle, shotPower, shot.spinX, shot.spinY, ended);
                 learner.fit(now, LEARN_MS);
             }
             // Nothing has changed, so neither does the decision.
@@ -570,24 +573,43 @@ final class AutoPlayer {
     /** Whether the last shot makes sense only if it went the opposite way from how the cue was read. */
     private void checkDirection(Planner.Scene now) {
         if (!aimSeen) return;
-        double as = mismatch(now, shotAngle), opposite = mismatch(now, shotAngle + Math.PI);
-        boolean looksReversed = as > 1.5 * now.r && opposite < 0.4 * as;
+        double as = 1e9, opposite = 1e9;
+        // How hard the game hits is not known yet at first.
+        for (double hard : new double[] {1, 0.7, 0.85, 1.2, 1.45}) {
+            as = Math.min(as, mismatch(now, shotAngle, hard));
+            opposite = Math.min(opposite, mismatch(now, shotAngle + Math.PI, hard));
+        }
+        // Balls scatter by chance, but the first one in the way must have been moved.
+        boolean missed = untouched(now, shotAngle), missedBehind = untouched(now, shotAngle + Math.PI);
+        // What was missed may never have been a ball, unless another one the opposite way has gone.
+        missed &= Planner.reaches(before, shotAngle + Math.PI, shotPower) >= 0;
+        double lean = missed == missedBehind ? Math.log((as + 0.1 * now.r) / (opposite + 0.1 * now.r)) : missed ? 1.2 : -1.2;
+        odd = lean > 0;
         // After shots that went as read, one that did not is chance; the cue has not turned round.
-        oppositeShots = looksReversed ? oppositeShots + 1 : 0;
-        if (as < 0.4 * opposite) straightShots++;
-        if (looksReversed && (straightShots == 0 || oppositeShots >= 3)) {
+        straight = Math.min(3, straight - Math.max(-1.2, Math.min(1.2, lean)));
+        if (straight < -1) {
             reversed = !reversed;
-            oppositeShots = straightShots = 0;
+            straight = 0;
+            learner.forget();
         }
     }
 
     /** How far, per ball, the table is from where this shot would have left it. */
-    private double mismatch(Planner.Scene now, double angle) {
+    /** Whether a shot that way would have hit a ball that still lies where it was. */
+    private boolean untouched(Planner.Scene now, double angle) {
+        int first = Planner.reaches(before, angle, shotPower);
+        if (first < 0) return false;
+        double[] was = before.balls.get(first);
+        for (double[] b : now.balls) if (Math.hypot(b[0] - was[0], b[1] - was[1]) < 0.12 * now.r) return true;
+        return false;
+    }
+
+    private double mismatch(Planner.Scene now, double angle, double hard) {
         double[][] all = new double[before.balls.size() + 1][];
         all[0] = before.cue;
         for (int i = 1; i < all.length; i++) all[i] = before.balls.get(i - 1);
         List<Sim.Track> tracks = Sim.play(before.left, before.top, before.right, before.bottom, before.r, all,
-                Math.cos(angle), Math.sin(angle), before.speed(shotPower), shot.spinX * before.spin, shot.spinY * before.spin,
+                Math.cos(angle), Math.sin(angle), hard * before.speed(shotPower), shot.spinX * before.spin, shot.spinY * before.spin,
                 false, before.physics).tracks;
         boolean[] gone = new boolean[all.length];
         double[][] after = all.clone();

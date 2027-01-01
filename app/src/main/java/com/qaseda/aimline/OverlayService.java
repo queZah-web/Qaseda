@@ -64,9 +64,14 @@ public class OverlayService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout menu;
     private TextView menuButton;
-    private LinearLayout items;
+    private View items;
+    private Ui.Shade shade;
+    /** Where the button was before the card pushed it aside. */
+    private Point buttonAt;
     private WindowManager.LayoutParams menuParams;
-    private TextView lockItem, tableItem, padItem, levelItem, speedItem, mineItem, marksItem, spinItem, blackItem;
+    private Ui.Toggle lockItem, tableItem, padItem, marksItem, blackItem;
+    private Ui.Choice levelItem, speedItem, mineItem, spinItem;
+    private Ui.Stepper speedStep, sizeStep, countStep;
     private AutoPlayer auto;
     /** What to do once the screen may be seen. */
     private Runnable afterConsent;
@@ -319,7 +324,7 @@ public class OverlayService extends Service {
             return;
         }
         scanning = true;
-        items.setVisibility(View.GONE);
+        openMenu(false);
         setShown(false);
         main.postDelayed(() -> grab(px -> {
             scanning = false;
@@ -542,20 +547,21 @@ public class OverlayService extends Service {
         picture(this::startAuto, this::beginAuto);
     }
 
-    private void startTeaching() {
-        picture(this::startTeaching, px -> {
+    /** Either the whole game, or only where the players' own balls are shown. */
+    private void startTeaching(boolean rows) {
+        picture(() -> startTeaching(rows), px -> {
             if (px == null) {
                 if (GestureService.canLook() && screen == null) {
                     GestureService.cannotLook();
-                    startTeaching();
+                    startTeaching(rows);
                     return;
                 }
                 refresh();
                 message(getString(R.string.auto_no_picture));
                 return;
             }
-            if (!model.taught) model.suggestCloth(Layout.find(px, w, h), w, h);
-            teach = new TeachView(this, model, px, w, h, new TeachView.Listener() {
+            if (!model.taught && !rows) model.suggestCloth(Layout.find(px, w, h), w, h);
+            teach = new TeachView(this, model, px, w, h, rows, new TeachView.Listener() {
                 @Override
                 public void openSpin() {
                     teach.setVisibility(View.GONE);
@@ -572,8 +578,8 @@ public class OverlayService extends Service {
                 @Override
                 public void done(boolean finished) {
                     stopTeaching();
-                    if (finished) {
-                        model.save(prefs);
+                    if (finished) model.save(prefs);
+                    if (finished && !rows) {
                         Taught looks = model.looks;
                         File file = looksFile();
                         worker.execute(() -> {
@@ -583,13 +589,13 @@ public class OverlayService extends Service {
                                 main.post(() -> message(getString(R.string.teach_unsaved)));
                             }
                         });
-                    } else {
+                    } else if (!finished) {
                         model.load(prefs);
                     }
                     placeHandles();
                     refresh();
                     if (!finished) return;
-                    Toast.makeText(OverlayService.this, R.string.teach_done, Toast.LENGTH_LONG).show();
+                    Toast.makeText(OverlayService.this, rows ? R.string.teach_rows_done : R.string.teach_done, Toast.LENGTH_LONG).show();
                     // At once, so that it can be seen whether it was understood.
                     startLive();
                 }
@@ -614,7 +620,7 @@ public class OverlayService extends Service {
         lastMessage = text;
         messageItem.setText(text);
         messageItem.setVisibility(View.VISIBLE);
-        items.setVisibility(View.VISIBLE);
+        openMenu(true);
     }
 
     private void saveReport() {
@@ -702,7 +708,8 @@ public class OverlayService extends Service {
         private final boolean upright;
         /** For telling what worked: balls last seen, whether the cue has turned, and how touches went. */
         private int balls, shots, touches, cut;
-        private boolean cueBall, turned;
+        private boolean cueBall, turned, shooting;
+        private final LiveReader eyes = new LiveReader(model, new java.util.ArrayList<>());
         private double[] lastAim;
 
         GamePort(boolean upright) {
@@ -728,7 +735,10 @@ public class OverlayService extends Service {
 
         @Override
         public void doing(AutoPlayer.Step step) {
-            if (step == AutoPlayer.Step.SHOOTING) shots++;
+            if (step == AutoPlayer.Step.SHOOTING) {
+                shots++;
+                shooting = true;
+            }
             menuButton.setText(steps[step.ordinal()] + (balls > 0 ? " " + balls : ""));
         }
 
@@ -744,9 +754,19 @@ public class OverlayService extends Service {
 
         @Override
         public void look(Consumer<Planner.Scene> then) {
+            // Our lines may stay where they are, as they can be painted out of the picture.
+            boolean over = turned && lines.getVisibility() == View.VISIBLE;
+            if (over) {
+                look(then, true);
+                return;
+            }
             hideLines();
+            look(then, false);
+        }
+
+        private void look(Consumer<Planner.Scene> then, boolean over) {
             // Only what was still on the screen a moment ago needs time to disappear.
-            long wait = Math.max(0, hidden + 130 - SystemClock.uptimeMillis());
+            long wait = over ? 0 : Math.max(0, hidden + 130 - SystemClock.uptimeMillis());
             main.postDelayed(() -> {
                 grab(px -> {
                     int gw = w, gh = h;
@@ -754,16 +774,23 @@ public class OverlayService extends Service {
                         then.accept(null);
                         return;
                     }
+                    LinesView drawn = lines;
                     worker.execute(() -> {
                         Planner.Scene scene = null;
                         try {
-                            scene = model.see(px, gw, gh);
+                            scene = eyes.scene(px, gw, gh, over ? drawn.covered(gw, gh) : null, LinesView.MASK_SCALE);
                         } catch (RuntimeException e) {
                             // One odd picture must not end everything; the next look may go well.
                             android.util.Log.e("AimLine", "look", e);
                         }
                         Planner.Scene s = scene;
                         main.post(() -> {
+                            if (lines != null && over && (s == null || s.cue == null || s.aim == null)) {
+                                // Perhaps just what our lines lay over: once more without them.
+                                hideLines();
+                                look(then, false);
+                                return;
+                            }
                             note(s);
                             then.accept(s);
                         });
@@ -787,8 +814,9 @@ public class OverlayService extends Service {
             }
             // Some phones drop touches that pass through another app's window; stay out of the way
             // until the cue is known to follow.
-            // When playing fast they go at once, so that the next look need not wait for it.
-            if (!turned || model.speed == 2) hideLines();
+            if (!turned) hideLines();
+            else if (shooting) lines.setFaded(true);
+            shooting = false;
             double[][] at = new double[points.length][];
             for (int i = 0; i < at.length; i++) at[i] = real(points[i]);
             main.postDelayed(() -> {
@@ -903,90 +931,150 @@ public class OverlayService extends Service {
     }
 
     private void buildMenu() {
+        Ui ui = new Ui(this);
         menu = new LinearLayout(this);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        TextView button = item("🎱", null);
-        button.setTextSize(20);
-        menu.addView(button);
-        menuButton = button;
+        menu.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        menuButton = ui.text("🎱", 20, Color.WHITE, true);
+        menuButton.setGravity(Gravity.CENTER);
+        menuButton.setMinWidth(ui.px(BUTTON));
+        menuButton.setMinHeight(ui.px(BUTTON));
+        menuButton.setPadding(ui.px(8), 0, ui.px(8), 0);
+        menuButton.setBackground(ui.pressable(0xF22A3A66, 0xF2131B33, BUTTON / 2f, 0x66FFFFFF));
+        menu.addView(menuButton, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        items = new LinearLayout(this);
-        items.setOrientation(LinearLayout.VERTICAL);
+        shade = new Ui.Shade(this);
+        items = shade;
         items.setVisibility(View.GONE);
-        menu.addView(items);
-        messageItem = item("", v -> messageItem.setVisibility(View.GONE));
-        messageItem.setMaxWidth(Math.round(300 * dp));
-        messageItem.setTextColor(0xFFFFE04A);
+        shade.setBackground(ui.box(Ui.CARD, 0xF5141D33, 20, 0x33FFFFFF));
+        shade.setClipToOutline(true);
+        LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(ui.px(CARD_WIDTH), LinearLayout.LayoutParams.WRAP_CONTENT);
+        beside.leftMargin = ui.px(8);
+        menu.addView(shade, beside);
+        LinearLayout card = ui.column();
+        card.setPadding(ui.px(14), ui.px(10), ui.px(14), ui.px(14));
+        shade.addView(card);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(ui.text(getString(R.string.app_name), 18, Ui.TEXT, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView fold = ui.button(getString(R.string.fold), Ui.FIELD, Ui.FIELD, v -> openMenu(false));
+        fold.setMinHeight(ui.px(34));
+        head.addView(fold);
+        Ui.add(card, head, 0);
+        messageItem = ui.text("", 13, Ui.YELLOW, false);
+        messageItem.setPadding(ui.px(10), ui.px(8), ui.px(10), ui.px(8));
+        messageItem.setBackground(ui.box(0xFF2B2714, 0xFF2B2714, 10, 0x55FFD86B));
         messageItem.setVisibility(View.GONE);
-        items.addView(messageItem);
-        addPair(R.string.teach, v -> startTeaching(), R.string.auto, v -> startAuto());
-        TextView[] row = addPair(R.string.level, v -> model.level = (model.level + 1) % 3,
-                R.string.speed, v -> model.speed = (model.speed + 1) % 3);
-        levelItem = row[0];
-        speedItem = row[1];
-        mineItem = add(v -> model.mine = (model.mine + 1) % 4);
-        liveItem = addPair(R.string.live, v -> liveByHand(), R.string.report, v -> saveReport())[0];
-        row = addPair(R.string.marks, v -> {
-            model.marks = !model.marks || model.locked;
-            model.locked = false;
-        }, R.string.lock, v -> model.locked = !model.locked);
-        marksItem = row[0];
-        lockItem = row[1];
-        add(v -> scan()).setText(R.string.scan);
-        row = addPair(R.string.table, v -> {
+        messageItem.setOnClickListener(v -> messageItem.setVisibility(View.GONE));
+        Ui.add(card, messageItem, ui.px(8));
+
+        TextView play = ui.button(getString(R.string.auto), Ui.GREEN, Ui.GREEN_2, act(this::startAuto));
+        play.setTextSize(17);
+        play.setMinHeight(ui.px(52));
+        Ui.add(card, play, ui.px(10));
+        liveItem = ui.button(getString(R.string.live), Ui.FIELD, Ui.FIELD, act(this::liveByHand));
+        Ui.add(card, liveItem, ui.px(8));
+
+        String[] levels = {getString(R.string.level_natural), getString(R.string.level_pro), getString(R.string.level_perfect)};
+        levelItem = ui.new Choice(getString(R.string.level), levels, i -> act(() -> model.level = i).onClick(null));
+        Ui.add(card, levelItem, ui.px(12));
+        String[] speeds = {getString(R.string.speed_slow), getString(R.string.speed_normal), getString(R.string.speed_fast)};
+        speedItem = ui.new Choice(getString(R.string.speed), speeds, i -> act(() -> model.speed = i).onClick(null));
+        Ui.add(card, speedItem, ui.px(10));
+        mineItem = ui.new Choice(getString(R.string.mine), getResources().getStringArray(R.array.mine), i -> act(() -> model.mine = i).onClick(null));
+        Ui.add(card, mineItem, ui.px(10));
+
+        Ui.add(card, ui.text(getString(R.string.teaching), 12, Ui.FAINT, false), ui.px(12));
+        Ui.add(card, ui.row(ui.button(getString(R.string.teach), Ui.FIELD, Ui.FIELD, act(() -> startTeaching(false))),
+                ui.button(getString(R.string.teach_rows), Ui.FIELD, Ui.FIELD, act(() -> startTeaching(true)))), ui.px(4));
+        Ui.add(card, ui.button(getString(R.string.report), Ui.FIELD, Ui.FIELD, act(this::saveReport)), ui.px(8));
+
+        LinearLayout more = ui.column();
+        more.setVisibility(View.GONE);
+        TextView unfold = ui.button(getString(R.string.more), 0, 0, null);
+        unfold.setTextColor(Ui.FAINT);
+        unfold.setOnClickListener(v -> {
+            boolean open = more.getVisibility() == View.GONE;
+            more.setVisibility(open ? View.VISIBLE : View.GONE);
+            unfold.setText(open ? R.string.less : R.string.more);
+            if (open) shade.post(() -> shade.smoothScrollTo(0, unfold.getTop()));
+        });
+        Ui.add(card, unfold, ui.px(6));
+        Ui.add(card, more, 0);
+        padItem = ui.new Toggle(getString(R.string.pad), () -> act(() -> model.pad = !model.pad).onClick(null));
+        Ui.add(more, padItem, 0);
+        tableItem = ui.new Toggle(getString(R.string.table), () -> act(() -> {
             model.table = !model.table || model.locked;
             model.locked = false;
-        }, R.string.pad, v -> model.pad = !model.pad);
-        tableItem = row[0];
-        padItem = row[1];
-        addPair(R.string.ball_add, v -> model.balls = Math.min(Model.MAX_BALLS, model.balls + 1),
-                R.string.ball_remove, v -> model.balls = Math.max(0, model.balls - 1));
-        addPair(R.string.speed_up, v -> model.maxSpeed = Math.min(8f, model.maxSpeed * 1.06f),
-                R.string.speed_down, v -> model.maxSpeed = Math.max(0.6f, model.maxSpeed / 1.06f));
-        addPair(R.string.size_up, v -> model.ball = Math.min(0.04f, model.ball + 0.001f),
-                R.string.size_down, v -> model.ball = Math.max(0.006f, model.ball - 0.001f));
-        row = addPair(R.string.spin_off, v -> {
-            model.spinMode = (model.spinMode + 1) % 3;
-            model.marks = model.spinMode != AutoPlayer.SPIN_OFF;
+        }).onClick(null));
+        Ui.add(more, tableItem, 0);
+        marksItem = ui.new Toggle(getString(R.string.marks), () -> act(() -> {
+            model.marks = !model.marks || model.locked;
             model.locked = false;
-        }, R.string.black_never, v -> model.neverBlack = !model.neverBlack);
-        spinItem = row[0];
-        blackItem = row[1];
-        add(v -> stopSelf()).setText(R.string.close);
+        }).onClick(null));
+        Ui.add(more, marksItem, 0);
+        lockItem = ui.new Toggle(getString(R.string.lock), () -> act(() -> model.locked = !model.locked).onClick(null));
+        Ui.add(more, lockItem, 0);
+        blackItem = ui.new Toggle(getString(R.string.black_last), () -> act(() -> model.neverBlack = !model.neverBlack).onClick(null));
+        Ui.add(more, blackItem, 0);
+        String[] spins = {getString(R.string.spin_off), getString(R.string.spin_direct), getString(R.string.spin_popup)};
+        spinItem = ui.new Choice(getString(R.string.spin), spins, i -> act(() -> {
+            model.spinMode = i;
+            model.marks = i != AutoPlayer.SPIN_OFF;
+            model.locked = false;
+        }).onClick(null));
+        Ui.add(more, spinItem, ui.px(8));
+        speedStep = ui.new Stepper(getString(R.string.ball_speed), getString(R.string.speed_down), getString(R.string.speed_up),
+                i -> act(() -> model.maxSpeed = Math.max(0.6f, Math.min(8f, model.maxSpeed * (i > 0 ? 1.06f : 1 / 1.06f)))).onClick(null));
+        Ui.add(more, speedStep, ui.px(10));
+        sizeStep = ui.new Stepper(getString(R.string.ball_size), getString(R.string.size_down), getString(R.string.size_up),
+                i -> act(() -> model.ball = Math.max(0.006f, Math.min(0.04f, model.ball + 0.001f * i))).onClick(null));
+        Ui.add(more, sizeStep, ui.px(6));
+        countStep = ui.new Stepper(getString(R.string.ball_count), getString(R.string.ball_remove), getString(R.string.ball_add),
+                i -> act(() -> model.balls = Math.max(0, Math.min(Model.MAX_BALLS, model.balls + i))).onClick(null));
+        Ui.add(more, countStep, ui.px(6));
+        Ui.add(more, ui.button(getString(R.string.scan), Ui.FIELD, Ui.FIELD, act(this::scan)), ui.px(8));
+        TextView close = ui.button(getString(R.string.close), 0, 0, act(this::stopSelf));
+        close.setTextColor(Ui.RED);
+        Ui.add(card, close, 0);
 
         menuParams = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0);
         menuParams.x = Math.round(8 * dp);
         menuParams.y = Math.round(8 * dp);
-        makeDraggable(button);
+        makeDraggable(menuButton);
         wm.addView(menu, menuParams);
     }
 
-    private TextView add(View.OnClickListener action) {
-        TextView t = action(action);
-        items.addView(t);
-        return t;
+    private static final int BUTTON = 48, CARD_WIDTH = 300;
+
+    /** Opens the card beside the button, moving both as far as needed for all of it to fit. */
+    private void openMenu(boolean open) {
+        if (open == (items.getVisibility() == View.VISIBLE)) return;
+        if (!open) {
+            items.setVisibility(View.GONE);
+            if (buttonAt != null) placeMenu(buttonAt.x, buttonAt.y);
+            buttonAt = null;
+            return;
+        }
+        buttonAt = new Point(menuParams.x, menuParams.y);
+        shade.tallest = h - Math.round(16 * dp);
+        items.setVisibility(View.VISIBLE);
+        menu.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int edge = Math.round(8 * dp);
+        placeMenu(Math.max(0, Math.min(menuParams.x, w - menu.getMeasuredWidth() - edge)),
+                Math.max(edge, Math.min(menuParams.y, h - menu.getMeasuredHeight() - edge)));
+        items.setAlpha(0);
+        items.setTranslationX(-12 * dp);
+        items.animate().alpha(1).translationX(0).setDuration(160).start();
     }
 
-    /** Two buttons side by side, to keep the menu short enough for a landscape phone. */
-    private TextView[] addPair(int plus, View.OnClickListener onPlus, int minus, View.OnClickListener onMinus) {
-        LinearLayout row = new LinearLayout(this);
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        TextView a = action(onPlus), b = action(onMinus);
-        a.setText(plus);
-        b.setText(minus);
-        row.addView(a, half);
-        row.addView(b, half);
-        items.addView(row);
-        return new TextView[] {a, b};
-    }
-
-    private TextView action(View.OnClickListener action) {
-        return item("", v -> {
-            action.onClick(v);
+    /** What a press does, then everything shown anew and kept. */
+    private View.OnClickListener act(Runnable action) {
+        return v -> {
+            action.run();
             if (!scanning && auto == null && teach == null) refresh();
             model.save(prefs);
-        });
+        };
     }
 
     private TextView item(String text, View.OnClickListener click) {
@@ -1013,7 +1101,7 @@ public class OverlayService extends Service {
         int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         button.setOnClickListener(v -> {
             if (auto != null) auto.stop();
-            else items.setVisibility(items.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
+            else openMenu(items.getVisibility() == View.GONE);
         });
         button.setOnTouchListener(new View.OnTouchListener() {
             private float downX, downY;
@@ -1033,6 +1121,7 @@ public class OverlayService extends Service {
                         break;
                     case MotionEvent.ACTION_MOVE:
                         dragging |= Math.hypot(dx, dy) > slop;
+                        if (dragging) openMenu(false);
                         if (dragging) placeMenu(startX + Math.round(dx), startY + Math.round(dy));
                         break;
                     case MotionEvent.ACTION_UP:
@@ -1047,23 +1136,28 @@ public class OverlayService extends Service {
 
     /** Keeps the button itself on screen, so the menu can always be reached. */
     private void placeMenu(int x, int y) {
-        int size = Math.round(44 * dp);
+        int size = Math.round(BUTTON * dp);
         menuParams.x = Math.max(0, Math.min(w - size, x));
         menuParams.y = Math.max(0, Math.min(h - size, y));
         wm.updateViewLayout(menu, menuParams);
     }
 
     private void refresh() {
+        Ui ui = new Ui(this);
         liveItem.setText(live ? R.string.live_off : R.string.live);
-        lockItem.setText(model.locked ? R.string.unlock : R.string.lock);
-        tableItem.setAlpha(model.table ? 1f : 0.6f);
-        padItem.setAlpha(model.pad ? 1f : 0.6f);
-        marksItem.setAlpha(model.marks ? 1f : 0.6f);
-        spinItem.setText(new int[] {R.string.spin_off, R.string.spin_direct, R.string.spin_popup}[model.spinMode]);
-        blackItem.setText(model.neverBlack ? R.string.black_never : R.string.black_last);
-        levelItem.setText(new int[] {R.string.level_natural, R.string.level_pro, R.string.level_perfect}[model.level]);
-        mineItem.setText(getResources().getStringArray(R.array.mine)[model.mine]);
-        speedItem.setText(new int[] {R.string.speed_slow, R.string.speed_normal, R.string.speed_fast}[model.speed]);
+        liveItem.setBackground(live ? ui.pressable(Ui.BLUE, Ui.BLUE_2, 12, 0) : ui.pressable(Ui.FIELD, Ui.FIELD, 12, Ui.LINE));
+        lockItem.show(model.locked);
+        tableItem.show(model.table);
+        padItem.show(model.pad);
+        marksItem.show(model.marks);
+        blackItem.show(!model.neverBlack);
+        spinItem.show(model.spinMode);
+        levelItem.show(model.level);
+        mineItem.show(model.mine);
+        speedItem.show(model.speed);
+        speedStep.show(String.format(java.util.Locale.US, "%.1f", model.maxSpeed));
+        sizeStep.show(String.format(java.util.Locale.US, "%.1f", 1000 * model.ball));
+        countStep.show(String.valueOf(model.balls));
         setShown(true);
         lines.changed();
     }

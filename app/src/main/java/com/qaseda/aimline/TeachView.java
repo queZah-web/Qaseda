@@ -27,10 +27,10 @@ final class TeachView extends View {
     }
 
     static final int TOP_LEFT = 0, BOTTOM_RIGHT = 1, CUE = 2, BALLS = 3, BLACK = 4, STICK = 5, POWER = 6,
-            SPIN_OPEN = 7, SPIN_CENTER = 8, SPIN_EDGE = 9, SPIN_CLOSE = 10;
+            SPIN_OPEN = 7, SPIN_CENTER = 8, SPIN_EDGE = 9, SPIN_CLOSE = 10, OURS = 11, THEIRS = 12;
     /** The mark set by each step that sets just one. */
     private static final int[] MARK = {Model.TOP_LEFT, Model.BOTTOM_RIGHT, -1, -1, -1, -1, -1,
-            Model.SPIN_OPEN, Model.SPIN_CENTER, Model.SPIN_EDGE, Model.SPIN_CLOSE};
+            Model.SPIN_OPEN, Model.SPIN_CENTER, Model.SPIN_EDGE, Model.SPIN_CLOSE, -1, -1};
 
     private final Model model;
     private final Listener listener;
@@ -45,13 +45,15 @@ final class TeachView extends View {
     private double radius;
     private int black = -1;
     private double[] stick, from, to;
+    /** The little balls read inside the box being drawn. */
+    private List<Detector.Ball> row = new ArrayList<>();
     private int step;
     private boolean placed;
     private RectF pressed;
     /** Where the finger is, while it is down on the picture. */
     private float[] finger;
 
-    TeachView(Context context, Model model, int[] px, int w, int h, Listener listener) {
+    TeachView(Context context, Model model, int[] px, int w, int h, boolean rows, Listener listener) {
         super(context);
         this.model = model;
         this.listener = listener;
@@ -61,6 +63,7 @@ final class TeachView extends View {
         picture = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
         // The cloth is usually found already, so it only needs confirming.
         placed = true;
+        if (rows) begin(OURS);
     }
 
     int step() {
@@ -79,20 +82,37 @@ final class TeachView extends View {
         return skip;
     }
 
+    /** Starts on a row: what was shown before only needs confirming. */
+    private void begin(int row) {
+        step = row;
+        float[] box = row == OURS ? model.ours : model.theirs;
+        from = box == null ? null : new double[] {box[0] * pw, box[1] * ph};
+        to = box == null ? null : new double[] {box[2] * pw, box[3] * ph};
+        placed = box != null;
+        readRow();
+    }
+
+    private void readRow() {
+        row = from == null || to == null ? new ArrayList<>() : Badges.read(px, pw, ph, from[0], from[1], to[0], to[1]);
+    }
+
     private boolean canSkip() {
-        return step == BLACK || step == STICK || step == POWER || step == SPIN_OPEN || step == SPIN_CLOSE;
+        return step >= OURS || step == BLACK || step == STICK || step == POWER || step == SPIN_OPEN || step == SPIN_CLOSE;
     }
 
     @Override
     protected void onDraw(Canvas c) {
         // From the spin step on the game itself has to be seen, as things change there.
-        if (step < SPIN_OPEN) c.drawBitmap(picture, 0, 0, null);
+        if (still()) c.drawBitmap(picture, 0, 0, null);
         else c.drawColor(0x55000000);
-        float cx = getWidth() / 2f, half = Math.min(210 * dp, cx - 4 * dp), unit = half / 210, top = 4 * dp;
+        float cx = getWidth() / 2f, half = Math.min(210 * dp, cx - 4 * dp), unit = half / 210;
+        // The players' rows are mostly above the table, so there the questions go below.
+        float top = step >= OURS ? getHeight() - 74 * dp : 4 * dp;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xE6101A40);
         c.drawRoundRect(cx - half, top, cx + half, top + 70 * dp, 12 * dp, 12 * dp, paint);
-        String title = (step + 1) + "/" + questions.length + "  " + questions[step] + (step == BALLS ? " (" + balls.size() + ")" : "");
+        String title = (step >= OURS ? step - OURS + 1 + "/2" : step + 1 + "/" + OURS) + "  " + questions[step]
+                + (step == BALLS ? " (" + balls.size() + ")" : step >= OURS && placed ? " (" + row.size() + ")" : "");
         text(c, title, cx, top + 21 * dp, Math.min(15, 15 * unit), 0xFFFFFFFF);
         float y = top + 31 * dp, h = 34 * dp;
         button(c, next, cx - 65 * unit, y, 130 * unit, h, getResources().getString(R.string.teach_next), placed ? 0xFF1E9E4A : 0xFF3A4566);
@@ -107,7 +127,12 @@ final class TeachView extends View {
         }
         button(c, cancel, cx - 200 * unit, y, 125 * unit, h, getResources().getString(R.string.teach_cancel), 0xFF8A2430);
         marks(c);
-        if (finger != null && step < SPIN_OPEN) zoom(c);
+        if (finger != null && still()) zoom(c);
+    }
+
+    /** Whether the still picture is shown; otherwise the game itself. */
+    private boolean still() {
+        return step < SPIN_OPEN || step >= OURS;
     }
 
     private void marks(Canvas c) {
@@ -129,13 +154,21 @@ final class TeachView extends View {
             ring(c, from[0], from[1], 9 * dp, 0xFF3DDC84);
             ring(c, to[0], to[1], 9 * dp, 0xFFB537FF);
         }
+        if (step >= OURS && from != null) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2 * dp);
+            paint.setColor(0xFF3DDC84);
+            c.drawRoundRect((float) Math.min(from[0], to[0]), (float) Math.min(from[1], to[1]), (float) Math.max(from[0], to[0]),
+                    (float) Math.max(from[1], to[1]), 6 * dp, 6 * dp, paint);
+            for (Detector.Ball b : row) ring(c, b.x, b.y, b.r + 2 * dp, 0xFFFFE04A);
+        }
         if (MARK[step] >= 0 && placed) cross(c, model.x[MARK[step]] * getWidth(), model.y[MARK[step]] * getHeight());
     }
 
     /** What is under the finger, enlarged in a corner away from it. */
     private void zoom(Canvas c) {
         float side = Math.min(150 * dp, getHeight() * 0.4f), times = 3;
-        float x = finger[0] < getWidth() / 2f ? getWidth() - side - 6 * dp : 6 * dp, y = getHeight() - side - 6 * dp;
+        float x = finger[0] < getWidth() / 2f ? getWidth() - side - 6 * dp : 6 * dp, y = getHeight() - side - (step >= OURS ? 80 : 6) * dp;
         RectF area = new RectF(x, y, x + side, y + side);
         float reach = side / times / 2;
         c.save();
@@ -266,6 +299,12 @@ final class TeachView extends View {
         } else if (step == STICK) {
             stick = new double[] {x, y};
             placed = Math.hypot(x - balls.get(0)[0], y - balls.get(0)[1]) > 4 * radius;
+        } else if (step >= OURS) {
+            if (action == MotionEvent.ACTION_DOWN) from = new double[] {x, y};
+            if (from == null) return;
+            to = new double[] {x, y};
+            placed = Math.abs(x - from[0]) > 20 * dp && Math.abs(y - from[1]) > 8 * dp;
+            readRow();
         } else if (step == POWER) {
             // Shown the way it is pulled in the game: from rest to full.
             if (action == MotionEvent.ACTION_DOWN) from = new double[] {x, y};
@@ -289,7 +328,13 @@ final class TeachView extends View {
     }
 
     private void skipStep() {
-        if (step == BLACK || step == STICK) {
+        if (step == OURS) {
+            model.ours = model.theirs = null;
+            listener.done(true);
+        } else if (step == THEIRS) {
+            model.theirs = null;
+            listener.done(true);
+        } else if (step == BLACK || step == STICK) {
             if (step == BLACK) black = -1;
             else stick = null;
             advance();
@@ -306,6 +351,18 @@ final class TeachView extends View {
     }
 
     private void advance() {
+        if (step >= OURS) {
+            float[] box = {(float) Math.min(from[0], to[0]) / pw, (float) Math.min(from[1], to[1]) / ph,
+                    (float) Math.max(from[0], to[0]) / pw, (float) Math.max(from[1], to[1]) / ph};
+            if (step == OURS) {
+                model.ours = box;
+                begin(THEIRS);
+            } else {
+                model.theirs = box;
+                listener.done(true);
+            }
+            return;
+        }
         if (step == POWER && from != null) {
             model.pull = false;
             model.move(Model.POWER_ZERO, (float) from[0] / getWidth(), (float) from[1] / getHeight());

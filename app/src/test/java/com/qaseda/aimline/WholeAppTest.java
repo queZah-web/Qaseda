@@ -41,7 +41,7 @@ public class WholeAppTest {
     private RealGame game;
     private ServiceController<OverlayService> controller;
     private OverlayService service;
-    private int looks, touches;
+    private int looks, touches, pulls;
     private long lastLook;
     private boolean drawnOver;
 
@@ -59,6 +59,7 @@ public class WholeAppTest {
 
         @Override void drag(double[][] pts, int ms, Consumer<Boolean> done) {
             touches++;
+            if (pts[0][0] < 250) pulls++;
             PathMeasure m = new PathMeasure(path(pts, ms), false);
             touch(m, 0, MotionEvent.ACTION_DOWN);
             int all = ms + 120;
@@ -116,6 +117,7 @@ public class WholeAppTest {
     }
 
     @After public void close() {
+        drawnOver = false;
         controller.destroy();
         GestureService.instance = null;
     }
@@ -151,6 +153,13 @@ public class WholeAppTest {
         fail("no such button");
     }
 
+    @Test public void playsWithItsLinesOverTheGame() throws Exception {
+        drawnOver = true;
+        lines().layout(0, 0, W, H);
+        onePressPlaysTheGame();
+        shot("auto-over");
+    }
+
     @Test public void onePressPlaysTheGame() throws Exception {
         service.model.mine = AutoPlayer.MINE_ALL;
         press(R.string.auto);
@@ -158,6 +167,7 @@ public class WholeAppTest {
         waitFor(() -> game.match().potted.size() >= 6, 300);
         System.out.printf("took %.1f s%n", (SystemClock.uptimeMillis() - began) / 1000.0);
         System.out.printf("whole app: %d looks, %d touches, %d potted%n", looks, touches, game.match().potted.size());
+        System.out.printf("whole app, %s lines: %d shots%n", drawnOver ? "with" : "without", pulls);
         assertTrue("potted " + game.match().potted.size(), game.match().potted.size() >= 6);
         assertNull("asked for something", shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity());
     }

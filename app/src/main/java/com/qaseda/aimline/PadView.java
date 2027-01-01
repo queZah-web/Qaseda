@@ -21,6 +21,8 @@ final class PadView extends View {
     private final Listener listener;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
+    private final android.graphics.Shader fill = new android.graphics.LinearGradient(0, 130, 0, 30,
+            new int[] {0xFF22C55E, 0xFFFFC53D, 0xFFFF4D5E}, null, android.graphics.Shader.TileMode.CLAMP);
     private int mode;
     private float lastX, lastY;
 
@@ -37,15 +39,24 @@ final class PadView extends View {
     protected void onDraw(Canvas canvas) {
         canvas.scale(dp, dp);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xE6101A40);
-        canvas.drawRoundRect(0, 0, WIDTH, HEIGHT, 10, 10, paint);
-        paint.setColor(0xFF6F86C9);
+        paint.setColor(0xEE0D1322);
+        canvas.drawRoundRect(0, 0, WIDTH, HEIGHT, 18, 18, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1);
+        paint.setColor(0x33FFFFFF);
+        canvas.drawRoundRect(0.5f, 0.5f, WIDTH - 0.5f, HEIGHT - 0.5f, 18, 18, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x66FFFFFF);
         canvas.drawRoundRect(55, 9, 95, 13, 2, 2, paint);
 
-        paint.setColor(0xFF050A1E);
-        canvas.drawRoundRect(10, 30, 36, 130, 5, 5, paint);
-        paint.setColor(0xFFB537FF);
-        canvas.drawRoundRect(10, 130 - 100 * model.power, 36, 130, 5, 5, paint);
+        paint.setColor(0xFF1A2338);
+        canvas.drawRoundRect(10, 30, 36, 130, 13, 13, paint);
+        paint.setShader(fill);
+        canvas.save();
+        canvas.clipRect(10, 130 - 100 * model.power, 36, 130);
+        canvas.drawRoundRect(10, 30, 36, 130, 13, 13, paint);
+        canvas.restore();
+        paint.setShader(null);
         paint.setColor(0xFFFFFFFF);
         canvas.drawCircle(95, 80, 46, paint);
         paint.setColor(0xFFB9C2DA);
@@ -57,10 +68,7 @@ final class PadView extends View {
         paint.setColor(0xFFFFFFFF);
         paint.setTextSize(11);
         canvas.drawText(Math.round(model.power * 100) + "%", 23, 144, paint);
-        canvas.drawText("SPIN", 95, 144, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.5f);
-        canvas.drawRoundRect(10, 30, 36, 130, 5, 5, paint);
+        canvas.drawText(getResources().getString(R.string.spin_short), 95, 144, paint);
     }
 
     @SuppressLint("ClickableViewAccessibility")

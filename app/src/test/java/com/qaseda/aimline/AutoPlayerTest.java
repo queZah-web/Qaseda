@@ -391,6 +391,54 @@ public class AutoPlayerTest {
         assertEquals(0, g.blackLost);
     }
 
+    /** The same rack game after game, in a game unlike ours: what has potted before is played again. */
+    @Test public void breaksBetterWithEachGame() {
+        int games = 16, rounds = 6;
+        int[] pots = new int[games];
+        IntStream.range(0, rounds).parallel().forEach(round -> {
+            Random r = new Random(round);
+            Sim.Physics real = new Sim.Physics();
+            real.rail = 0.9 + 0.3 * r.nextDouble();
+            real.ball = 0.95 + 0.05 * r.nextDouble();
+            double strength = 0.9 + 0.3 * r.nextDouble();
+            String record = "";
+            for (int g = 0; g < games; g++) {
+                Planner.Scene s = new Planner.Scene();
+                s.right = 1153;
+                s.bottom = 536;
+                s.r = 20;
+                s.maxSpeed = 3.2;
+                s.cue = new double[] {288, 268};
+                for (int row = 0; row < 5; row++) {
+                    for (int i = 0; i <= row; i++) s.balls.add(new double[] {830 + row * 35.2, 268 + (i - row / 2.0) * 40.6});
+                }
+                s.black = 4;
+                Breaks b = new Breaks(record);
+                Planner.Shot shot = b.choose(Planner.breaks(s, 400));
+                double[][] all = new double[16][];
+                all[0] = s.cue;
+                for (int i = 1; i < 16; i++) all[i] = s.balls.get(i - 1);
+                double a = shot.angle + Math.toRadians(0.02 * r.nextGaussian());
+                int down = 0;
+                for (Sim.Track t : Sim.play(0, 0, 1153, 536, 20, all, Math.cos(a), Math.sin(a), shot.power * 3.2 * strength, 0, 0, false, real).tracks) {
+                    if (t.pocketed) down += t.ball == 0 || t.ball == 5 ? -9 : 1;
+                }
+                b.ended(down < 0 ? -1 : down > 0 ? 1 : 0);
+                record = b.toString();
+                if (down > 0) synchronized (pots) {
+                    pots[g]++;
+                }
+            }
+        });
+        int early = 0, late = 0;
+        for (int g = 0; g < games; g++) {
+            if (g < 4) early += pots[g];
+            if (g >= games - 8) late += pots[g];
+        }
+        System.out.printf("break pots: first 4 games %d/%d, last 8 %d/%d%n", early, 4 * rounds, late, 8 * rounds);
+        assertTrue(late / 8.0 > early / 4.0);
+    }
+
     /** A game whose power, cushions and balls all behave unlike ours. */
     @Test public void learnsAnotherGamesPhysics() {
         double[] share = racks(6, "perfect, foreign physics", AutoPlayer.PERFECT, 2, g -> {

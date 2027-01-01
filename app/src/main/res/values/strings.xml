@@ -5,48 +5,48 @@
     <string name="stop">إيقاف</string>
     <string name="need_permission">فعّل «الظهور فوق التطبيقات» لـ«خط العصا»، ثم ارجع واضغط تشغيل</string>
     <string name="running">خط العصا شغّال</string>
-    <string name="help">١. فعّل الإذنين فوق حتى يصير قدامهم ✅.\n\n٢. اختار لعبتك واضغط «افتح اللعبة»، وابدي جولة.\n\n٣. اضغط الزر العائم 🎱 ثم «✋ علّمني» وجاوب الأسئلة على الصورة: الطاولة والكرات والعصا والقوة. مرة وحدة لكل لعبة وينحفظ.\n\n٤. بعدها تطلع دوائر على الكرات. إذا صح، اضغط «▶ لعب تلقائي» ولا تلمس الشاشة. للإيقاف اضغط ■.\n\nيعرف كراتك من أول كرة تدخل. إذا غلط، اختار «كراتي: السادة» أو «المخططة» من القائمة. وإذا تلعب وحدك بدون خصم اختار «الكل».\n\n٥. إذا صار خطأ اضغط «📷 صورة المشكلة»، تنحفظ بالمعرض صورة تبيّن شنو شاف التطبيق.\n\n٦. للعب بنفسك: اضغط «👁 كشف الكرات» وتنحدد كل الكرات وتطلع الخطوط وحدها. الدائرة الزرقاء تحدد الاتجاه، والدوائر الممتلئة أماكن وقوف الكرات، و✕ يعني تسقط.\n\nللتدريب واللعب ضد الكمبيوتر فقط.</string>
-    <string name="lock">🔒 قفل</string>
-    <string name="unlock">🔓 تعديل</string>
-    <string name="table">▭ الطاولة</string>
+    <string name="help">١. فعّل الإذنين فوق حتى يصير قدامهم ✅.\n\n٢. اختار لعبتك واضغط «افتح اللعبة»، وابدي جولة.\n\n٣. اضغط الزر العائم 🎱 ثم «علّمني: اللعبة» وجاوب الأسئلة على الصورة. مرة وحدة لكل لعبة وينحفظ.\n\n٤. اضغط «خانات كراتي» وارسم مربع حول خانات كراتك، وبعدها حول خانات الخصم. هيچ يعرف كراتك الباقية بالضبط.\n\n٥. «لعب تلقائي» يلعب وحده. لا تلمس الشاشة، وللإيقاف اضغط ■.\n\n٦. «خطوط حية» ترسم شنو راح يصير مع كل حركة للعصا أو القوة أو السبن. وافق على مشاركة الشاشة كاملة حتى تصير سلسة. الأخضر يعني الكرة تدخل، والأحمر يعني البيضاء أو السوداء تطيح.\n\n٧. إذا صار خطأ اضغط «صورة المشكلة»، تنحفظ بالمعرض.\n\nإذا تلعب وحدك بدون خصم اختار «كراتي: الكل».\n\nللتدريب واللعب ضد الكمبيوتر فقط.</string>
+    <string name="lock">إخفاء العلامات (قفل)</string>
+    <string name="table">حدود الطاولة</string>
     <string name="size_up">حجم +</string>
     <string name="size_down">حجم −</string>
-    <string name="close">✕ إغلاق</string>
-    <string name="scan">◎ مسح الكرات</string>
-    <string name="pad">⚡ القوة والسبن</string>
+    <string name="close">إغلاق التطبيق</string>
+    <string name="scan">مسح الكرات مرة وحدة</string>
+    <string name="pad">لوحة القوة والسبن</string>
     <string name="ball_add">كرة +</string>
     <string name="ball_remove">كرة −</string>
     <string name="speed_up">السرعة +</string>
     <string name="speed_down">السرعة −</string>
     <string name="scan_found">لقيت %d كرة</string>
     <string name="scan_failed">ما لقيت كرات، تأكد من زوايا الطاولة وحجم الكرة</string>
-    <string name="live">👁 كشف الكرات</string>
-    <string name="live_off">👁 إيقاف الكشف</string>
+    <string name="live">👁 خطوط حية</string>
+    <string name="live_off">👁 الخطوط الحية شغّالة — اضغط للإيقاف</string>
     <string name="auto_seen">شفت %1$d كرة، البيضاء %2$s، لمسات %3$d (انقطعت %4$d)، العصا تحركت %5$s، ضربات %6$d</string>
     <string name="auto">▶ لعب تلقائي</string>
     <string name="level">المستوى</string>
-    <string name="level_natural">🙂 طبيعي</string>
-    <string name="level_pro">😎 Pro</string>
-    <string name="level_perfect">🎯 شبه غش</string>
+    <string name="level_natural">طبيعي</string>
+    <string name="level_pro">Pro</string>
+    <string name="level_perfect">شبه غش</string>
     <string name="speed">سرعة اللعب</string>
-    <string name="speed_slow">لعب: بطيء</string>
-    <string name="speed_normal">لعب: عادي</string>
-    <string name="speed_fast">لعب: سريع</string>
-    <string name="marks">⇕ العلامات</string>
-    <string name="gestures_about">يسمح لـ«خط العصا» برؤية الشاشة وتحريك العصا والضرب، عند تشغيل اللعب التلقائي أو كشف الكرات فقط. الصور ما تنرسل أبداً، وما تنحفظ غير الصورة اللي تعلّمه عليها، وتبقى داخل التطبيق.</string>
+    <string name="speed_slow">بطيء</string>
+    <string name="speed_normal">عادي</string>
+    <string name="speed_fast">سريع</string>
+    <string name="marks">علامات القوة والسبن</string>
+    <string name="gestures_about">يسمح لـ«خط العصا» برؤية الشاشة وتحريك العصا والضرب، عند تشغيل اللعب التلقائي أو الخطوط الحية فقط. الصور ما تنرسل أبداً، وما تنحفظ غير الصورة اللي تعلّمه عليها، وتبقى داخل التطبيق.</string>
     <string name="need_gestures">فعّل «خط العصا» من إعدادات إمكانية الوصول، ثم ارجع واضغط لعب تلقائي</string>
     <string name="auto_stopped">توقف اللعب التلقائي</string>
     <string name="auto_cleared">خلصت كل الكرات 🎉</string>
     <string name="auto_no_picture">توقف: ما كدرت أشوف الشاشة. أطفي إذن «إمكانية الوصول» وشغّله من جديد. إذا بقت، فاللعبة تمنع التصوير</string>
     <string name="auto_no_cue">توقف: ما لقيت الكرة البيضاء</string>
-    <string name="auto_not_shooting">توقف: جربت كل طرق القوة وما انطلقت الضربة. اضغط «✋ علّمني» وراويني مكان القوة</string>
+    <string name="auto_not_shooting">توقف: جربت كل طرق القوة وما انطلقت الضربة. اضغط «علّمني: اللعبة» وراويني مكان القوة</string>
     <string name="auto_cannot_aim">توقف: ما كدرت أوجّه العصا</string>
     <string name="auto_touched">توقف: انقطعت اللمسات. لا تلمس الشاشة وهو يلعب</string>
-    <string name="spin_off">سبن: مطفي</string>
-    <string name="spin_direct">سبن: ظاهر</string>
-    <string name="spin_popup">سبن: نافذة</string>
-    <string name="black_never">⚫ ممنوعة</string>
-    <string name="black_last">⚫ آخر كرة</string>
+    <string name="spin_short">سبن</string>
+    <string name="spin">السبن باللعبة</string>
+    <string name="spin_off">ما موجود</string>
+    <string name="spin_direct">ظاهر</string>
+    <string name="spin_popup">نافذة</string>
+    <string name="black_last">يدخل السوداء بالأخير</string>
     <string name="auto_black_left">خلصت الكرات 🎉 وباقي السوداء بس</string>
     <string name="auto_no_turn">توقف: طوّل دور الخصم هواية</string>
     <string name="auto_no_black">توقف للأمان: ما ميّزت الكرة السوداء. إذا ما موجودة غيّر الخيار إلى «آخر كرة»</string>
@@ -55,20 +55,31 @@
     <string name="allow_gestures">إمكانية الوصول (حتى يلعب وحده)</string>
     <string name="restricted">الإذن مقفول؟ اضغط هنا ← ⋮ ← السماح بالإعدادات المقيّدة</string>
     <string name="step_game">٢. اللعبة</string>
+    <string name="step_help">٣. شلون تستعمله</string>
     <string name="choose_game">اختار اللعبة</string>
     <string name="chosen_game">اللعبة: %s (اضغط للتغيير)</string>
     <string name="open_game">▶ افتح اللعبة</string>
-    <string name="teach">✋ علّمني</string>
+    <string name="teach">✋ اللعبة</string>
+    <string name="teach_rows">🎱 خانات كراتي</string>
+    <string name="teach_rows_done">انحفظ ✅ هسه يعرف كراتك من خاناتها</string>
+    <string name="teaching">علّمني (مرة وحدة)</string>
+    <string name="mine">كراتي</string>
+    <string name="fold">إخفاء</string>
+    <string name="more">إعدادات أكثر ▾</string>
+    <string name="less">أقل ▴</string>
+    <string name="ball_speed">سرعة الكرات</string>
+    <string name="ball_size">حجم الكرة</string>
+    <string name="ball_count">عدد الكرات</string>
     <string name="teach_next">✓ التالي</string>
     <string name="teach_skip">ما موجود</string>
     <string name="teach_cancel">✕ إلغاء</string>
     <string name="teach_open_spin">افتح السبن باللعبة، وبعدين اضغط هنا</string>
     <string name="teach_done">انحفظ ✅ شوف الدوائر على الكرات. إذا صح اضغط 🎱 ثم «لعب تلقائي»</string>
     <string name="teach_unsaved">ما كدرت أحفظ التعليم، يمكن الذاكرة مليانة</string>
-    <string name="teach_first">ما لقيت الطاولة أو زر القوة. اضغط «✋ علّمني» وراويني الأماكن</string>
+    <string name="teach_first">ما لقيت الطاولة أو زر القوة. اضغط «علّمني: اللعبة» وراويني الأماكن</string>
     <string name="report">📷 صورة المشكلة</string>
     <string name="report_saved">انحفظت بالمعرض، بمجلد AimLine ✅</string>
-    <string name="report_none">ما كدرت أحفظ صورة. جرّب «مسح الكرات» أولاً</string>
+    <string name="report_none">ما كدرت أحفظ صورة. شغّل «خطوط حية» أولاً</string>
     <string-array name="teach">
         <item>اسحب العلامة لزاوية القماش: فوق يسار</item>
         <item>اسحب العلامة لزاوية القماش: جوه يمين</item>
@@ -81,12 +92,14 @@
         <item>المس وسط كرة السبن بالضبط</item>
         <item>المس حافة كرة السبن اليمين</item>
         <item>المس وين تضغط حتى ينغلق السبن</item>
+        <item>ارسم مربع حول خانات كراتك إنت</item>
+        <item>ارسم مربع حول خانات كرات الخصم</item>
     </string-array>
     <string-array name="mine">
-        <item>كراتي: يعرفها وحده</item>
-        <item>كراتي: السادة</item>
-        <item>كراتي: المخططة</item>
-        <item>كراتي: الكل (ألعب وحدي)</item>
+        <item>يعرفها</item>
+        <item>السادة</item>
+        <item>المخططة</item>
+        <item>الكل</item>
     </string-array>
     <string-array name="steps">
         <item>■ أشوف</item>

@@ -96,6 +96,22 @@ final class LiveReader {
         return r;
     }
 
+    /** The whole scene at once, for the auto player, which looks only now and then. */
+    com.qaseda.engine.Planner.Scene scene(int[] px, int pw, int ph, boolean[] covered, int scale) {
+        if (pw != w || ph != h) {
+            w = pw;
+            h = ph;
+            clean = null;
+            last = null;
+        }
+        uncover(px, covered, scale);
+        Layout l = model.players(px, w, h);
+        Detector d = model.detect(px, w, h, l.turn != Layout.UNKNOWN);
+        last = d.balls.isEmpty() ? null : d;
+        clean = px;
+        return model.scene(d, l, px, w, h);
+    }
+
     private static int[] kinds(Detector d, com.qaseda.engine.Planner.Scene s) {
         int[] out = new int[d.balls.size()];
         int first = d.cueFound ? 1 : 0;

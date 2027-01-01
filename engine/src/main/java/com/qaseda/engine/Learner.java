@@ -48,6 +48,11 @@ public final class Learner {
         if (lessons.size() > KEEP) lessons.remove(0);
     }
 
+    /** What was noted was wrong. */
+    public void forget() {
+        lessons.clear();
+    }
+
     public int size() {
         return lessons.size();
     }

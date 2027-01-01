@@ -86,6 +86,7 @@ public class OverlayTest {
         touch(menu.getChildAt(0), MotionEvent.ACTION_DOWN, 5, 5);
         touch(menu.getChildAt(0), MotionEvent.ACTION_UP, 5, 5);
         assertEquals(View.VISIBLE, items.getVisibility());
+        click(items, R.string.more);
         click(items, R.string.lock);
         for (int i = 0; i < Model.COUNT; i++) assertEquals(View.GONE, views.get(1 + i).getVisibility());
         click(items, R.string.table);
@@ -106,14 +107,14 @@ public class OverlayTest {
         click(items, R.string.auto);
         assertEquals(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,
                 shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity().getAction());
-        // Starts at its best; the next press goes round to the first level.
+        // Starts at its best.
         assertEquals(AutoPlayer.PERFECT, s.model.level);
-        click(items, R.string.level_perfect);
+        click(items, R.string.level_natural);
         assertEquals(AutoPlayer.NATURAL, s.model.level);
         click(items, R.string.marks);
         assertEquals(View.VISIBLE, views.get(1 + Model.POWER_FULL).getVisibility());
         assertEquals(View.GONE, views.get(1 + Model.SPIN_CENTER).getVisibility());
-        click(items, R.string.spin_off);
+        click(items, R.string.spin_direct);
         assertEquals(View.VISIBLE, views.get(1 + Model.SPIN_EDGE).getVisibility());
         assertEquals(View.GONE, views.get(1 + Model.SPIN_OPEN).getVisibility());
         assertTrue(s.model.neverBlack);
@@ -149,7 +150,7 @@ public class OverlayTest {
             int[] events = new int[3];
             int[] px = new int[1870 * 841];
             drawMatch(48, true, 1).getPixels(px, 0, 1870, 0, 0, 1870, 841);
-            TeachView v = new TeachView(context, m, px, 1870, 841, new TeachView.Listener() {
+            TeachView v = new TeachView(context, m, px, 1870, 841, false, new TeachView.Listener() {
                 @Override public void openSpin() {
                     events[0]++;
                 }
@@ -223,6 +224,70 @@ public class OverlayTest {
         }
     }
 
+    @Test public void learnsWhereOurBallsAreShown() throws Exception {
+        Model m = new Model();
+        int[] px = new int[1870 * 841], done = {0};
+        drawMatch(48, true, 1).getPixels(px, 0, 1870, 0, 0, 1870, 841);
+        TeachView v = new TeachView(context, m, px, 1870, 841, true, new TeachView.Listener() {
+            @Override public void openSpin() {
+            }
+
+            @Override public void done(boolean finished) {
+                done[0]++;
+            }
+        });
+        v.layout(0, 0, 1870, 841);
+        drawTo(v, "rows0");
+        assertEquals(TeachView.OURS, v.step());
+        touch(v, MotionEvent.ACTION_DOWN, 345, 78);
+        touch(v, MotionEvent.ACTION_MOVE, 700, 130);
+        touch(v, MotionEvent.ACTION_UP, 715, 131);
+        drawTo(v, "rows1");
+        press(v, v.nextArea());
+        assertEquals(TeachView.THEIRS, v.step());
+        drawTo(v, "rows2");
+        press(v, v.skipArea());
+        assertEquals(1, done[0]);
+        assertEquals(3, m.row(px, 1870, 841, Layout.find(px, 1870, 841), true).size());
+        assertNull(m.theirs);
+        android.content.SharedPreferences p = context.getSharedPreferences("rows", Context.MODE_PRIVATE);
+        m.save(p);
+        Model again = new Model();
+        again.load(p);
+        assertArrayEquals(m.ours, again.ours, 0);
+    }
+
+    /** Renders the open menu over a game, to look at. */
+    @Test public void menuLooksRight() throws Exception {
+        ServiceController<OverlayService> c = Robolectric.buildService(OverlayService.class).create().startCommand(0, 1);
+        ViewGroup menu = (ViewGroup) windows(c.get()).get(Model.COUNT + 2);
+        for (int shot = 0; shot < 2; shot++) {
+            if (shot == 0) menu.getChildAt(0).performClick();
+            else click((ViewGroup) menu.getChildAt(1), R.string.more);
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+            Bitmap b = Bitmap.createBitmap(1672, 940, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(b);
+            canvas.drawBitmap(drawMatch(48, true, 0.9f), 0, 0, null);
+            WindowManager.LayoutParams p = (WindowManager.LayoutParams) menu.getLayoutParams();
+            menu.measure(View.MeasureSpec.makeMeasureSpec(1672, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(940, View.MeasureSpec.AT_MOST));
+            menu.layout(0, 0, menu.getMeasuredWidth(), menu.getMeasuredHeight());
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+            assertTrue("fits", p.y + menu.getHeight() <= 940 && p.x + menu.getWidth() <= 1672);
+            canvas.save();
+            canvas.translate(p.x, p.y);
+            menu.draw(canvas);
+            canvas.restore();
+            View pad = windows(c.get()).get(Model.COUNT + 1);
+            pad.layout(0, 0, 300, 300);
+            canvas.translate(1672 - 310, 940 - 310);
+            pad.draw(canvas);
+            try (FileOutputStream f = new FileOutputStream("build/preview-menu" + shot + ".png")) {
+                b.compress(Bitmap.CompressFormat.PNG, 100, f);
+            }
+        }
+        c.destroy();
+    }
+
     @Test public void opensTheChosenGameAndKeepsItsOwnSettings() {
         android.content.pm.ResolveInfo r = new android.content.pm.ResolveInfo();
         r.activityInfo = new android.content.pm.ActivityInfo();
@@ -273,8 +338,13 @@ public class OverlayTest {
         assertTrue(shadowOf(s).isStoppedBySelf());
     }
 
-    @Test public void activityOpens() {
-        assertNotNull(Robolectric.buildActivity(MainActivity.class).setup().get());
+    @Test @Config(qualifiers = "w400dp-h850dp-port-xhdpi") public void activityOpens() throws Exception {
+        View v = Robolectric.buildActivity(MainActivity.class).setup().get().findViewById(android.R.id.content);
+        Bitmap b = Bitmap.createBitmap(800, 1700, Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(b));
+        try (FileOutputStream f = new FileOutputStream("build/preview-main.png")) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, f);
+        }
     }
 
     @Test public void easingArrives() {
