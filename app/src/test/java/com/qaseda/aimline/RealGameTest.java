@@ -230,9 +230,13 @@ public class RealGameTest {
             int left = (int) (ox + k * 360), top = (int) (oy + k * 203), right = (int) (ox + k * 1513), bottom = (int) (oy + k * 779.5);
             List<double[]> marks = new java.util.ArrayList<>();
             double radius = 0;
+            int black = -1;
             Random rough = new Random(3);
             for (int b = 0; b < 16; b++) {
                 double[] p = game.match().pos[b];
+                // The opponent may have broken and potted already.
+                if (p == null) continue;
+                if (b == 8) black = marks.size();
                 double x = ox + k * (360 + 1.153 * p[0]) + 5 * rough.nextGaussian(), y = oy + k * (203 + 1.153 * p[1]) + 5 * rough.nextGaussian();
                 double[] m = b == 0 ? Taught.snap(px, W, H, x, y, 0.01 * (right - left), 0.032 * (right - left))
                         : Taught.snap(px, W, H, x, y, 0.96 * radius, 1.04 * radius);
@@ -240,7 +244,7 @@ public class RealGameTest {
                 marks.add(m);
             }
             double a = game.angle() + Math.PI, far = 14 * radius;
-            model.looks = Taught.learn(px, W, H, left, top, right, bottom, radius, marks, 8,
+            model.looks = Taught.learn(px, W, H, left, top, right, bottom, radius, marks, black,
                     new double[] {marks.get(0)[0] + far * Math.cos(a), marks.get(0)[1] + far * Math.sin(a)});
             model.move(Model.TOP_LEFT, (float) left / W, (float) top / H);
             model.move(Model.BOTTOM_RIGHT, (float) right / W, (float) bottom / H);
@@ -339,7 +343,8 @@ public class RealGameTest {
         p.game.start(true, 2);
         p.run(400);
         p.game.scatter();
-        p.run(200);
+        // Until the message about the start has gone.
+        p.run(3000);
         p.model.fit(Layout.find(p.pixels(), W, H), W, H);
         p.model.prepare(p.pixels(), W, H);
         double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
@@ -361,7 +366,7 @@ public class RealGameTest {
             }
         }
         System.out.printf("stripes right %d/%d%n", right, all);
-        assertEquals(480, all, 20);
+        assertEquals(560, all, 20);
         assertTrue(right + "/" + all, right >= 0.97 * all);
     }
 

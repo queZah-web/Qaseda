@@ -115,7 +115,7 @@ final class LiveReader {
             centre(px, d, covered, scale);
             if (last != null) keepHidden(px, d, still);
             // Balls do not come out of nothing: words lie over the table, and are soon gone.
-            if (last != null && !moving && last.cueFound && d.balls.size() > last.balls.size()) {
+            if (last != null && !moving && last.cueFound && (d.veil != null || d.balls.size() > last.balls.size())) {
                 if (strangeSince == 0) strangeSince = at;
                 if (at - strangeSince < 4000) {
                     r.seen = last;

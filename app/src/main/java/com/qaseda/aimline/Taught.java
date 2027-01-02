@@ -62,9 +62,10 @@ final class Taught {
         t.cue = t.shades(px, c);
         if (black > 0) t.black = t.shades(px, balls.get(black));
         if (tip != null) t.learnStick(px, c, tip);
-        double least = 1;
+        double[] edges = new double[balls.size()];
+        int n = 0;
         for (double[] b : balls) {
-            least = Math.min(least, t.edge(px, b[0], b[1], radius));
+            edges[n++] = t.edge(px, b[0], b[1], radius);
             int reach = (int) Math.ceil(1.2 * radius);
             for (int y = -reach; y <= reach; y++) {
                 for (int x = -reach; x <= reach; x++) {
@@ -72,7 +73,10 @@ final class Taught {
                 }
             }
         }
-        t.limit = Math.max(0.3, Math.min(0.5, 0.65 * least));
+        // A mark or two may have been off; they say nothing of how balls look.
+        Arrays.sort(edges);
+        t.complete = n > 1;
+        t.limit = n == 0 ? 0.35 : Math.max(0.3, Math.min(0.5, 0.65 * edges[n / 4]));
         return t;
     }
 
@@ -171,7 +175,8 @@ final class Taught {
             if (out.size() == 24) break;
             if (!clear(out, f, 1.0)) continue;
             double[] c = centre(px, f);
-            if (edge(px, c[0], c[1], radius) < limit || !clear(out, c, 1.6)) continue;
+            // The ring that games draw where the balls will meet has an edge too, but nothing in it.
+            if (edge(px, c[0], c[1], radius) < limit || !clear(out, c, 1.6) || full(px, c) < 0.66) continue;
             out.add(c);
         }
         part(px, out);
@@ -188,11 +193,37 @@ final class Taught {
                     if (i == j || apart > 1.92 * radius || apart < 1) continue;
                     double k = 2.02 * radius / apart;
                     double[] p = centre(px, w, h, b[0] + k * dx, b[1] + k * dy, radius);
+                    if (full(px, p) < 0.72) {
+                        // Nothing lies beside it but perhaps the ring of the game's guide: both are one ball.
+                        boolean first = edge(px, w, h, a[0], a[1], radius, 220) < edge(px, w, h, b[0], b[1], radius, 220);
+                        if (!first) continue;
+                        balls.remove(i--);
+                        break;
+                    }
                     if (crowding(balls, i, p) < crowding(balls, i, a)
                             && edge(px, w, h, p[0], p[1], radius, 220) > 0.9 * edge(px, w, h, a[0], a[1], radius, 220)) balls.set(i, p);
                 }
             }
         }
+    }
+
+    /** Whether all the balls were marked, so that the bare table is known. */
+    private boolean complete;
+
+    /** How much of a ball here is not bare table, 0..1. */
+    private double full(int[] px, double[] p) {
+        // With only the cue ball marked so far, the others still pass for a part of the table.
+        if (!complete) return 1;
+        int on = 0, all = 0;
+        for (double u = -0.85; u <= 0.86; u += 0.1) {
+            for (double v = -0.85; v <= 0.86; v += 0.1) {
+                if (u * u + v * v > 0.73) continue;
+                int x = (int) Math.round(p[0] + u * radius), y = (int) Math.round(p[1] + v * radius);
+                all++;
+                if (!bare(x, y, at(px, x, y))) on++;
+            }
+        }
+        return (double) on / all;
     }
 
     /** How deep a ball here would lie in all the others. */
@@ -360,7 +391,9 @@ final class Taught {
                 for (double dx = -slack; dx <= slack; dx += 2) {
                     double away = Math.hypot(dx, dy);
                     if (away > slack) continue;
-                    double score = 0.5 * edge(px, w, h, x + dx, y + dy, r, 220) - 0.06 * away / most;
+                    double score = 0.5 * edge(px, w, h, x + dx, y + dy, r, 220) - 0.2 * away / most
+                            // Something round in a ball or around it, when the size is not known yet: balls are hardly ever so small or big.
+                            - (most > 2 * least && (r < 1.35 * least || r > 2.3 * least) ? 0.15 : 0);
                     if (score + 0.5 <= top) continue;
                     // A ring drawn around a ball has the cloth on both sides of it; a ball is different inside.
                     score += 0.5 * across(px, w, h, x + dx, y + dy, 0.84 * r, 1.35 * r, 220);
@@ -615,6 +648,7 @@ final class Taught {
             int w = v[1], h = v[2];
             Taught t = new Taught(new int[w * h], w, h, v[3], v[4], v[5], v[6], in.readDouble());
             t.limit = in.readDouble();
+            t.complete = true;
             t.cue = read(in);
             t.black = read(in);
             if (in.readBoolean()) {

@@ -202,6 +202,12 @@ final class AutoPlayer {
     /** Two looks in a row that agree mean everything has stopped. */
     private void settle(Planner.Scene last, int looks, int agreed) {
         look(now -> {
+            // A message over the table may hide balls; it soon goes.
+            if (now != null && now.veiled && ++veils < 25) {
+                later(120, () -> settle(null, looks, 0));
+                return;
+            }
+            if (now != null && !now.veiled) veils = 0;
             if (now != null && odd(now) && ++oddLooks < 8) {
                 // Most likely a message over the table: wait until it is gone.
                 later(150, () -> settle(null, looks, 0));
@@ -241,7 +247,7 @@ final class AutoPlayer {
         return n > 15 || rest != null && n > rest.balls.size() && !Planner.racked(now);
     }
 
-    private int oddLooks;
+    private int oddLooks, veils;
     private boolean restarted;
 
     private int rest(Planner.Scene now) {
@@ -668,6 +674,15 @@ final class AutoPlayer {
             if (!now.target[i]) continue;
             ours++;
             if (!isDoubted(now, i)) sure++;
+        }
+        if (ours == 0 && rules && controls.mine == MINE_AUTO && now.shown > 0) {
+            // The display still shows some of ours, so the black would lose the game: one of the others it must be.
+            for (int i = 0; i < all; i++) {
+                now.target[i] = i != now.black;
+                if (!now.target[i]) continue;
+                ours++;
+                if (!isDoubted(now, i)) sure++;
+            }
         }
         atBlack = rules && ours == 0;
         if (sure == 0) doubted.clear();

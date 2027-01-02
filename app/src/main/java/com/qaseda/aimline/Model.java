@@ -170,11 +170,11 @@ final class Model {
     /** The balls in a player's row, or null if it is not known where that is. */
     List<Detector.Ball> row(int[] px, int w, int h, Layout l, boolean mine) {
         float[] box = mine ? ours : theirs;
-        if (box != null) return Badges.read(px, w, h, box[0] * w, box[1] * h, box[2] * w, box[3] * h);
+        if (box != null) return Badges.read(px, w, h, box[0] * w, box[1] * h, box[2] * w, box[3] * h, mine ? kinds.ours : kinds.theirs);
         // Shown by hand for one player only: the other's is then not where it usually is either.
         if (ours != null || l.turn == Layout.UNKNOWN) return null;
         double[] at = l.row(mine);
-        return Badges.read(px, w, h, at[0], at[1], at[2], at[3]);
+        return Badges.read(px, w, h, at[0], at[1], at[2], at[3], mine ? kinds.ours : kinds.theirs);
     }
 
     void move(int i, float nx, float ny) {
@@ -504,6 +504,7 @@ final class Model {
         s.r = !given && d.radius > 0 ? d.radius : touch(w, h);
         s.game(game());
         s.aim = d.aim;
+        s.veiled = d.veil != null;
         for (Detector.Ball b : d.balls) {
             double[] at = {b.x, b.y};
             if (d.cueFound && s.cue == null) {

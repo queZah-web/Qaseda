@@ -29,6 +29,8 @@ final class Detector {
     /** Unit direction of the shot, or null if the cue was not recognised. */
     double[] aim;
     double radius;
+    /** The message or window lying over the table, {left, top, right, bottom}, or null. */
+    double[] veil;
 
     private final int[] px;
     /** Whether white lines from the cue ball show where it will go, rather than the cue itself. */
@@ -131,6 +133,8 @@ final class Detector {
         d.cloth = commonColor(px, d.w, d.left, d.top, d.left + d.cw, d.top + d.ch);
         d.radius = t.radius;
         List<double[]> at = t.find(px);
+        d.findVeil();
+        at.removeIf(b -> d.underVeil(b[0], b[1]));
         int cue = t.cueBall(px, at), black = t.blackBall(px, at, cue);
         for (int i = 0; i < at.size(); i++) {
             Ball b = new Ball();
@@ -142,11 +146,15 @@ final class Detector {
             d.balls.add(i == cue ? 0 : d.balls.size(), b);
         }
         d.cueFound = cue >= 0;
-        if (d.cueFound) {
+        if (d.cueByStick()) {
+            d.findAim(d.balls.get(0));
+            d.dropStick();
+        } else if (d.cueFound) {
             List<Ball> alike = new ArrayList<>();
             for (Ball b : d.balls) if (t.cueLikeness(px, new double[] {b.x, b.y}) > 0.4) alike.add(b);
             d.confirmCue(alike);
             d.findAim(d.balls.get(0));
+            d.dropStick();
         }
         return d;
     }
@@ -197,6 +205,9 @@ final class Detector {
         radius = sizes[sizes.length / 2];
         // A ring drawn around the aiming point is larger than any ball.
         balls.removeIf(b -> b.r > 1.25 * radius);
+        findVeil();
+        balls.removeIf(b -> underVeil(b.x, b.y));
+        if (balls.isEmpty()) return;
         for (Ball b : balls) {
             center(b, cloth);
             paint(b);
@@ -216,11 +227,228 @@ final class Detector {
             balls.remove(cue);
             balls.add(0, cue);
         }
+        if (cueByStick()) {
+            // Only a cue that was shown by hand is known well enough to overrule the closer look.
+            stickWay = Double.NaN;
+            findAim(balls.get(0));
+            dropStick();
+            return;
+        }
         if (!cueFound) return;
         List<Ball> alike = new ArrayList<>();
         for (Ball b : balls) if ((b.white > 0.6 || b.light > 0.5) && b.colored < 0.3) alike.add(b);
         confirmCue(alike);
         findAim(balls.get(0));
+        dropStick();
+    }
+
+    /** The cue ends at the cue ball and at no other: surer than any colour. False if no cue is to be seen. */
+    private boolean cueByStick() {
+        Ball best = null;
+        double most = 0, colour = 0;
+        List<Ball> ends = new ArrayList<>();
+        List<double[]> how = new ArrayList<>();
+        for (Ball b : balls) {
+            double[] s = b.black ? null : endOfStick(b);
+            if (s == null) continue;
+            double like = taught != null ? taught.cueLikeness(px, new double[] {b.x, b.y}) : Math.max(b.white, b.light);
+            ends.add(b);
+            how.add(new double[] {s[1], like});
+            if (s[0] * (0.2 + like) > most) {
+                most = s[0] * (0.2 + like);
+                best = b;
+                stickWay = s[1];
+                colour = like;
+            }
+        }
+        // The cue may lie over a ball right behind the cue ball, which is the one further ahead.
+        for (int i = 0; i < ends.size(); i++) {
+            Ball b = ends.get(i);
+            double dx = b.x - best.x, dy = b.y - best.y, c = Math.cos(stickWay), s = Math.sin(stickWay);
+            double ahead = -(dx * c + dy * s) / radius;
+            if (ahead < 1 || ahead > 9 && how.get(i)[1] < colour + 0.15 || Math.abs(dx * s - dy * c) > 0.9 * radius) continue;
+            if (Math.cos(how.get(i)[0] - stickWay) < 0.97 || how.get(i)[1] <= colour) continue;
+            best = b;
+            stickWay = how.get(i)[0];
+            colour = how.get(i)[1];
+        }
+        if (best == null) return false;
+        if (taught == null && cueFound) {
+            // What only might be a cue does not make a coloured ball the cue ball.
+            double white = Math.max(balls.get(0).white, balls.get(0).light);
+            if (colour < 0.7 * white) {
+                stickWay = Double.NaN;
+                return false;
+            }
+        }
+        balls.remove(best);
+        balls.add(0, best);
+        cueFound = true;
+        return true;
+    }
+
+    /** The direction of the cue seen from the cue ball as first found, or NaN. */
+    private double stickWay = Double.NaN;
+
+    private boolean stickAt(double x, double y) {
+        return taught != null && taught.knowsStick() ? taught.stickAt(px, x, y)
+                : isWood(at((int) Math.round(x), (int) Math.round(y)));
+    }
+
+    /** How surely a straight cue starts at this ball, and in which direction; null if none does. */
+    private double[] endOfStick(Ball b) {
+        double best = 0, way = 0, r = radius;
+        double[] enter = new double[balls.size()], leave = new double[balls.size()];
+        for (int i = 0; i < 720; i++) {
+            double a = Math.PI * i / 360, dx = Math.cos(a), dy = Math.sin(a), from = -1, last = 0, free = 0;
+            int on = 0, over = 0, others = 0;
+            // Where this direction crosses other balls.
+            for (Ball o : balls) {
+                double ox = (o.x - b.x) / r, oy = (o.y - b.y) / r, along = ox * dx + oy * dy, off = ox * dy - oy * dx;
+                if (o == b || Math.abs(off) >= 1.1) continue;
+                double half = Math.sqrt(1.21 - off * off);
+                if (along + half < 1.15) continue;
+                enter[others] = along - half;
+                leave[others++] = along + half;
+            }
+            boolean edge = false;
+            for (double t = 1.15; t < 20; t += 0.15) {
+                double x = b.x + t * r * dx, y = b.y + t * r * dy;
+                if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2) {
+                    edge = true;
+                    break;
+                }
+                boolean crossing = false;
+                for (int o = 0; o < others; o++) crossing |= t > enter[o] && t < leave[o];
+                if (crossing) {
+                    // The cue passes over a ball, which says nothing.
+                    if (from < 0) {
+                        free += 0.15;
+                    } else {
+                        last = t;
+                        over++;
+                    }
+                } else if (stickAt(x, y) && !thick(x, y, 0.8 * r * dx, 0.8 * r * dy)) {
+                    if (from < 0) from = t;
+                    last = t;
+                    on++;
+                } else if (from < 0 ? t > 4 + free : t - last > 0.7) {
+                    break;
+                }
+            }
+            if (from < 0) continue;
+            double length = last - from;
+            if (length < (edge ? 2.2 : 5) || (on + over) * 0.15 < 0.75 * length || on * 0.15 < 1.8) continue;
+            // The white guide can have a shade of the cue, and ends at a ball too, but is much thinner.
+            double score = width(b, a) * (Math.min(5, length) - 0.5 * (from - 1.15 - 0.7 * free));
+            if (score > best) {
+                best = score;
+                way = a;
+            }
+        }
+        // It ends here: a ball it passes over has it on both sides. The guide ahead is thinner.
+        return best <= 0 || width(b, way + Math.PI) > 0.75 * width(b, way)
+                || width(b, way + Math.PI, 1.2, 2.4) > 0.6 * width(b, way) ? null : new double[] {best, way};
+    }
+
+    private boolean alike(double x, double y, double u, double v) {
+        int a = at((int) Math.round(x), (int) Math.round(y)), b = at((int) Math.round(u), (int) Math.round(v));
+        return Math.abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.abs((a & 255) - (b & 255)) < 45;
+    }
+
+    /** Beside the cue lies the cloth, or beyond the cloth anything but more of the same, as a rail would be. */
+    private boolean thick(double x, double y, double u, double v) {
+        if (!inCloth(x, y)) return alike(x, y, x - v, y + u) || alike(x, y, x + v, y - u);
+        return solidAt(x - v, y + u) && solidAt(x + v, y - u) && !shadowAt(x - v, y + u) && !shadowAt(x + v, y - u);
+    }
+
+    private boolean inCloth(double x, double y) {
+        return x >= left && y >= top && x < left + cw && y < top + ch;
+    }
+
+    /** How wide the cue's shades are along this direction near the ball, in radii. */
+    private double width(Ball b, double a) {
+        return width(b, a, 1.5, 5);
+    }
+
+    private double width(Ball b, double a, double from, double to) {
+        double dx = Math.cos(a), dy = Math.sin(a), sum = 0;
+        int n = 0;
+        for (double t = from; t < to; t += 0.2, n++) {
+            double x = b.x + t * radius * dx, y = b.y + t * radius * dy;
+            for (double o = -0.6; o <= 0.61; o += 0.06) if (stickAt(x - o * radius * dy, y + o * radius * dx)) sum += 0.06;
+        }
+        return sum / n;
+    }
+
+    /** Looks for a large patch of one shade that is not the table, in which words would pass for balls. */
+    private void findVeil() {
+        int step = Math.max(2, (int) Math.round(radius / 2)), cols = cw / step, rows = ch / step;
+        int[] shade = new int[cols * rows];
+        for (int i = 0; i < shade.length; i++) {
+            int x = left + i % cols * step + step / 2, y = top + i / cols * step + step / 2;
+            shade[i] = solidAt(x, y) ? at(x, y) & 0xFFFFFF : -1;
+        }
+        boolean[] in = new boolean[shade.length];
+        int wide = 12, high = 4;
+        for (int y = 0; y + high <= rows; y++) {
+            for (int x = 0; x + wide <= cols; x++) {
+                int first = shade[y * cols + x], like = 0;
+                if (first < 0 || shade[y * cols + x + 1] < 0 || shade[(y + 1) * cols + x] < 0) continue;
+                for (int i = 0; i < wide * high; i++) if (near(shade[(y + i / wide) * cols + x + i % wide], first)) like++;
+                if (like < 0.55 * wide * high) continue;
+                for (int i = 0; i < wide * high; i++) in[(y + i / wide) * cols + x + i % wide] = true;
+            }
+        }
+        for (int i = 0; i < in.length; i++) {
+            if (!in[i]) continue;
+            double x = left + i % cols * step, y = top + i / cols * step;
+            if (veil == null) veil = new double[] {x, y, x, y};
+            veil[0] = Math.min(veil[0], x);
+            veil[1] = Math.min(veil[1], y);
+            veil[2] = Math.max(veil[2], x + step);
+            veil[3] = Math.max(veil[3], y + step);
+        }
+    }
+
+    private static boolean near(int a, int b) {
+        return a >= 0 && Math.abs((a >> 16) - (b >> 16)) + Math.abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.abs((a & 255) - (b & 255)) < 40;
+    }
+
+    private boolean underVeil(double x, double y) {
+        double edge = 1.6 * radius;
+        return veil != null && x > veil[0] - edge && y > veil[1] - edge && x < veil[2] + edge && y < veil[3] + edge;
+    }
+
+    /** The cue and its shadow are about as wide as a ball: what shows nothing beside them is none. */
+    private void dropStick() {
+        if (aim == null) return;
+        Ball cue = balls.get(0);
+        balls.removeIf(b -> {
+            double along = ((b.x - cue.x) * -aim[0] + (b.y - cue.y) * -aim[1]) / radius;
+            double beside = ((b.y - cue.y) * aim[0] - (b.x - cue.x) * aim[1]) / radius;
+            if (b == cue || along < 1.5 || Math.abs(beside) > 1.5) return false;
+            int all = 0, solid = 0;
+            for (double u = -0.85; u <= 0.86; u += 0.1) {
+                for (double v = -0.85; v <= 0.86; v += 0.1) {
+                    if (u * u + v * v > 0.73 || Math.abs(beside + v) < 0.5) continue;
+                    double x = b.x + radius * (u * aim[0] - v * aim[1]), y = b.y + radius * (u * aim[1] + v * aim[0]);
+                    all++;
+                    if (solidAt(x, y) && !shadowAt(x, y)) solid++;
+                }
+            }
+            return all > 20 && solid < 0.6 * all;
+        });
+    }
+
+    /** Whether this is the cloth, only darker. */
+    private boolean shadowAt(double x, double y) {
+        int ix = (int) Math.round(x), iy = (int) Math.round(y), c = at(ix, iy);
+        boolean on = ix >= left && iy >= top && ix < left + cw && iy < top + ch;
+        int t = taught != null && on ? taught.near(ix, iy) : cloth;
+        double r = t >> 16 & 255, g = t >> 8 & 255, b = t & 255;
+        double k = ((c >> 16 & 255) * r + (c >> 8 & 255) * g + (c & 255) * b) / Math.max(1, r * r + g * g + b * b);
+        return k > 0.35 && k < 1 && Math.abs((c >> 16 & 255) - k * r) + Math.abs((c >> 8 & 255) - k * g) + Math.abs((c & 255) - k * b) < 30;
     }
 
     /** A stripe that shows its white end can pass for the cue ball, but the cue points at only one of them. */
@@ -476,6 +704,7 @@ final class Detector {
     private void findAim(Ball cue) {
         double stick = taught != null && taught.knowsStick() ? taught.stick(px, new double[] {cue.x, cue.y}, hint) : Double.NaN;
         if (Double.isNaN(stick)) stick = findStick(cue);
+        if (!Double.isNaN(stickWay) && !(Math.cos(stick - stickWay) > 0.95)) stick = stickWay;
         stickSeen = !Double.isNaN(stick);
         // Another look all around follows.
         if (!stickSeen && !Double.isNaN(hint)) return;

@@ -22,8 +22,10 @@ final class Kinds {
 
     private List<Known> last = new ArrayList<>();
     private final List<Pair> pairs = new ArrayList<>();
-    /** How often the display showed each group as ours in this game. */
-    private final int[] group = new int[3];
+    /** The balls last seen in our row of the display and in the other player's. */
+    final List<Detector.Ball> ours = new ArrayList<>(), theirs = new ArrayList<>();
+    /** How much has spoken for ours being the stripes in this game, less what spoke for the solids. */
+    private double group;
 
     /** Corrects what one picture says, by all those before it. */
     void settle(Detector d, boolean[] stripes, double[] white) {
@@ -32,7 +34,9 @@ final class Kinds {
         if (n - first > 15) return;
         if (n - first == 15 && last.size() < 12) {
             last.clear();
-            java.util.Arrays.fill(group, 0);
+            group = 0;
+            ours.clear();
+            theirs.clear();
         }
         List<Known> now = new ArrayList<>();
         for (int i = first; i < n; i++) {
@@ -92,9 +96,14 @@ final class Kinds {
         return best;
     }
 
-    /** The group the display has shown most in this game; one odd reading does not change it. */
-    int group(int shown) {
-        if (shown != 0) group[shown]++;
-        return shown == 0 && group[1] + group[2] == 0 ? 0 : group[2] > group[1] ? 2 : 1;
+    /**
+     * The group the display has shown to be ours so far in this game; one odd reading does not change it.
+     * @param stripes how much this picture speaks for the stripes, below 0 for the solids
+     */
+    int group(double stripes) {
+        // Groups never change during a game, and early on, with most balls still shown, it is plainest.
+        double weight = Math.abs(group) < 6 ? 1 : 0.05;
+        group = Math.max(-8, Math.min(8, group + weight * Math.max(-1.5, Math.min(1.5, stripes))));
+        return group > 0 ? 2 : group < 0 ? 1 : 0;
     }
 }

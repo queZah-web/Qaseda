@@ -10,6 +10,8 @@ public final class Planner {
     public static final class Scene {
         public double left, top, right, bottom, r, maxSpeed;
         public double[] cue;
+        /** Whether something lies over the table, such as a message, and may hide balls. */
+        public boolean veiled;
         public final List<double[]> balls = new ArrayList<>();
         /** Index in balls of the black ball; -1 if none. It is never potted while others remain. */
         public int black = -1;
