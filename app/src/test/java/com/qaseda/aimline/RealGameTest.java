@@ -200,6 +200,9 @@ public class RealGameTest {
             model.learn(game);
         }
 
+        @Override public void steered(String how) {
+        }
+
         @Override public void broke(String record) {
         }
 

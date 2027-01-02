@@ -34,6 +34,8 @@ final class Model {
     float[] ours, theirs;
     /** What each way of breaking has brought, see {@link Breaks}. */
     String breaks = "";
+    /** How a finger turns this game's cue, see {@link Steering}. */
+    String steering = "";
     /** Which ball, numbered as in {@link Sim}, is the black one; 0 if unknown. */
     int black;
     boolean table = true;
@@ -119,6 +121,7 @@ final class Model {
         thick = p.getFloat("thick", thick);
         bounce = p.getFloat("bounce", bounce);
         breaks = p.getString("breaks", breaks);
+        steering = p.getString("steering", steering);
         ours = box(p.getString("ours", null));
         theirs = box(p.getString("theirs", null));
         spinX = p.getFloat("spinX", spinX);
@@ -150,7 +153,7 @@ final class Model {
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
                 .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("side", side).putBoolean("everyBall", everyBall).putBoolean("given", given).putFloat("thick", thick).putFloat("bounce", bounce)
-                .putString("breaks", breaks).putString("ours", text(ours)).putString("theirs", text(theirs)).putBoolean("table", table).putBoolean("pad", pad)
+                .putString("breaks", breaks).putString("steering", steering).putString("ours", text(ours)).putString("theirs", text(theirs)).putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
                 .putBoolean("neverBlack", neverBlack).putBoolean("fitted", fitted).putBoolean("taught", taught)
@@ -261,6 +264,7 @@ final class Model {
         thick = m.thick;
         bounce = m.bounce;
         breaks = m.breaks;
+        steering = m.steering;
         ours = m.ours;
         theirs = m.theirs;
         spinX = m.spinX;

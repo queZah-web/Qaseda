@@ -430,8 +430,21 @@ public class OverlayService extends Service {
     }
 
     private void grab(Consumer<int[]> then) {
+        grab(false, then);
+    }
+
+    /** Quickly means by the shared screen if there is one, as Android allows only few pictures a second otherwise. */
+    private void grab(boolean quickly, Consumer<int[]> then) {
         fitScreen();
         int gw = w, gh = h;
+        if (quickly && screen != null && GestureService.canLook()) {
+            // What is on the screen just now reaches the shared picture a moment later.
+            main.postDelayed(() -> grabShared(w, h, px -> {
+                if (px == null) grab(false, then);
+                else then.accept(px);
+            }), 60);
+            return;
+        }
         if (GestureService.canLook()) {
             GestureService.instance.look((px, pw, ph) -> {
                 if (lines == null) return;
@@ -990,6 +1003,7 @@ public class OverlayService extends Service {
         c.mine = model.mine;
         c.game = model.game();
         c.breaks = model.breaks;
+        c.steering = model.steering;
         c.sure = (model.taught || model.proven) && !model.pull;
         c.spinCenter = at(Model.SPIN_CENTER);
         c.spinEdge = at(Model.SPIN_EDGE);
@@ -1013,7 +1027,7 @@ public class OverlayService extends Service {
         private final boolean upright;
         /** For telling what worked: balls last seen, whether the cue has turned, and how touches went. */
         private int balls, shots, touches, cut;
-        private boolean cueBall, turned, shooting;
+        private boolean cueBall, turned, shooting, aiming;
         private final LiveReader eyes = new LiveReader(model, new java.util.ArrayList<>());
         private double[] lastAim;
 
@@ -1040,6 +1054,7 @@ public class OverlayService extends Service {
 
         @Override
         public void doing(AutoPlayer.Step step) {
+            aiming = step == AutoPlayer.Step.AIMING;
             if (step == AutoPlayer.Step.SHOOTING) {
                 shots++;
                 shooting = true;
@@ -1073,7 +1088,7 @@ public class OverlayService extends Service {
             // Only what was still on the screen a moment ago needs time to disappear.
             long wait = over ? 0 : Math.max(0, hidden + 130 - SystemClock.uptimeMillis());
             main.postDelayed(() -> {
-                grab(px -> {
+                grab(aiming, px -> {
                     int gw = w, gh = h;
                     if (px == null || worker.isShutdown()) {
                         then.accept(null);
@@ -1181,6 +1196,12 @@ public class OverlayService extends Service {
         @Override
         public void learned(Planner.Scene game) {
             model.learn(game);
+        }
+
+        @Override
+        public void steered(String how) {
+            model.steering = how;
+            model.save(prefs);
         }
 
         @Override

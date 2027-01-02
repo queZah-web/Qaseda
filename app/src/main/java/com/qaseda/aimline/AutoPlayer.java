@@ -38,6 +38,8 @@ final class AutoPlayer {
         /** What is known of this game's physics, and of its breaks, from earlier; may be null. */
         Planner.Scene game;
         String breaks = "";
+        /** How a finger turns this game's cue, as learned earlier. */
+        String steering = "";
         /** The spin ball's centre and right edge; in a popup, also what opens and closes it. */
         double[] spinCenter, spinEdge, spinOpen, spinClose;
     }
@@ -55,6 +57,8 @@ final class AutoPlayer {
         void learned(Planner.Scene game);
         /** What breaking in different ways has brought so far, to be kept for the next game. */
         void broke(String record);
+        /** How a finger turns the cue here, to be kept. */
+        void steered(String how);
         long now();
         void doing(Step step);
         /** A drag between these two places did shoot; null for pulling back from the cue ball. */
@@ -127,8 +131,10 @@ final class AutoPlayer {
     /** Whether we are playing although the display says it is not our turn, and whether that proved right. */
     private boolean forced, turnWrong;
     private static final int STUCK_MS = 12000, RIVAL_MS = 8000;
-    /** How much the cue turns per turn of the finger, as measured so far. */
-    private double response = 1, measured = 1;
+    private final Steering steering;
+    private String steered = "";
+    /** How long the cue goes on gliding after the finger has lifted, in milliseconds. */
+    private double glides;
     /** The table as it last came to rest, and whether the shot since then was ours. */
     private Planner.Scene rest;
     private boolean ourShot;
@@ -166,6 +172,7 @@ final class AutoPlayer {
         slingshot = controls.zero == null;
         this.neverBlack = neverBlack;
         breaks = new Breaks(controls.breaks);
+        steering = new Steering(controls.steering);
         game = controls.game;
         this.spin = controls.spinMode == SPIN_OFF ? 0 : spin;
         this.random = random;
@@ -537,7 +544,7 @@ final class AutoPlayer {
             double wait = again ? 0 : THINK[level] * pace * (0.75 + 0.5 * random.nextDouble()) - (port.now() - began);
             later(Math.max(SHOW_MS[speedSetting], wait), () -> {
                 port.doing(Step.AIMING);
-                spin(now, () -> aim(now, angle, power, 0, 0, response, Double.NaN));
+                spin(now, () -> aim(now, angle, power, 0));
             });
         });
     }
@@ -597,6 +604,7 @@ final class AutoPlayer {
             reversed = !reversed;
             straight = 0;
             learner.forget();
+            steering.forget();
         }
     }
 
@@ -812,8 +820,7 @@ final class AutoPlayer {
      * Turns the cue and looks again until it points the right way. What a drag does differs per game
      * (the cue may follow the finger or turn by some fraction), so the response is measured.
      */
-    private void aim(Planner.Scene s, double angle, double power, int tries,
-            double sent, double gain, double previous) {
+    private void aim(Planner.Scene s, double angle, double power, int tries) {
         if (slingshot) {
             shoot(angle, power);
             return;
@@ -822,23 +829,37 @@ final class AutoPlayer {
         cueKnown |= seen;
         double at = seen ? Math.atan2(s.aim[1], s.aim[0]) : Double.isNaN(expected) ? angle - 0.3 : expected;
         double off = turn(angle - at);
+        if (tries == 0) {
+            strays.clear();
+            reckoned = seen ? at : Double.NaN;
+        }
+        if (seen && !Double.isNaN(reckoned)) strays.add(turn(at - reckoned));
         if (seen && Math.abs(off) <= Math.toRadians(TOLERANCE[level])) {
             release(s, at, power);
             return;
         }
         // Where it points now may do just as well, which saves another touch.
-        if (seen && AIM_ERROR[level] == 0 && Math.abs(off) < Math.toRadians(0.3)
+        if (seen && level > NATURAL && Math.abs(off) < Math.toRadians(0.6)
                 && Planner.pots(s, at, power, shot.spinX, shot.spinY)) {
             release(s, at, power);
             return;
         }
+        if (!seen && cueKnown && tries == 0 && blinks == 0) {
+            // Another look costs less than turning it from who knows where.
+            blinks = 1;
+            later(60, () -> look(next -> {
+                if (next != null) s.aim = next.aim;
+                aim(s, angle, power, 0);
+            }));
+            return;
+        }
+        if (tries >= (seen ? 2 : 1) && steering.proven() && (seen || blinks > 0) && settled(s, angle, power)) return;
         if (!seen && cueKnown && tries > 0) {
             // It has been seen before, so it will be again: never shoot without knowing where it points.
-            double kept = gain;
             if (++blinks < 3) {
                 later(60, () -> look(next -> {
                     if (next != null) s.aim = next.aim;
-                    aim(s, angle, power, tries, 0, kept, Double.NaN);
+                    aim(s, angle, power, tries);
                 }));
             } else if (obedient >= 2 && Math.abs(turn(angle - expected)) < Math.toRadians(0.3)
                     && Planner.legal(s, angle, power, shot.spinX, shot.spinY)) {
@@ -848,7 +869,7 @@ final class AutoPlayer {
                 shoot(angle, power);
             } else if (tries < MAX_AIM_TRIES) {
                 blinks = 0;
-                byFeel(s, angle, power, at, goodGain, lostAims % 3);
+                byFeel(s, angle, power, at, lostAims % 3);
             } else {
                 retry();
             }
@@ -866,13 +887,13 @@ final class AutoPlayer {
             shoot(angle, power);
             return;
         }
-        if (tries >= 2 && confirmed > 0 && obedient >= 2 && seen && Math.abs(off) < Math.toRadians(4) || tries >= 4 && confirmed > 0 && seen) {
+        if (tries >= 3 && confirmed > 0 && steering.sure() && obedient >= 2 && seen && Math.abs(off) < Math.toRadians(4) || tries >= 6 && confirmed > 0 && seen) {
             // Something by the line, such as a ball, spoils the reading there: no use correcting to and fro.
-            byFeel(s, angle, power, at, goodGain, lostAims % 3);
+            byFeel(s, angle, power, at, lostAims % 3);
             return;
         }
         if (tries >= MAX_AIM_TRIES) {
-            response = measured = 1;
+            if (!steering.proven()) steering.forget();
             if (Math.abs(off) < Math.toRadians(1) && Planner.legal(s, at, power, shot.spinX, shot.spinY)) {
                 release(s, at, power);
             } else if (++lostAims >= MAX_LOST_AIMS) {
@@ -880,23 +901,17 @@ final class AutoPlayer {
             } else {
                 aimSeen = false;
                 // What is read does not follow the drags, so it is not the cue: trust a drag to the line.
-                touch(arc(s, angle - 0.3, 0.3), (int) (DRAG[level] * pace), () -> later(110, () -> shoot(angle, power)));
+                touch(steering.plan(s, angle - 0.3, angle).points, (int) (DRAG[level] * pace), () -> later(110, () -> shoot(angle, power)));
             }
             return;
         }
-        // Only a large turn tells the response reliably; small ones drown in measuring error.
-        if (seen && !Double.isNaN(previous) && Math.abs(sent) > 0.03) {
-            gain = Math.max(0.15, Math.min(4, turn(at - previous) / sent));
-            // Kept for the next shots only if the turn was large enough to measure it well.
-            if (Math.abs(sent) > 0.15 && Math.abs(sent) < 2.5) measured = gain;
-        }
-        double by = Math.max(-Math.PI, Math.min(Math.PI, off / gain));
-        double used = gain;
+        Steering.Plan plan = steering.plan(s, at, angle);
         // Known only if the start was.
-        expected = seen || !Double.isNaN(expected) ? at + by * gain : Double.NaN;
+        expected = seen || !Double.isNaN(expected) ? plan.ends : Double.NaN;
         // Small corrections are quicker, so the cue seems to glide to a stop.
-        double size = 0.35 + 0.65 * Math.min(1, Math.abs(by));
-        touch(arc(s, at, by), (int) Math.max(110, DRAG[level] * pace * size), () -> later(speedSetting == 2 ? 40 : 110, () -> look(next -> {
+        double size = 0.35 + 0.65 * Math.min(1, Math.abs(off));
+        reckoned += turn(plan.ends - at);
+        touch(plan.points, (int) Math.max(130, DRAG[level] * pace * size), () -> later(pause(), () -> still(plan.ends, next -> {
             if (next == null) {
                 end(End.NO_PICTURE);
                 return;
@@ -930,74 +945,148 @@ final class AutoPlayer {
             }
             // Positions are kept from the resting picture; only the cue has changed.
             s.aim = next.aim;
-            aim(s, angle, power, tries + 1, by, used, seen ? at : Double.NaN);
+            if (next.aim != null) learn(s, plan, seen ? at : Double.NaN, Math.atan2(next.aim[1], next.aim[0]));
+            aim(s, angle, power, tries + 1);
         })));
     }
 
+    /** Where the cue should point by all drags since the first look at it, and how far each reading was from that. */
+    private double reckoned = Double.NaN;
+    private final List<Double> strays = new ArrayList<>();
+
+    /**
+     * When readings near the line differ, as where a ball lies by it, following each one would turn the cue
+     * to and fro for ever. How it answers the finger is known, so all readings together tell where it points.
+     */
+    private boolean settled(Planner.Scene s, double angle, double power) {
+        if (strays.isEmpty() || Double.isNaN(reckoned)) return false;
+        double middle = median(strays);
+        List<Double> far = new ArrayList<>();
+        for (double x : strays) far.add(Math.abs(x - middle));
+        if (median(far) > Math.toRadians(4) || Planner.reaches(s, angle, power) < 0) return false;
+        double now = reckoned + middle;
+        blinks = 0;
+        if (Math.abs(turn(angle - now)) > Math.toRadians(0.2)) {
+            finish(s, angle, power, now);
+            return true;
+        }
+        lostAims = 0;
+        aimSeen = true;
+        shoot(angle, power);
+        return true;
+    }
+
+    private static double median(List<Double> of) {
+        List<Double> a = new ArrayList<>(of);
+        java.util.Collections.sort(a);
+        int n = a.size();
+        return (a.get(n / 2) + a.get((n - 1) / 2)) / 2;
+    }
+
+    private double pause() {
+        return Math.max(speedSetting == 2 ? 40 : 110, glides);
+    }
+
+    /**
+     * Looks where the cue points after a drag. In many games it glides on for a while; if it is not yet
+     * where it should be, that has to end first, or what is seen means nothing.
+     */
+    private void still(double wanted, Consumer<Planner.Scene> then) {
+        look(next -> {
+            double a = next == null || next.aim == null ? Double.NaN : Math.atan2(next.aim[1], next.aim[0]);
+            if (Double.isNaN(a) || Math.abs(turn(a - wanted)) < Math.toRadians(0.3)) {
+                // Perhaps it need not be given so long.
+                glides *= 0.85;
+                then.accept(next);
+            }
+            else glide(a, port.now(), port.now(), 0, then);
+        });
+    }
+
+    private void glide(double was, long from, long last, int looks, Consumer<Planner.Scene> then) {
+        later(50, () -> look(next -> {
+            double a = next == null || next.aim == null ? Double.NaN : Math.atan2(next.aim[1], next.aim[0]);
+            boolean moving = !Double.isNaN(a) && Math.abs(turn(a - was)) > Math.toRadians(0.15);
+            if (moving && looks < 12) {
+                glide(a, from, port.now(), looks + 1, then);
+                return;
+            }
+            // Next time it is given that long at once.
+            if (!moving && looks > 0) glides = Math.min(400, Math.max(glides, Math.min(glides + 150, pause() + last - from)));
+            then.accept(next);
+        }));
+    }
+
+    private void learn(Planner.Scene s, Steering.Plan plan, double from, double to) {
+        steering.saw(s, plan, from, to);
+        String how = steering.toString();
+        if (!steering.sure() || how.equals(steered)) return;
+        steered = how;
+        port.steered(how);
+    }
+
     private static final double[] ASIDE = {0.16, -0.14, 0.35, -0.3, 0.6, -0.55};
-    /** How the cue followed the finger when it last came to point exactly where it should. */
-    private double goodGain = 1;
 
     /**
      * For a cue that is hidden or misread near the line: reads it at two places aside, and if it went from
      * one to the other just as told, turns it from there to the line by as much as is missing.
      */
-    private void byFeel(Planner.Scene s, double angle, double power, double from, double gain, int round) {
+    private void byFeel(Planner.Scene s, double angle, double power, double from, int round) {
         if (round + 1 >= ASIDE.length) {
             retry();
             return;
         }
         double first = angle + ASIDE[round];
-        turnTo(s, from, first, gain, a -> {
+        turnTo(s, from, first, a -> {
             if (Double.isNaN(a)) {
-                byFeel(s, angle, power, first, gain, round + 1);
+                byFeel(s, angle, power, first, round + 1);
                 return;
             }
             if (obedient >= 2 && Math.abs(turn(a - first)) < Math.toRadians(0.4)) {
                 // It went just as told, as it has before, so it will go to the line as well.
-                finish(s, angle, power, a - turn(a - first) / 2, gain);
+                finish(s, angle, power, a - turn(a - first) / 2);
                 return;
             }
             double second = angle + ASIDE[round + 1];
-            turnTo(s, a, second, gain, b -> {
+            turnTo(s, a, second, b -> {
                 double wrong = turn(b - second);
                 if (Double.isNaN(b)) {
-                    byFeel(s, angle, power, second, gain, round + 1);
+                    byFeel(s, angle, power, second, round + 1);
                 } else if (Math.abs(wrong) > Math.toRadians(lostAims < 2 ? 0.35 : lostAims < 4 ? 0.8 : 2)) {
-                    double told = turn(second - a) / gain, seen = turn(b - a) / told;
-                    byFeel(s, angle, power, b, seen > 0.15 && seen < 4 ? seen : gain, round + 1);
+                    byFeel(s, angle, power, b, round + 1);
                 } else if (Planner.reaches(s, angle, power) < 0) {
                     retry();
                 } else {
                     // Both readings are about as good, so the truth is between them.
-                    finish(s, angle, power, b - wrong / 2, gain);
+                    finish(s, angle, power, b - wrong / 2);
                 }
             });
         });
     }
 
     /** From where the cue is known to point, turns it to the line and shoots. */
-    private void finish(Planner.Scene s, double angle, double power, double now, double gain) {
+    private void finish(Planner.Scene s, double angle, double power, double now) {
         if (Planner.reaches(s, angle, power) < 0) {
             retry();
             return;
         }
-        touch(arc(s, now, turn(angle - now) / gain), 130, () -> {
+        touch(steering.plan(s, now, angle).points, 130, () -> {
             lostAims = 0;
             expected = Double.NaN;
-            response = measured = goodGain = gain;
             aimSeen = true;
-            later(40, () -> shoot(angle, power));
+            later(Math.max(40, glides), () -> shoot(angle, power));
         });
     }
 
     /** Turns the cue and reads where it then points, NaN if that cannot be seen. */
-    private void turnTo(Planner.Scene s, double from, double to, double gain, java.util.function.DoubleConsumer then) {
-        touch(arc(s, from, turn(to - from) / gain), 150, () -> later(speedSetting == 2 ? 40 : 110, () -> look(next -> {
+    private void turnTo(Planner.Scene s, double from, double to, java.util.function.DoubleConsumer then) {
+        Steering.Plan plan = steering.plan(s, from, to);
+        touch(plan.points, 150, () -> later(pause(), () -> still(plan.ends, next -> {
             if (next != null && next.cue != null && Math.hypot(next.cue[0] - s.cue[0], next.cue[1] - s.cue[1]) > 1.5 * s.r) {
                 retry();
                 return;
             }
+            if (next != null && next.aim != null) learn(s, plan, from, Math.atan2(next.aim[1], next.aim[0]));
             then.accept(next == null || next.aim == null ? Double.NaN : Math.atan2(next.aim[1], next.aim[0]));
         })));
     }
@@ -1013,7 +1102,6 @@ final class AutoPlayer {
         }
         lostAims = 0;
         confirmed++;
-        goodGain = measured;
         aimSeen = true;
         shoot(at, power);
     }
@@ -1022,7 +1110,6 @@ final class AutoPlayer {
     private void retry() {
         blinks = 0;
         expected = Double.NaN;
-        response = goodGain;
         if (++lostAims >= 2 * MAX_LOST_AIMS) {
             end(End.CANNOT_AIM);
             return;
@@ -1053,18 +1140,6 @@ final class AutoPlayer {
         return Math.atan2(Math.sin(a), Math.cos(a));
     }
 
-    /** A drag around the cue ball, as wide as the cloth allows at both ends. */
-    private static double[][] arc(Planner.Scene s, double from, double by) {
-        double radius = Math.max(4 * s.r, Math.min(14 * s.r, Math.min(reach(s, from), reach(s, from + by))));
-        int n = Math.max(6, (int) Math.ceil(Math.abs(by) / 0.03));
-        double[][] pts = new double[n + 1][];
-        for (int i = 0; i <= n; i++) {
-            double a = from + by * i / n;
-            pts[i] = new double[] {s.cue[0] + radius * Math.cos(a), s.cue[1] + radius * Math.sin(a)};
-        }
-        return pts;
-    }
-
     private static double reach(Planner.Scene s, double a) {
         double dx = Math.cos(a), dy = Math.sin(a);
         double tx = dx > 0 ? (s.right - s.cue[0]) / dx : dx < 0 ? (s.left - s.cue[0]) / dx : 1e9;
@@ -1076,7 +1151,6 @@ final class AutoPlayer {
         port.doing(Step.SHOOTING);
         shotAngle = angle;
         shotPower = power;
-        response = aimSeen ? measured : 1;
         ourShot = true;
         decided = null;
         expected = Double.NaN;

@@ -20,6 +20,8 @@ public class AutoPlayerTest {
     private static final double[] SPIN = {1550, 300}, OPEN = {1550, 100}, CLOSE = {1550, 700};
     private static final double SPIN_RADIUS = 50;
 
+    enum Style { FOLLOW, AWAY, TURN, BACKWARDS, SIDEWAYS, UPDOWN, STROKE, SLING }
+
     static class Game implements AutoPlayer.Port {
         final ArrayDeque<Runnable> queue = new ArrayDeque<>();
         final Random random;
@@ -27,6 +29,18 @@ public class AutoPlayerTest {
         double aim = 2;
         /** The cue turns by this much of the finger's turn; 0 means it points at the finger. */
         double gain = 0;
+        /** Other ways for a finger to turn the cue, instead of the above. */
+        Style style;
+        /** How far a finger has to go before the game takes notice, in pixels, and whether it knows whole pixels only. */
+        double slop;
+        boolean whole;
+        /** Share of the way still to go that is left after each 16 ms, as the cue glides after the finger. */
+        double glide;
+        private double wanted = Double.NaN;
+        private long glidedAt;
+        /** Touches on the table, and how far the cue was turned in all, in radians. */
+        int turns;
+        double turned;
         /** The game's real speed relative to what the player believes. */
         double realSpeed = 1;
         /** How lively the real cushions are. */
@@ -76,6 +90,7 @@ public class AutoPlayerTest {
         }
 
         Planner.Scene copy() {
+            settleGlide();
             Planner.Scene c = new Planner.Scene();
             c.left = s.left;
             c.top = s.top;
@@ -121,6 +136,8 @@ public class AutoPlayerTest {
                     spinY = (SPIN[1] - b[1]) / SPIN_RADIUS / 0.92;
                     assertTrue(Math.hypot(spinX, spinY) <= 1);
                 }
+            } else if (style != null) {
+                steer(p, ms);
             } else if (gain == 0) {
                 aim = angle(b);
             } else {
@@ -132,11 +149,58 @@ public class AutoPlayerTest {
             queue.add(() -> then.accept(true));
         }
 
+        private void steer(double[][] path, int ms) {
+            settleGlide();
+            turns++;
+            double was = Double.isNaN(wanted) ? aim : wanted;
+            List<double[]> p = new java.util.ArrayList<>();
+            // What comes in between, as often as a screen reports it.
+            for (int i = 0; i < path.length; i++) {
+                if (slop > 0 && p.isEmpty() && Math.hypot(path[i][0] - path[0][0], path[i][1] - path[0][1]) < slop) continue;
+                p.add(whole ? new double[] {Math.round(path[i][0]), Math.round(path[i][1])} : path[i]);
+            }
+            if (p.isEmpty()) return;
+            double[] a = p.get(0), b = p.get(p.size() - 1);
+            double next = was;
+            switch (style) {
+                case FOLLOW: next = angle(b); break;
+                case AWAY: next = angle(b) + Math.PI; break;
+                case TURN: case BACKWARDS:
+                    for (int i = 1; i < p.size(); i++) {
+                        double d = angle(p.get(i)) - angle(p.get(i - 1));
+                        next += (style == Style.TURN ? turnBy : -turnBy) * Math.atan2(Math.sin(d), Math.cos(d));
+                    }
+                    break;
+                case SIDEWAYS: next += turnBy * (b[0] - a[0]) / 300; break;
+                case UPDOWN: next += turnBy * (b[1] - a[1]) / 300; break;
+                case STROKE: if (p.size() > 1) next = Math.atan2(b[1] - path[0][1], b[0] - path[0][0]); break;
+                case SLING: if (p.size() > 1) next = Math.atan2(path[0][1] - b[1], path[0][0] - b[0]); break;
+                default:
+            }
+            turned += Math.abs(Math.atan2(Math.sin(next - was), Math.cos(next - was)));
+            if (glide > 0) {
+                wanted = next;
+                glidedAt = clock - ms / 4;
+            } else {
+                aim = next;
+            }
+        }
+
+        double turnBy = 1;
+
+        private void settleGlide() {
+            if (Double.isNaN(wanted)) return;
+            double left = Math.atan2(Math.sin(wanted - aim), Math.cos(wanted - aim)) * Math.pow(glide, (clock - glidedAt) / 16.0);
+            aim = wanted - left;
+            glidedAt = clock;
+        }
+
         double angle(double[] p) {
             return Math.atan2(p[1] - s.cue[1], p[0] - s.cue[0]);
         }
 
         void hit(double power) {
+            settleGlide();
             double[][] all = new double[s.balls.size() + 1][];
             all[0] = s.cue;
             for (int i = 1; i < all.length; i++) all[i] = s.balls.get(i - 1);
@@ -205,6 +269,12 @@ public class AutoPlayerTest {
             speedGuess = game.maxSpeed;
             spinGuess = game.spin;
             learnt = game;
+        }
+
+        String steering = "";
+
+        @Override public void steered(String how) {
+            steering = how;
         }
 
         @Override public void broke(String record) {
@@ -437,6 +507,48 @@ public class AutoPlayerTest {
         }
         System.out.printf("break pots: first 4 games %d/%d, last 8 %d/%d%n", early, 4 * rounds, late, 8 * rounds);
         assertTrue(late / 8.0 > early / 4.0);
+    }
+
+    /** However a game turns its cue, it is found out in a shot or two, and then one touch is mostly enough. */
+    @Test public void learnsHowTheCueFollowsTheFinger() {
+        steer(new Object[][] {{Style.FOLLOW, 1.0, 0.0, 0.0}, {Style.FOLLOW, 1.0, 0.0, 0.85}, {Style.AWAY, 1.0, 0.0, 0.0}, {Style.STROKE, 1.0, 24.0, 0.0}, {Style.SLING, 1.0, 0.0, 0.0}});
+    }
+
+    @Test public void learnsHowTheCueIsTurned() {
+        steer(new Object[][] {{Style.TURN, 1.0, 24.0, 0.0}, {Style.TURN, 0.4, 24.0, 0.0}, {Style.TURN, 1.0, 24.0, 0.85}, {Style.BACKWARDS, 1.0, 0.0, 0.0}, {Style.SIDEWAYS, 1.0, 24.0, 0.0},
+                {Style.UPDOWN, -0.7, 24.0, 0.0}});
+    }
+
+    private static void steer(Object[][] kinds) {
+        StringBuilder bad = new StringBuilder();
+        for (Object[] k : kinds) {
+            List<Game> games = IntStream.range(0, 4).parallel().mapToObj(i -> {
+                Game g = new Game(i);
+                g.style = (Style) k[0];
+                g.turnBy = (double) k[1];
+                g.slop = (double) k[2];
+                g.glide = (double) k[3];
+                g.whole = true;
+                return g.play(AutoPlayer.PERFECT, 2);
+            }).collect(Collectors.toList());
+            int shots = 0, pots = 0, turns = 0, whiffs = 0, done = 0;
+            double turned = 0, time = 0;
+            for (Game g : games) {
+                shots += g.shots;
+                pots += g.hits;
+                turns += g.turns;
+                whiffs += g.whiffs;
+                turned += g.turned;
+                time += g.clock;
+                if (g.end == AutoPlayer.End.BLACK_LEFT) done++;
+            }
+            for (Game g : games) if (g.end != AutoPlayer.End.BLACK_LEFT) System.out.println("steer ended " + g.end + " knowing " + g.steering);
+            System.out.printf("steer %s x%.1f slop %.0f glide %.2f: %d of 4 cleared, %d shots, %d potted, %d touch nothing, %.1f touches and %.0f degrees a shot, %.1f s a shot%n",
+                    k[0], (double) k[1], (double) k[2], (double) k[3], done, shots, pots, whiffs, (double) turns / Math.max(1, shots),
+                    Math.toDegrees(turned) / Math.max(1, shots), time / 1000 / Math.max(1, shots));
+            if (done < 4 || turns > 2.6 * shots || pots < 0.8 * shots) bad.append(k[0]).append(k[1]).append(' ');
+        }
+        assertEquals("", bad.toString());
     }
 
     /** A game whose power, cushions and balls all behave unlike ours. */
