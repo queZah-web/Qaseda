@@ -208,10 +208,13 @@ final class Detector {
         findVeil();
         balls.removeIf(b -> underVeil(b.x, b.y));
         if (balls.isEmpty()) return;
-        for (Ball b : balls) {
-            center(b, cloth);
-            paint(b);
-        }
+        for (Ball b : balls) center(b, cloth);
+        double[] scores = new double[balls.size()];
+        for (int i = 0; i < scores.length; i++) scores[i] = BallNet.get().near(px, w, h, balls.get(i).x, balls.get(i).y, radius);
+        double least = BallNet.limit(scores);
+        for (int i = scores.length - 1; i >= 0; i--) if (scores[i] < least) balls.remove(i);
+        if (least > Double.NEGATIVE_INFINITY) rescue(depth);
+        for (Ball b : balls) paint(b);
         // There is only one black ball: the darkest, if it is dark enough.
         Ball darkest = balls.get(0);
         for (Ball b : balls) if (b.dark > darkest.dark) darkest = b;
@@ -229,8 +232,14 @@ final class Detector {
         }
         if (cueByStick()) {
             // Only a cue that was shown by hand is known well enough to overrule the closer look.
+            double way = stickWay;
             stickWay = Double.NaN;
             findAim(balls.get(0));
+            if (aim == null) {
+                // Right at a cushion too little of the cue is on the screen for that, but where it ends was seen.
+                stickWay = way;
+                findAim(balls.get(0));
+            }
             dropStick();
             return;
         }
@@ -242,10 +251,49 @@ final class Detector {
         dropStick();
     }
 
+    /** Balls at a cushion or a pocket melt into it, so that little of them stands out; the net still knows them. */
+    private void rescue(float[] depth) {
+        int reach = (int) Math.ceil(0.8 * radius);
+        int[] deep = java.util.stream.IntStream.range(0, depth.length).filter(i -> depth[i] >= 0.4 * radius).toArray();
+        for (int look = 0; look < 12 && balls.size() < 24; look++) {
+            int best = -1;
+            for (int i : deep) if (depth[i] >= 0.4 * radius && (best < 0 || depth[i] > depth[best])) best = i;
+            if (best < 0) return;
+            int bx = best % cw, by = best / cw;
+            for (int y = Math.max(0, by - reach); y <= Math.min(ch - 1, by + reach); y++) {
+                for (int x = Math.max(0, bx - reach); x <= Math.min(cw - 1, bx + reach); x++) depth[y * cw + x] = 0;
+            }
+            double x = left + bx, y = top + by, score = BallNet.get().score(px, w, h, x, y, radius);
+            if (!alone(x, y, 1.2) || underVeil(x, y)) continue;
+            for (double step : new double[] {0.35, 0.15, 0.07}) {
+                double fromX = x, fromY = y;
+                for (int i = 0; i < 8; i++) {
+                    double u = fromX + step * radius * Math.cos(Math.PI * i / 4), v = fromY + step * radius * Math.sin(Math.PI * i / 4);
+                    double s = BallNet.get().score(px, w, h, u, v, radius);
+                    if (s <= score) continue;
+                    score = s;
+                    x = u;
+                    y = v;
+                }
+            }
+            if (score < BallNet.SURE + 4 || !alone(x, y, 1.6)) continue;
+            Ball b = new Ball();
+            b.x = x;
+            b.y = y;
+            b.r = radius;
+            balls.add(b);
+        }
+    }
+
+    private boolean alone(double x, double y, double radii) {
+        for (Ball b : balls) if (Math.hypot(b.x - x, b.y - y) < radii * radius) return false;
+        return true;
+    }
+
     /** The cue ends at the cue ball and at no other: surer than any colour. False if no cue is to be seen. */
     private boolean cueByStick() {
         Ball best = null;
-        double most = 0, colour = 0;
+        double most = 0, colour = 0, seen = 0;
         List<Ball> ends = new ArrayList<>();
         List<double[]> how = new ArrayList<>();
         for (Ball b : balls) {
@@ -253,20 +301,36 @@ final class Detector {
             if (s == null) continue;
             double like = taught != null ? taught.cueLikeness(px, new double[] {b.x, b.y}) : Math.max(b.white, b.light);
             ends.add(b);
-            how.add(new double[] {s[1], like});
+            how.add(new double[] {s[1], like, s[0]});
             if (s[0] * (0.2 + like) > most) {
                 most = s[0] * (0.2 + like);
                 best = b;
                 stickWay = s[1];
                 colour = like;
+                seen = s[0];
             }
+        }
+        // Another ball may lie where the cue ends at the back. In front it is thinner.
+        for (int i = 0; i < ends.size(); i++) {
+            Ball b = ends.get(i);
+            double dx = b.x - best.x, dy = b.y - best.y, c = Math.cos(stickWay), s = Math.sin(stickWay);
+            if (Math.cos(how.get(i)[0] - stickWay) > -0.97 || dx * c + dy * s < 0 || Math.abs(dx * s - dy * c) > 2 * radius) continue;
+            if (how.get(i)[1] < colour - 0.05 || width(b, how.get(i)[0]) > 0.85 * width(best, stickWay)) continue;
+            best = b;
+            stickWay = how.get(i)[0];
+            colour = how.get(i)[1];
+            seen = how.get(i)[2];
+            break;
         }
         // The cue may lie over a ball right behind the cue ball, which is the one further ahead.
         for (int i = 0; i < ends.size(); i++) {
             Ball b = ends.get(i);
             double dx = b.x - best.x, dy = b.y - best.y, c = Math.cos(stickWay), s = Math.sin(stickWay);
             double ahead = -(dx * c + dy * s) / radius;
-            if (ahead < 1 || ahead > 9 && how.get(i)[1] < colour + 0.15 || Math.abs(dx * s - dy * c) > 0.9 * radius) continue;
+            if (ahead < 1 || ahead > 9 && how.get(i)[1] < colour + 0.15 || how.get(i)[2] < 0.7 * seen) continue;
+            // By whichever of the two shows the direction better.
+            double u = Math.cos(how.get(i)[0]), v = Math.sin(how.get(i)[0]);
+            if (Math.min(Math.abs(dx * s - dy * c), Math.abs(dx * v - dy * u)) > 0.9 * radius) continue;
             if (Math.cos(how.get(i)[0] - stickWay) < 0.97 || how.get(i)[1] <= colour) continue;
             best = b;
             stickWay = how.get(i)[0];
@@ -348,7 +412,7 @@ final class Detector {
         }
         // It ends here: a ball it passes over has it on both sides. The guide ahead is thinner.
         return best <= 0 || width(b, way + Math.PI) > 0.75 * width(b, way)
-                || width(b, way + Math.PI, 1.2, 2.4) > 0.6 * width(b, way) ? null : new double[] {best, way};
+                || width(b, way + Math.PI, 1.2, 2.4) > 0.8 * width(b, way) ? null : new double[] {best, way};
     }
 
     private boolean alike(double x, double y, double u, double v) {

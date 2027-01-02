@@ -44,6 +44,8 @@ final class TeachView extends View {
     private final List<double[]> balls = new ArrayList<>();
     private double radius;
     private int black = -1;
+    /** What was known of the game, if only the balls are to be corrected. */
+    private Taught before;
     private double[] stick, from, to;
     /** The little balls read inside the box being drawn. */
     private List<Detector.Ball> row = new ArrayList<>();
@@ -64,6 +66,17 @@ final class TeachView extends View {
         // The cloth is usually found already, so it only needs confirming.
         placed = true;
         if (rows) begin(OURS);
+    }
+
+    /** Only puts right which balls there are, as seen now; all else stays as it was shown. */
+    void correct(Detector seen) {
+        before = model.looks;
+        radius = before.radius;
+        for (Detector.Ball b : seen.balls) {
+            if (b.black) black = balls.size();
+            balls.add(new double[] {b.x, b.y});
+        }
+        step = BALLS;
     }
 
     int step() {
@@ -284,8 +297,11 @@ final class TeachView extends View {
         } else if (step == BALLS && up) {
             int at = nearest(x, y, 0.9);
             // A second touch takes a wrong ring away.
-            if (at > 0) balls.remove(at);
-            else if (at < 0) {
+            if (at > 0) {
+                balls.remove(at);
+                if (at == black) black = -1;
+                else if (at < black) black--;
+            } else if (at < 0) {
                 double[] b = Taught.snap(px, pw, ph, x, y, 0.96 * radius, 1.04 * radius);
                 if (nearest((float) b[0], (float) b[1], 1) < 0) balls.add(b);
                 else balls.add(new double[] {x, y});
@@ -371,6 +387,12 @@ final class TeachView extends View {
         if (step == SPIN_CLOSE) {
             model.spinMode = AutoPlayer.SPIN_POPUP;
             finish();
+            return;
+        }
+        if (before != null) {
+            model.looks = learn();
+            model.looks.keep(before);
+            listener.done(true);
             return;
         }
         step++;

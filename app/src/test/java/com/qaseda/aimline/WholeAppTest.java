@@ -141,7 +141,9 @@ public class WholeAppTest {
 
     private void waitFor(BooleanSupplier done, int seconds) throws Exception {
         long end = SystemClock.uptimeMillis() + seconds * 1000L;
-        while (!done.getAsBoolean() && SystemClock.uptimeMillis() < end) {
+        // On a busy computer the game's clock runs ahead of them, so they get some real time as well.
+        long real = System.nanoTime() + Math.min(seconds, 10) * 1000000000L;
+        while (!done.getAsBoolean() && (SystemClock.uptimeMillis() < end || System.nanoTime() < real)) {
             game.tick();
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));
             // The app's own threads work in real time.

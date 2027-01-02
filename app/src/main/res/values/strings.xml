@@ -78,6 +78,7 @@
     <string name="not_kept">❌ ما انحفظ الملف: %s</string>
     <string name="teach">✋ اللعبة</string>
     <string name="teach_rows">🎱 خانات كراتي</string>
+    <string name="teach_fix">🎯 صحّح الكرات</string>
     <string name="teach_rows_done">انحفظ ✅ هسه يعرف كراتك من خاناتها</string>
     <string name="teaching">علّمني (مرة وحدة)</string>
     <string name="mine">كراتي</string>

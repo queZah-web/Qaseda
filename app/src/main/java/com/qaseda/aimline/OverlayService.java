@@ -845,11 +845,15 @@ public class OverlayService extends Service {
 
     /** Either the whole game, or only where the players' own balls are shown. */
     private void startTeaching(boolean rows) {
-        picture(() -> startTeaching(rows), px -> {
+        startTeaching(rows, false);
+    }
+
+    private void startTeaching(boolean rows, boolean fix) {
+        picture(() -> startTeaching(rows, fix), px -> {
             if (px == null) {
                 if (GestureService.canLook() && screen == null) {
                     GestureService.cannotLook();
-                    startTeaching(rows);
+                    startTeaching(rows, fix);
                     return;
                 }
                 refresh();
@@ -896,6 +900,11 @@ public class OverlayService extends Service {
                     startLive();
                 }
             });
+            if (fix && model.known(w, h)) {
+                Detector seen = model.detect(px, w, h, true);
+                // Without the cue ball there is nothing to go by, so all is asked.
+                if (seen.cueFound) teach.correct(seen);
+            }
             wm.addView(teach, params(w, h, 0));
         });
     }
@@ -1294,6 +1303,7 @@ public class OverlayService extends Service {
         Ui.add(card, ui.text(getString(R.string.teaching), 12, Ui.FAINT, false), ui.px(12));
         Ui.add(card, ui.row(ui.button(getString(R.string.teach), Ui.FIELD, Ui.FIELD, act(() -> startTeaching(false))),
                 ui.button(getString(R.string.teach_rows), Ui.FIELD, Ui.FIELD, act(() -> startTeaching(true)))), ui.px(4));
+        Ui.add(card, ui.button(getString(R.string.teach_fix), Ui.FIELD, Ui.FIELD, act(() -> startTeaching(false, true))), ui.px(8));
         Ui.add(card, ui.button(getString(R.string.report), Ui.FIELD, Ui.FIELD, act(this::saveReport)), ui.px(8));
 
         LinearLayout more = ui.column();

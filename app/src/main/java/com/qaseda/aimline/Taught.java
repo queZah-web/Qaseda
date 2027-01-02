@@ -76,6 +76,12 @@ final class Taught {
         // A mark or two may have been off; they say nothing of how balls look.
         Arrays.sort(edges);
         t.complete = n > 1;
+        if (t.complete) {
+            double[] scores = new double[n];
+            for (int i = 0; i < n; i++) scores[i] = BallNet.get().near(px, w, h, balls.get(i)[0], balls.get(i)[1], radius);
+            Arrays.sort(scores);
+            t.least = Math.min(BallNet.SURE, Math.max(1, 0.8 * scores[n / 8]));
+        }
         t.limit = n == 0 ? 0.35 : Math.max(0.3, Math.min(0.5, 0.65 * edges[n / 4]));
         return t;
     }
@@ -180,6 +186,28 @@ final class Taught {
             out.add(c);
         }
         part(px, out);
+        return sure(px, found, out);
+    }
+
+    /** Leaves out what only has the shape of a ball, and puts in the balls that stood back behind that. */
+    private List<double[]> sure(int[] px, List<double[]> found, List<double[]> shaped) {
+        BallNet net = BallNet.get();
+        double[] scores = new double[shaped.size()];
+        for (int i = 0; i < scores.length; i++) scores[i] = net.near(px, w, h, shaped.get(i)[0], shaped.get(i)[1], radius);
+        double least = Math.min(this.least, BallNet.limit(scores));
+        List<double[]> out = new ArrayList<>(), not = new ArrayList<>();
+        for (int i = 0; i < scores.length; i++) (scores[i] >= least ? out : not).add(shaped.get(i));
+        if (least == Double.NEGATIVE_INFINITY) return out;
+        int looks = 0;
+        for (double[] f : found) {
+            if (out.size() == 24 || looks == 24) break;
+            if (!clear(out, f, 1.0) || !clear(not, f, 0.3)) continue;
+            double[] c = centre(px, f);
+            if (!clear(out, c, 1.6) || !clear(not, c, 0.3)) continue;
+            looks++;
+            if (net.score(px, w, h, c[0], c[1], radius) >= BallNet.SURE + 4) out.add(c);
+            else not.add(c);
+        }
         return out;
     }
 
@@ -207,6 +235,8 @@ final class Taught {
         }
     }
 
+    /** What the net has to give a ball here: less than usual if it gave some of those marked by hand little. */
+    private double least = BallNet.SURE;
     /** Whether all the balls were marked, so that the bare table is known. */
     private boolean complete;
 
@@ -595,6 +625,12 @@ final class Taught {
         return wide[n / 2];
     }
 
+    /** Takes over how the cue and the black ball look, if they were not shown again. */
+    void keep(Taught before) {
+        if (stick == null) stick = before.stick;
+        if (black == null) black = before.black;
+    }
+
     void save(File file) throws IOException {
         File part = new File(file.getPath() + ".part");
         Deflater quick = new Deflater(Deflater.BEST_SPEED);
@@ -619,6 +655,7 @@ final class Taught {
             }
             out.writeInt(around.length);
             for (int c : around) out.writeInt(c);
+            out.writeDouble(least);
         } finally {
             quick.end();
         }
@@ -666,6 +703,12 @@ final class Taught {
             t.columns = (t.right - t.left + t.cell - 1) / t.cell;
             t.around = new int[in.readInt()];
             for (int i = 0; i < t.around.length; i++) t.around[i] = in.readInt();
+            try {
+                t.least = in.readDouble();
+            } catch (java.io.EOFException e) {
+                // Saved before there was such a thing.
+                t.least = BallNet.SURE;
+            }
             return t;
         } catch (IOException | RuntimeException e) {
             return null;
