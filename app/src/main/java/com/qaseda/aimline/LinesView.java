@@ -49,6 +49,9 @@ final class LinesView extends View {
         double[] off;
         boolean guide;
         long until;
+        /** What it covers, worked out once. */
+        boolean[] mask;
+        int maskW, maskH;
     }
 
     /** What has been on the screen lately, so that it can be painted out of pictures. */
@@ -234,6 +237,18 @@ final class LinesView extends View {
             all.removeIf(f -> f.until != Long.MAX_VALUE && f.until - LINGER_MS + 70 < at);
         }
         int cw = (w + MASK_SCALE - 1) / MASK_SCALE, ch = (h + MASK_SCALE - 1) / MASK_SCALE;
+        boolean[] out = new boolean[cw * ch];
+        for (Frame f : all) {
+            boolean[] mask = mask(f, cw, ch);
+            for (int i = 0; i < out.length; i++) out[i] |= mask[i];
+        }
+        return out;
+    }
+
+    private boolean[] mask(Frame f, int cw, int ch) {
+        synchronized (f) {
+            if (f.mask != null && f.maskW == cw && f.maskH == ch) return f.mask;
+        }
         Bitmap b = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         c.scale(1f / MASK_SCALE, 1f / MASK_SCALE);
@@ -241,12 +256,17 @@ final class LinesView extends View {
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
         Path way = new Path();
-        for (Frame f : all) draw(c, f, p, way, 2);
+        draw(c, f, p, way, 2);
         int[] px = new int[cw * ch];
         b.getPixels(px, 0, cw, 0, 0, cw, ch);
         b.recycle();
         boolean[] out = new boolean[px.length];
         for (int i = 0; i < px.length; i++) out[i] = px[i] >>> 24 > 8;
+        synchronized (f) {
+            f.mask = out;
+            f.maskW = cw;
+            f.maskH = ch;
+        }
         return out;
     }
 

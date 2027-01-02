@@ -45,13 +45,14 @@ public class WholeAppTest {
     private OverlayService service;
     private int looks, touches, pulls;
     private long lastLook;
-    private boolean drawnOver, inMenus;
+    private boolean drawnOver, inMenus, feeding;
 
     /** Stands where Android would: pictures of the game go in, touches on it come out. */
     private final class Hands extends GestureService {
         private final Handler main = new Handler(Looper.getMainLooper());
 
         @Override void look(Picture then) {
+            if (feeding) return;
             looks++;
             // As on a phone: a few pictures a second at most, each taking a moment to arrive.
             long now = SystemClock.uptimeMillis(), start = Math.max(now, lastLook + 340);
@@ -274,6 +275,73 @@ public class WholeAppTest {
     }
 
     /** Our lines lie over the game in every picture, and still follow each move of the cue, the power and the spin. */
+    /** As with the screen shared: lines turn along with a swinging cue, also between pictures, and then rest with it. */
+    @Test public void linesTurnWithTheCue() throws Exception {
+        press(R.string.live);
+        service.startLiveAsShared();
+        lines().layout(0, 0, W, H);
+        waitFor(() -> service.model.balls == 15 && looks > 3 && !lines().faded(), 60);
+        feeding = true;
+        waitFor(() -> false, 1);
+        double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
+        java.util.ArrayDeque<Object[]> way = new java.util.ArrayDeque<>();
+        // {time, where the cue really was, what was drawn}
+        List<double[]> log = new java.util.ArrayList<>();
+        double off = 0, behind = 0, before = drawnAngle();
+        int n = 0, moved = 0, pictures = 0;
+        touchGame(MotionEvent.ACTION_DOWN, ox + k * 1100, oy + k * 200);
+        // Otherwise every frame asked for moves the clock.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true);
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(8));
+        long start = SystemClock.uptimeMillis(), next = start, now;
+        while ((now = SystemClock.uptimeMillis()) < start + 1700) {
+            touchGame(MotionEvent.ACTION_MOVE, ox + k * 1100, oy + k * (200 + 0.25 * Math.min(1300, now - start)));
+            game.tick();
+            // A picture every 33 ms, arriving 30 later.
+            if (now >= next) {
+                way.add(new Object[] {now + 30, pixels(), now});
+                next = now + 33;
+            }
+            if (!way.isEmpty() && (long) way.peek()[0] <= now) {
+                Object[] p = way.remove();
+                service.feed((int[]) p[1], (long) p[2]);
+                pictures++;
+                Thread.sleep(100);
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(8));
+            Thread.sleep(8);
+            now = SystemClock.uptimeMillis();
+            touchGame(MotionEvent.ACTION_MOVE, ox + k * 1100, oy + k * (200 + 0.25 * Math.min(1300, now - start)));
+            game.tick();
+            double drawn = drawnAngle(), real = game.angle();
+            log.add(new double[] {now, real, drawn});
+            if (now > start + 250 && now < start + 1250) {
+                if (drawn != before) moved++;
+                n++;
+            }
+            before = drawn;
+        }
+        // What is worked out at one moment is on the screen some 20 ms later, and is to fit the cue as it is then.
+        double[] at = new double[5];
+        for (double[] d : log) {
+            if (d[0] <= start + 250 || d[0] >= start + 1250) continue;
+            for (int q = 0; q < at.length; q++) at[q] += Math.toDegrees(Math.abs(d[2] - angleAt(log, d[0] + 8 * q)));
+            behind += Math.toDegrees(Math.abs(angleAt(log, d[0] - 45) - d[1]));
+        }
+        off = Math.min(at[2], at[3]);
+        System.out.printf("live glide: shown after 0, 8, 16, 24, 32 ms off by %.2f %.2f %.2f %.2f %.2f%n", at[0] / n, at[1] / n, at[2] / n, at[3] / n, at[4] / n);
+        System.out.printf("live glide: off by %.2f degrees while turning, %.2f if always 45 ms behind; moved in %d of %d frames, %d pictures; %.3f at rest%n",
+                off / n, behind / n, moved, n, pictures, Math.toDegrees(Math.abs(drawnAngle() - game.angle())));
+        assertTrue("moves between pictures: " + moved, moved > 1.5 * 1000 / 33);
+        assertTrue(off < 0.5 * behind);
+        assertEquals(0, Math.toDegrees(drawnAngle() - game.angle()), 0.15);
+    }
+
+    private static double angleAt(List<double[]> log, double t) {
+        for (double[] d : log) if (d[0] >= t) return d[1];
+        return log.get(log.size() - 1)[1];
+    }
+
     /** Opened with a game, nothing is to be pressed: lines wait out the menus, and come back after them. */
     @Test public void linesComeOnByThemselves() throws Exception {
         drawnOver = true;

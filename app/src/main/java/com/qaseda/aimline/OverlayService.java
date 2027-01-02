@@ -492,6 +492,7 @@ public class OverlayService extends Service {
         if (live && model.power != restPower) model.power = restPower;
         live = false;
         reader = null;
+        glide = null;
         delay = 0;
         if (screen != null) screen.follow(w, h, null);
         main.removeCallbacks(liveTick);
@@ -635,6 +636,7 @@ public class OverlayService extends Service {
         LiveReader.Reading r;
         Model m = new Model();
         List<Sim.Track> way = null;
+        boolean led = false;
         try {
             synchronized (by) {
                 boolean[] covered = drawnOver ? over.covered(gw, gh, at) : null;
@@ -649,15 +651,10 @@ public class OverlayService extends Service {
                 m.power = r.veiled ? model.power : r.power > 0.02 ? (float) r.power : restPower;
                 if (r.spin != null) m.spin((float) r.spin[0], (float) r.spin[1]);
                 double read = Math.atan2(d.aim[1], d.aim[0]);
-                double a = screen == null || r.veiled ? read : lead.next(read, at, SystemClock.uptimeMillis() + 20);
+                led = (screen != null || fed) && !r.veiled;
+                double a = led ? lead.next(read, at, SystemClock.uptimeMillis() + SHOWN_IN) : read;
                 if (a != read) m.aim(a, gw, gh);
-                boolean pulled = r.power > 0.02;
-                // At rest the lines show the direction, and so as far as the hardest shot would go.
-                if (!pulled && !m.everyBall) m.power = 1;
-                way = m.shot(gw, gh).get();
-                ThreeLines.join(way, d.radius);
-                if (!m.everyBall) way = ThreeLines.of(way, m.left() * gw, m.top() * gh, m.right() * gw, m.bottom() * gh, d.radius, pulled);
-                if (!pulled) m.power = restPower;
+                way = ways(m, r, gw, gh);
             }
         } catch (RuntimeException e) {
             // One odd picture must not end everything; the next may go well.
@@ -665,6 +662,7 @@ public class OverlayService extends Service {
             return;
         }
         List<Sim.Track> tracks = way;
+        Glide next = led && lead.turning() ? new Glide(by, r, m, gw, gh, at) : null;
         main.post(() -> {
             if (!live || lines == null || by != reader) return;
             lastPicture = px;
@@ -672,8 +670,89 @@ public class OverlayService extends Service {
             lastH = gh;
             spots = new int[][] {place(pad), place(menu)};
             showLive(r, tracks == null ? null : m, tracks);
+            boolean idle = glide == null;
+            glide = next;
+            if (idle && next != null) android.view.Choreographer.getInstance().postFrameCallback(glideTick);
             delay = delay == 0 ? SystemClock.uptimeMillis() - at : 0.9 * delay + 0.1 * (SystemClock.uptimeMillis() - at);
             if (r.played != null && screen != null) worker.execute(() -> learnFrom(r));
+        });
+    }
+
+    /** The lines worth showing for what was read, with the cue as it is in the model. */
+    private List<Sim.Track> ways(Model m, LiveReader.Reading r, int gw, int gh) {
+        double radius = r.seen.radius;
+        boolean pulled = r.power > 0.02;
+        float power = m.power;
+        // At rest the lines show the direction, and so as far as the hardest shot would go.
+        if (!pulled && !m.everyBall) m.power = 1;
+        List<Sim.Track> way = m.shot(gw, gh).get();
+        ThreeLines.join(way, radius);
+        if (!m.everyBall) way = ThreeLines.of(way, m.left() * gw, m.top() * gh, m.right() * gw, m.bottom() * gh, radius, pulled);
+        m.power = power;
+        return way;
+    }
+
+    /** For tests, where no screen can be shared: pictures as they would come from it. */
+    private boolean fed;
+
+    void feed(int[] px, long at) {
+        fed = true;
+        LiveReader by = reader;
+        int gw = w, gh = h;
+        new Thread(() -> look(by, px, gw, gh, true, at)).start();
+    }
+
+    /** About how long lines worked out now take to be on the screen, in milliseconds. */
+    private static final int SHOWN_IN = 20;
+
+    /** What the last picture showed while the cue was turning. */
+    private static final class Glide {
+        final LiveReader by;
+        final LiveReader.Reading r;
+        final Model m;
+        final int w, h;
+        final long at;
+
+        Glide(LiveReader by, LiveReader.Reading r, Model m, int w, int h, long at) {
+            this.by = by;
+            this.r = r;
+            this.m = m;
+            this.w = w;
+            this.h = h;
+            this.at = at;
+        }
+    }
+
+    /** On the main thread only. */
+    private Glide glide;
+    private boolean gliding;
+    private final android.view.Choreographer.FrameCallback glideTick = t -> glideOn();
+
+    /** With every frame of the screen the lines turn on with the cue, and do not wait for the next picture. */
+    private void glideOn() {
+        Glide g = glide;
+        if (g == null || !live || lines == null || g.by != reader) {
+            glide = null;
+            return;
+        }
+        android.view.Choreographer.getInstance().postFrameCallback(glideTick);
+        if (gliding) return;
+        long now = SystemClock.uptimeMillis();
+        boolean late = now - g.at > Lead.MOST_MS + 30;
+        double a = late ? lead.stop() : lead.at(now + SHOWN_IN);
+        gliding = true;
+        worker.execute(() -> {
+            Model m = new Model();
+            m.copy(g.m);
+            m.aim(a, g.w, g.h);
+            List<Sim.Track> way = ways(m, g.r, g.w, g.h);
+            main.post(() -> {
+                gliding = false;
+                // A newer picture knows better.
+                if (glide != g || !live || lines == null || g.by != reader) return;
+                showLive(g.r, m, way);
+                if (late) glide = null;
+            });
         });
     }
 

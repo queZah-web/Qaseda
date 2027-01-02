@@ -317,19 +317,6 @@ final class LiveReader {
         return ix < 1 || iy < 1 || ix >= w - 1 || iy >= h - 1 || covered != null && covered[iy / scale * ((w + scale - 1) / scale) + ix / scale];
     }
 
-    /** How white a circle is all around, 0..1; 0 if too much of it is covered. */
-    private double ring(int[] px, double x, double y, double r, boolean[] covered, int scale) {
-        double sum = 0;
-        int n = 0;
-        for (int i = 0; i < 40; i++) {
-            double a = i * Math.PI / 20, u = x + r * Math.cos(a), v = y + r * Math.sin(a);
-            if (hidden(u, v, covered, scale)) continue;
-            n++;
-            sum += white(px, u, v);
-        }
-        return n < 24 ? 0 : sum / n;
-    }
-
     private double white(int[] px, double x, double y) {
         int ix = (int) Math.floor(x), iy = (int) Math.floor(y);
         if (ix < 0 || iy < 0 || ix >= w - 1 || iy >= h - 1) return 0;
