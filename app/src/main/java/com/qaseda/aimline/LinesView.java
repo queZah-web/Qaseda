@@ -46,6 +46,9 @@ final class LinesView extends View {
         List<Sim.Track> tracks;
         double[][] found;
         float r, ring;
+        /** The radius balls touch with. */
+        float touch;
+        float thick;
         double[] off;
         boolean guide;
         long until;
@@ -201,6 +204,8 @@ final class LinesView extends View {
         f.tracks = tracks;
         f.found = found;
         f.r = shown.radius(w, h);
+        f.touch = (float) shown.touch(w, h);
+        f.thick = shown.thick;
         f.off = off;
         f.guide = guide;
         f.ring = ring;
@@ -314,7 +319,7 @@ final class LinesView extends View {
                 path.moveTo(from[0], from[1]);
                 path.lineTo((float) t.points.get(1)[0], (float) t.points.get(1)[1]);
                 paint.setPathEffect(new DashPathEffect(new float[] {0.9f * r, 1.1f * r}, 0));
-                stroke(canvas, path, paint, color, wider);
+                stroke(canvas, path, paint, color, wider, f.thick);
                 paint.setPathEffect(null);
                 from[0] = (float) t.points.get(1)[0];
                 from[1] = (float) t.points.get(1)[1];
@@ -324,7 +329,7 @@ final class LinesView extends View {
                 path.rewind();
                 path.moveTo(from[0], from[1]);
                 for (int i = first; i < t.points.size(); i++) path.lineTo((float) t.points.get(i)[0], (float) t.points.get(i)[1]);
-                stroke(canvas, path, paint, color, wider);
+                stroke(canvas, path, paint, color, wider, f.thick);
             }
         }
         if (t.pocketed || t.open || first <= 0) return;
@@ -387,11 +392,11 @@ final class LinesView extends View {
         for (double[] p : f.tracks.get(0).points) {
             for (int i = 1; i < f.tracks.size(); i++) {
                 double[] b = f.tracks.get(i).points.get(0);
-                if (Math.hypot(b[0] - p[0], b[1] - p[1]) > 2.06 * f.r) continue;
+                if (Math.hypot(b[0] - p[0], b[1] - p[1]) > 2.06 * f.touch) continue;
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setColor(0xFFFFFFFF);
                 paint.setStrokeWidth(1.6f * dp + wider);
-                canvas.drawCircle((float) p[0], (float) p[1], f.r, paint);
+                canvas.drawCircle((float) p[0], (float) p[1], f.touch, paint);
                 return;
             }
         }
@@ -404,17 +409,17 @@ final class LinesView extends View {
         return 0xFF000000 | Math.min(255, (int) (r * k)) << 16 | Math.min(255, (int) (g * k)) << 8 | Math.min(255, (int) (b * k));
     }
 
-    private void stroke(Canvas canvas, Path p, Paint paint, int color, float wider) {
+    private void stroke(Canvas canvas, Path p, Paint paint, int color, float wider, float thick) {
         if (wider == 0) {
             paint.setColor(color & 0x40FFFFFF);
-            paint.setStrokeWidth(7 * dp);
+            paint.setStrokeWidth((4 + 3 * thick) * dp);
             canvas.drawPath(p, paint);
             paint.setColor(0x80000000);
-            paint.setStrokeWidth(3.6f * dp);
+            paint.setStrokeWidth((1.5f + 2.1f * thick) * dp);
             canvas.drawPath(p, paint);
         }
         paint.setColor(color);
-        paint.setStrokeWidth(wider == 0 ? 2.1f * dp : 7 * dp + wider);
+        paint.setStrokeWidth(wider == 0 ? 2.1f * thick * dp : (4 + 3 * thick) * dp + wider);
         canvas.drawPath(p, paint);
     }
 }

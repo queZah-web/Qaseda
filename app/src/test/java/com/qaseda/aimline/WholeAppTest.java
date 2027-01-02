@@ -217,7 +217,7 @@ public class WholeAppTest {
         double cueX = ox + k * (360 + 1.153 * game.match().pos[0][0]), cueY = oy + k * (203 + 1.153 * game.match().pos[0][1]);
         tap(t, ox + k * 360, oy + k * 203);
         tap(t, next.centerX(), next.centerY());
-        tap(t, ox + k * 1513, oy + k * 739);
+        tap(t, ox + k * 1513, oy + k * 779.5);
         tap(t, next.centerX(), next.centerY());
         tap(t, cueX + 8, cueY + 6);
         tap(t, next.centerX(), next.centerY());

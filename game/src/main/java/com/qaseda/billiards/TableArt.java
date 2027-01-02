@@ -21,7 +21,7 @@ final class TableArt {
     static final float BOTTOM = TOP + (float) Match.HEIGHT * SCALE;
     static final float[][] POCKETS = {{349, 192, 35}, {936.5f, 182, 31}, {1524, 192, 35},
             {349, BOTTOM + 11, 35}, {936.5f, BOTTOM + 21, 31}, {1524, BOTTOM + 11, 35}};
-    private static final float OX = 293, OY = 138, OR = 1580, OB = BOTTOM + 65;
+    private static final float OX = 293, OY = 138, OR = 1580, OB = Math.min(BOTTOM + 65, H - 3);
 
     private TableArt() {
     }

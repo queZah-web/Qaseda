@@ -24,6 +24,8 @@ final class LiveReader {
         boolean veiled;
         /** Whether the game itself draws the line from the cue ball to what it hits. */
         boolean guide;
+        /** The radius balls touch each other with as the game's own ring shows it, in table widths; 0 if not seen yet. */
+        double touch;
         /** The spin ball lying over the table, {x, y, radius}, or null. */
         double[] over;
         /** Once the balls rest after a shot: how they lay, {angle, power, side, top}, and how they lie. */
@@ -147,6 +149,7 @@ final class LiveReader {
         r.moving = moving;
         r.kinds = kinds;
         r.guide = guide;
+        r.touch = touch;
         for (int i = 0; i < rest.length; i++) {
             double p = bars.get(i) == Model.PULL ? -1 : readPower(px, i);
             // The likeliest place comes first; the rest only matter if nothing happens there.
@@ -178,6 +181,9 @@ final class LiveReader {
 
     /** Until it is known, nothing is drawn where it would be, as that would hide it for good. */
     private boolean guide = true;
+    private final double[] touches = new double[9];
+    private int touchesSeen;
+    private double touch;
 
     /**
      * Most games show the cue ball's way to the first ball, and a ring where it will touch it. Being
@@ -186,13 +192,15 @@ final class LiveReader {
      */
     private void followGuide(int[] px, Detector d, boolean[] covered, int scale) {
         Detector.Ball c = d.balls.get(0);
-        double r = d.radius, way = 1e9;
+        double seenR = d.radius, r = model.touch(w, h), way = 1e9;
+        Detector.Ball hit = null;
         for (int i = 1; i < d.balls.size(); i++) {
             Detector.Ball b = d.balls.get(i);
             double x = b.x - c.x, y = b.y - c.y, along = x * d.aim[0] + y * d.aim[1], off = Math.abs(x * d.aim[1] - y * d.aim[0]);
-            if (along > 0 && off < 2 * r) way = Math.min(way, along - Math.sqrt(4 * r * r - off * off));
+            if (along <= 0 || off >= 2 * r || along - Math.sqrt(4 * r * r - off * off) >= way) continue;
+            way = along - Math.sqrt(4 * r * r - off * off);
+            hit = b;
         }
-        boolean hits = way < 1e9;
         double l = model.left() * w + r, t = model.top() * h + r, right = model.right() * w - r, b = model.bottom() * h - r;
         if (d.aim[0] != 0) way = Math.min(way, ((d.aim[0] > 0 ? right : l) - c.x) / d.aim[0]);
         if (d.aim[1] != 0) way = Math.min(way, ((d.aim[1] > 0 ? b : t) - c.y) / d.aim[1]);
@@ -206,7 +214,16 @@ final class LiveReader {
             if (most > 0.35) white++;
         }
         if (seen >= 8) guide = white > 0.75 * seen;
-        if (!hits || way < 2.6 * r) return;
+        if (hit == null || way < Math.hypot(hit.x - c.x, hit.y - c.y) - 2.5 * r || way < 2.6 * r) return;
+        // The ring may lie as far as the measures used say, or as the balls look.
+        if (!ring(px, d, c, hit, r, covered, scale) && Math.abs(r - seenR) > 1) ring(px, d, c, hit, seenR, covered, scale);
+    }
+
+    /** Aims by the game's ring where balls of this radius would touch; false if there is none. */
+    private boolean ring(int[] px, Detector d, Detector.Ball c, Detector.Ball hit, double touching, boolean[] covered, int scale) {
+        double r = d.radius, bx = hit.x - c.x, by0 = hit.y - c.y, off = bx * d.aim[1] - by0 * d.aim[0];
+        if (Math.abs(off) >= 2 * touching) return false;
+        double way = bx * d.aim[0] + by0 * d.aim[1] - Math.sqrt(4 * touching * touching - off * off);
         double gx = c.x + way * d.aim[0], gy = c.y + way * d.aim[1];
         int rays = 72, n = 0;
         double[] cos = new double[rays], sin = new double[rays], edge = new double[rays];
@@ -227,9 +244,19 @@ final class LiveReader {
             edge[n++] = at / sum;
         }
         double[] by = circle(cos, sin, edge, n, r, 20);
-        if (by == null || Math.hypot(by[0], by[1]) > 0.3 * r || Math.abs(by[2]) > 0.25 * r) return;
+        if (by == null || Math.hypot(by[0], by[1]) > 0.3 * r || Math.abs(by[2]) > 0.25 * r) return false;
         double x = gx + by[0] - c.x, y = gy + by[1] - c.y, far = Math.hypot(x, y);
+        // The ring is where the cue ball touches, so it tells how big balls really are for the game.
+        double apart = Math.hypot(gx + by[0] - hit.x, gy + by[1] - hit.y) / 2;
+        double wide = Math.max((model.right() - model.left()) * w, (model.bottom() - model.top()) * h);
+        if (apart > 0.6 * r && apart < 1.4 * r) touches[touchesSeen++ % touches.length] = apart / wide;
+        if (touchesSeen >= touches.length) {
+            double[] sorted = touches.clone();
+            Arrays.sort(sorted);
+            touch = sorted[sorted.length / 2];
+        }
         d.aim = new double[] {x / far, y / far};
+        return true;
     }
 
     /**

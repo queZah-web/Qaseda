@@ -43,6 +43,10 @@ final class Model {
     boolean marks = false;
     /** Whether live lines show every ball's way and not only the three that matter for aiming. */
     boolean everyBall;
+    /** Whether balls and pockets are as in {@link Sim#BALL}, or as big as they look on the screen. */
+    boolean given = true;
+    /** How thick lines are drawn, 1 being usual. */
+    float thick = 1;
     int spinMode = AutoPlayer.SPIN_OFF;
     /** The game's spin strength as learned by the auto player. */
     float spinScale = 1;
@@ -111,6 +115,8 @@ final class Model {
         along = p.getFloat("along", along);
         side = p.getFloat("side", side);
         everyBall = p.getBoolean("everyBall", everyBall);
+        given = p.getBoolean("given", given);
+        thick = p.getFloat("thick", thick);
         bounce = p.getFloat("bounce", bounce);
         breaks = p.getString("breaks", breaks);
         ours = box(p.getString("ours", null));
@@ -143,7 +149,7 @@ final class Model {
         }
         e.putInt("balls", balls).putFloat("ball", ball).putFloat("power", power)
                 .putFloat("maxSpeed", maxSpeed).putFloat("spinX", spinX).putFloat("spinY", spinY)
-                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("side", side).putBoolean("everyBall", everyBall).putFloat("bounce", bounce)
+                .putFloat("curve", curve).putFloat("rail", rail).putFloat("along", along).putFloat("side", side).putBoolean("everyBall", everyBall).putBoolean("given", given).putFloat("thick", thick).putFloat("bounce", bounce)
                 .putString("breaks", breaks).putString("ours", text(ours)).putString("theirs", text(theirs)).putBoolean("table", table).putBoolean("pad", pad)
                 .putInt("level", level).putInt("speed", speed)
                 .putInt("spinMode", spinMode).putFloat("spinScale", spinScale)
@@ -221,6 +227,11 @@ final class Model {
         return upright(w, h) ? ball * (bottom() - top()) * h : radius(w);
     }
 
+    /** The radius balls touch each other and the cushions with, which need not be what they are drawn with. */
+    double touch(int w, int h) {
+        return given ? Sim.BALL * (upright(w, h) ? (bottom() - top()) * h : (right() - left()) * w) : radius(w, h);
+    }
+
     /** Exchanges x and y. */
     static double[] flip(double[] p) {
         return new double[] {p[1], p[0]};
@@ -246,6 +257,8 @@ final class Model {
         along = m.along;
         side = m.side;
         everyBall = m.everyBall;
+        given = m.given;
+        thick = m.thick;
         bounce = m.bounce;
         breaks = m.breaks;
         ours = m.ours;
@@ -290,6 +303,8 @@ final class Model {
         rail = to.rail;
         along = to.along;
         side = to.side;
+        given = to.given;
+        thick = to.thick;
         spinScale = to.spinScale;
         bounce = to.bounce;
         table = to.table;
@@ -334,7 +349,7 @@ final class Model {
         for (int i = 0; i <= balls; i++) at[i] = new double[] {x[slot(i)] * w, y[slot(i)] * h};
         double dx = (x[AIM] - x[CUE]) * w, dy = (y[AIM] - y[CUE]) * h;
         double l = left() * w, t = top() * h, r = right() * w, b = bottom() * h;
-        double radius = radius(w, h), speed = game().speed(power), sx = spinX * spinScale, sy = spinY * spinScale;
+        double radius = touch(w, h), speed = game().speed(power), sx = spinX * spinScale, sy = spinY * spinScale;
         Sim.Physics physics = game().physics;
         if (speed <= 0) return Collections::emptyList;
         if (upright(w, h)) {
@@ -465,6 +480,7 @@ final class Model {
         s.physics.along = along;
         s.physics.side = side;
         s.physics.ball = bounce;
+        s.physics.pocket = given ? Sim.POCKET : 0;
         return s;
     }
 
@@ -485,7 +501,7 @@ final class Model {
         s.top = top() * h;
         s.right = right() * w;
         s.bottom = bottom() * h;
-        s.r = d.radius > 0 ? d.radius : radius(w, h);
+        s.r = !given && d.radius > 0 ? d.radius : touch(w, h);
         s.game(game());
         s.aim = d.aim;
         for (Detector.Ball b : d.balls) {

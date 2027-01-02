@@ -227,7 +227,7 @@ public class RealGameTest {
             run(300);
             int[] px = pixels();
             double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
-            int left = (int) (ox + k * 360), top = (int) (oy + k * 203), right = (int) (ox + k * 1513), bottom = (int) (oy + k * 739);
+            int left = (int) (ox + k * 360), top = (int) (oy + k * 203), right = (int) (ox + k * 1513), bottom = (int) (oy + k * 779.5);
             List<double[]> marks = new java.util.ArrayList<>();
             double radius = 0;
             Random rough = new Random(3);

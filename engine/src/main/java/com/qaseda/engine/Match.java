@@ -7,7 +7,7 @@ import java.util.Random;
 
 /** A game of eight-ball, or solo practice: where the balls are, whose turn it is, and the rules. */
 public final class Match {
-    public static final double WIDTH = 1000, HEIGHT = 465, R = 17.6, MAX_SPEED = 3.4;
+    public static final double WIDTH = 1000, HEIGHT = 500, R = Sim.BALL * WIDTH, MAX_SPEED = 3.4;
     public static final int BLACK = 8, OPEN = 0, SOLIDS = 1, STRIPES = 2;
 
     /** What came of a shot, for telling the player. */
@@ -118,7 +118,13 @@ public final class Match {
         double[][] balls = new double[p.ids.length][];
         for (int i = 0; i < balls.length; i++) balls[i] = pos[p.ids[i]];
         p.result = Sim.play(0, 0, WIDTH, HEIGHT, R, balls, Math.cos(angle), Math.sin(angle),
-                power * MAX_SPEED, spinX, spinY, detailed);
+                power * MAX_SPEED, spinX, spinY, detailed, physics());
+        return p;
+    }
+
+    private static Sim.Physics physics() {
+        Sim.Physics p = new Sim.Physics();
+        p.pocket = Sim.POCKET;
         return p;
     }
 
@@ -129,6 +135,7 @@ public final class Match {
         s.bottom = HEIGHT;
         s.r = R;
         s.maxSpeed = MAX_SPEED;
+        s.physics = physics();
         s.spin = 1;
         s.cue = pos[0].clone();
         int[] ids = ids();

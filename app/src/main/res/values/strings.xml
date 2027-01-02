@@ -22,6 +22,13 @@
     <string name="live">👁 خطوط حية</string>
     <string name="lines">شنو ترسم الخطوط</string>
     <string name="lines_three">٣ خطوط</string>
+    <string name="sizes">القياسات</string>
+    <string name="sizes_given">أرقامي 254×127</string>
+    <string name="sizes_seen">من الشاشة</string>
+    <string name="sizes_now">على شاشتك: الطاولة %1$.2f إلى 1، نصف قطر الكرة %2$.2f</string>
+    <string name="sizes_touch">، وعند التصادم %.2f</string>
+    <string name="sizes_wrong">\n⚠️ كرات اللعبة ما تطابق أرقامك. اختار «من الشاشة» حتى ينضبط الخط</string>
+    <string name="thick">سمك الخط</string>
     <string name="lines_all">كل الكرات</string>
     <string name="live_waiting">⏳ أنتظر الطاولة… (اضغط للإيقاف)</string>
     <string name="need_screen">ما أشوف الشاشة. افتح اللعبة من «خط العصا» ووافق على مشاركة الشاشة كاملة</string>

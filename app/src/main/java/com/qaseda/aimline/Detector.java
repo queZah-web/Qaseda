@@ -60,7 +60,22 @@ final class Detector {
             boolean guideIsWhite) {
         Detector d = new Detector(px, w, h, left, top, right, bottom, guideIsWhite);
         if (d.cw > 8 * guess && d.ch > 8 * guess && guess > 2) d.find(guess);
+        // Balls much smaller than expected hide each other where they touch: look again for ones of that size.
+        if (d.balls.size() > 4 && d.radius < 0.9 * guess && d.radius > 0.6 * guess) {
+            Detector again = new Detector(px, w, h, left, top, right, bottom, guideIsWhite);
+            again.find(d.radius);
+            // Only what touches another ball can have been hidden; anything else new is a mark on the cloth.
+            List<Ball> all = new ArrayList<>(again.balls);
+            again.balls.removeIf(b -> !d.near(b, d.balls, 0.6) && (b.r < 0.85 * d.radius || !d.near(b, all, 2.4)));
+            if (again.balls.size() > d.balls.size() && (again.cueFound || !d.cueFound)) return again;
+        }
         return d;
+    }
+
+    /** Whether another of these balls lies within so many radii. */
+    private boolean near(Ball b, List<Ball> balls, double reach) {
+        for (Ball o : balls) if (o != b && Math.hypot(o.x - b.x, o.y - b.y) < reach * radius) return true;
+        return false;
     }
 
     /** Another picture of the same balls lying still: only where the cue points is looked for. */

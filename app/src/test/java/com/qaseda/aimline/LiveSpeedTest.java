@@ -147,7 +147,8 @@ public class LiveSpeedTest {
         LinesView lines = new LinesView(RuntimeEnvironment.getApplication(), model);
         lines.layout(0, 0, W, H);
         double k = Math.min(W / 1870.0, H / 841.0), ox = (W - 1870 * k) / 2, oy = (H - 841 * k) / 2;
-        List<Double> misses = new ArrayList<>();
+        List<Double> misses = new ArrayList<>(), touch = new ArrayList<>(), cushion = new ArrayList<>();
+        double measured = 0;
         java.util.Random random = new java.util.Random(8);
         for (int i = 0; i < 40; i++) {
             game.touch(0, ox + k * 1100, oy + k * 300);
@@ -197,15 +198,53 @@ public class LiveSpeedTest {
             double[] p = way.get(1).points.get(0), e = way.get(1).points.get(1);
             double drawn = Math.atan2(e[1] - p[1], e[0] - p[0]), miss = Math.toDegrees(Math.abs(Math.atan2(Math.sin(drawn - real), Math.cos(drawn - real))));
             misses.add(miss);
+            if (r.touch > 0) measured = 254 * r.touch;
+            // Against what the game itself works out for the hardest shot: where the balls meet, and where the other one first turns.
+            List<Sim.Track> real2 = game.match().simulate(a, 1, 0, 0, false).result.tracks;
+            double[] meet = {px0 + near * Math.cos(a), py0 + near * Math.sin(a)};
+            touch.add(nearest(way.get(0), ox + k * (360 + 1.153 * meet[0]), oy + k * (203 + 1.153 * meet[1])));
+            Sim.Track other = null;
+            double close = 1e9;
+            for (Sim.Track t : real2) {
+                double far = Math.hypot(t.points.get(0)[0] - meet[0], t.points.get(0)[1] - meet[1]);
+                if (t.ball != 0 && far < close) {
+                    close = far;
+                    other = t;
+                }
+            }
+            double[] turn = other.points.get(1);
+            for (int q = 1; q < other.points.size() - 1; q++) {
+                double[] u = other.points.get(q - 1), v = other.points.get(q), w2 = other.points.get(q + 1);
+                turn = v;
+                if (Math.abs(Math.sin(Math.atan2(w2[1] - v[1], w2[0] - v[0]) - Math.atan2(v[1] - u[1], v[0] - u[0]))) > 0.1) break;
+            }
+            cushion.add(nearest(way.get(1), ox + k * (360 + 1.153 * turn[0]), oy + k * (203 + 1.153 * turn[1])));
         }
         misses.sort(null);
         int n = misses.size();
         System.out.printf("live target: the other ball's line is off by %.2f degrees in the middle, %.2f in nine of ten, of %d shots%n",
                 misses.get(n / 2), misses.get(n * 9 / 10), n);
+        touch.sort(null);
+        cushion.sort(null);
+        System.out.printf("live places: balls %.2f big when they touch (game %.2f); line past the real meeting point by %.1f px (nine of ten %.1f), past the real first turn by %.1f (%.1f)%n",
+                measured, 254 * com.qaseda.engine.Match.R / 1000, touch.get(n / 2), touch.get(n * 9 / 10), cushion.get(n / 2), cushion.get(n * 9 / 10));
+        assertEquals(254 * com.qaseda.engine.Match.R / 1000, measured, 0.1);
+        assertTrue(touch.get(n * 9 / 10) < 3);
+        assertTrue(cushion.get(n / 2) < 8);
         assertTrue(n > 15);
         assertTrue(misses.get(n / 2) < 0.8);
         // Where the ball is only just grazed, no picture can tell whether it is hit at all.
         assertTrue(misses.get(n * 9 / 10) < 1.6);
+    }
+
+    private static double nearest(Sim.Track t, double x, double y) {
+        double best = 1e9;
+        for (int i = 1; i < t.points.size(); i++) {
+            double[] a = t.points.get(i - 1), b = t.points.get(i);
+            double dx = b[0] - a[0], dy = b[1] - a[1], u = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / Math.max(1e-9, dx * dx + dy * dy)));
+            best = Math.min(best, Math.hypot(a[0] + u * dx - x, a[1] + u * dy - y));
+        }
+        return best;
     }
 
     /** Words that pop up over the table are not taken for balls. */

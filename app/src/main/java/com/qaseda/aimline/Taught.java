@@ -9,6 +9,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -170,10 +171,37 @@ final class Taught {
             if (out.size() == 24) break;
             if (!clear(out, f, 1.0)) continue;
             double[] c = centre(px, f);
-            if (edge(px, c[0], c[1], radius) < limit || !clear(out, c, 1.72)) continue;
+            if (edge(px, c[0], c[1], radius) < limit || !clear(out, c, 1.6)) continue;
             out.add(c);
         }
+        part(px, out);
         return out;
+    }
+
+    /** Balls cannot overlap: where two seem to, one was taken to lie partly where its neighbour does. */
+    private void part(int[] px, List<double[]> balls) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < balls.size(); i++) {
+                for (int j = 0; j < balls.size(); j++) {
+                    double[] a = balls.get(i), b = balls.get(j);
+                    double dx = a[0] - b[0], dy = a[1] - b[1], apart = Math.hypot(dx, dy);
+                    if (i == j || apart > 1.92 * radius || apart < 1) continue;
+                    double k = 2.02 * radius / apart;
+                    double[] p = centre(px, w, h, b[0] + k * dx, b[1] + k * dy, radius);
+                    if (crowding(balls, i, p) < crowding(balls, i, a)
+                            && edge(px, w, h, p[0], p[1], radius, 220) > 0.9 * edge(px, w, h, a[0], a[1], radius, 220)) balls.set(i, p);
+                }
+            }
+        }
+    }
+
+    /** How deep a ball here would lie in all the others. */
+    private double crowding(List<double[]> balls, int but, double[] p) {
+        double sum = 0;
+        for (int i = 0; i < balls.size(); i++) {
+            if (i != but) sum += Math.max(0, 1.98 * radius - Math.hypot(balls.get(i)[0] - p[0], balls.get(i)[1] - p[1]));
+        }
+        return sum;
     }
 
     private boolean clear(List<double[]> taken, double[] p, double apart) {
@@ -502,10 +530,36 @@ final class Taught {
             if (length[i] >= 20 && (best < 0 || length[i] > length[best])) best = i;
         }
         if (best < 0) return Double.NaN;
+        // The guide ahead may share a shade with the cue, such as its white tip. The cue is the thicker of the two.
+        int other = -1;
+        for (int k = -12; k <= 12; k++) {
+            int i = Math.floorMod(best + steps / 2 + k, steps);
+            if (length[i] >= 20 && (other < 0 || length[i] > length[other])) other = i;
+        }
+        if (other >= 0 && thickness(px, c, 2 * Math.PI * other / steps) > 1.3 * thickness(px, c, 2 * Math.PI * best / steps)) best = other;
         int lo = 0, hi = 0;
         while (lo > -30 && length[Math.floorMod(best + lo - 1, steps)] >= 0.9 * length[best]) lo--;
         while (hi < 30 && length[Math.floorMod(best + hi + 1, steps)] >= 0.9 * length[best]) hi++;
         return 2 * Math.PI * (best + (lo + hi) / 2.0) / steps;
+    }
+
+    /** How wide what lies along this direction usually is, in ball radii; 0 if nothing thin lies there. */
+    private double thickness(int[] px, double[] c, double a) {
+        double dx = Math.cos(a), dy = Math.sin(a);
+        double[] wide = new double[60];
+        int n = 0;
+        for (double t = 1.8; t < 10 && n < wide.length; t += 0.15) {
+            double x = c[0] + t * radius * dx, y = c[1] + t * radius * dy, sum = 0;
+            if (!inside(x, y)) break;
+            for (double o = -0.9; o <= 0.9; o += 0.06) {
+                double u = x - o * radius * dy, v = y + o * radius * dx;
+                if (inside(u, v) && !alike(at(px, u, v), near((int) u, (int) v))) sum += 0.06;
+            }
+            if (sum > 0 && sum < 1.5) wide[n++] = sum;
+        }
+        if (n == 0) return 0;
+        Arrays.sort(wide, 0, n);
+        return wide[n / 2];
     }
 
     void save(File file) throws IOException {

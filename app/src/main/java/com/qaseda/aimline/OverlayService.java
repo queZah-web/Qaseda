@@ -75,8 +75,10 @@ public class OverlayService extends Service {
     private Point buttonAt;
     private WindowManager.LayoutParams menuParams;
     private Ui.Toggle lockItem, tableItem, padItem, marksItem, blackItem;
-    private Ui.Choice linesItem, levelItem, speedItem, mineItem, spinItem;
-    private Ui.Stepper speedStep, sizeStep, countStep;
+    private Ui.Choice linesItem, sizesItem, levelItem, speedItem, mineItem, spinItem;
+    private TextView touchItem;
+    private double touch;
+    private Ui.Stepper thickStep, speedStep, sizeStep, countStep;
     private AutoPlayer auto;
     /** What to do once the screen may be seen. */
     private Runnable afterConsent;
@@ -583,7 +585,8 @@ public class OverlayService extends Service {
     long ringsUntil;
     /** Where our other windows lie. */
     private volatile int[][] spots = new int[2][];
-    private boolean drawnGuide, drawnAll;
+    private boolean drawnGuide, drawnAll, drawnGiven;
+    private float drawnThick;
 
     /** With the screen shared every picture comes by itself; otherwise they are asked for one by one. */
     private void watch(LiveReader by, int gw, int gh) {
@@ -680,7 +683,7 @@ public class OverlayService extends Service {
 
     /** The lines worth showing for what was read, with the cue as it is in the model. */
     private List<Sim.Track> ways(Model m, LiveReader.Reading r, int gw, int gh) {
-        double radius = r.seen.radius;
+        double radius = m.touch(gw, gh);
         boolean pulled = r.power > 0.02;
         float power = m.power;
         // At rest the lines show the direction, and so as far as the hardest shot would go.
@@ -791,12 +794,15 @@ public class OverlayService extends Service {
         }
         boolean other = m.power != model.power || m.spinX != model.spinX || m.spinY != model.spinY;
         // Drawing the same again would only be seen as a change in the next picture.
-        boolean same = !other && !lines.faded() && m.looksLike(model) && r.guide == drawnGuide && m.everyBall == drawnAll;
+        boolean same = !other && !lines.faded() && m.looksLike(model) && r.guide == drawnGuide && m.everyBall == drawnAll && m.given == drawnGiven && m.thick == drawnThick;
+        drawnGiven = m.given;
+        drawnThick = m.thick;
         drawnGuide = r.guide;
         drawnAll = m.everyBall;
         model.follow(m);
         if (other) pad.invalidate();
         lines.keepOff(r.over);
+        if (r.touch > 0) touch = r.touch;
         Detector d = r.seen;
         boolean rings = SystemClock.uptimeMillis() < ringsUntil;
         if (same && lines.marked() == rings) return;
@@ -807,6 +813,19 @@ public class OverlayService extends Service {
         lines.mark(marks, d.radius);
         lines.present(m, way, r.guide);
         lines.setFaded(false);
+    }
+
+    /** What is measured on the screen, to hold against the measures used. */
+    private void showSizes() {
+        double wide = Math.max((model.right() - model.left()) * w, (model.bottom() - model.top()) * h);
+        double high = Math.min((model.right() - model.left()) * w, (model.bottom() - model.top()) * h);
+        String text = getString(R.string.sizes_now, wide / Math.max(1, high), 254 * model.ball);
+        if (touch > 0) text += getString(R.string.sizes_touch, 254 * touch);
+        // Lines go clearly wrong where balls really touch at another distance than the measures used say.
+        boolean wrong = model.given && touch > 0 && Math.abs(touch / Sim.BALL - 1) > 0.08;
+        if (wrong) text += getString(R.string.sizes_wrong);
+        touchItem.setTextColor(wrong ? 0xFFFFC94D : Ui.FAINT);
+        touchItem.setText(text);
     }
 
     private void askForScreen() {
@@ -1254,6 +1273,14 @@ public class OverlayService extends Service {
         linesItem = ui.new Choice(getString(R.string.lines), new String[] {getString(R.string.lines_three), getString(R.string.lines_all)},
                 i -> act(() -> model.everyBall = i == 1).onClick(null));
         Ui.add(card, linesItem, ui.px(8));
+        sizesItem = ui.new Choice(getString(R.string.sizes), new String[] {getString(R.string.sizes_given), getString(R.string.sizes_seen)},
+                i -> act(() -> model.given = i == 0).onClick(null));
+        Ui.add(card, sizesItem, ui.px(8));
+        touchItem = ui.text("", 12, Ui.FAINT, false);
+        Ui.add(card, touchItem, ui.px(4));
+        thickStep = ui.new Stepper(getString(R.string.thick), "−", "+",
+                i -> act(() -> model.thick = Math.max(0.5f, Math.min(2.5f, model.thick + 0.25f * i))).onClick(null));
+        Ui.add(card, thickStep, ui.px(8));
 
         String[] levels = {getString(R.string.level_natural), getString(R.string.level_pro), getString(R.string.level_perfect)};
         levelItem = ui.new Choice(getString(R.string.level), levels, i -> act(() -> model.level = i).onClick(null));
@@ -1337,6 +1364,7 @@ public class OverlayService extends Service {
             return;
         }
         if (live && delay > 0) liveItem.setText(getString(R.string.live_off) + " · " + Math.round(delay) + " ms");
+        showSizes();
         buttonAt = new Point(menuParams.x, menuParams.y);
         shade.tallest = h - Math.round(16 * dp);
         items.setVisibility(View.VISIBLE);
@@ -1436,6 +1464,9 @@ public class OverlayService extends Service {
         blackItem.show(!model.neverBlack);
         spinItem.show(model.spinMode);
         linesItem.show(model.everyBall ? 1 : 0);
+        sizesItem.show(model.given ? 0 : 1);
+        showSizes();
+        thickStep.show(String.format(java.util.Locale.US, "%.1f", model.thick));
         levelItem.show(model.level);
         mineItem.show(model.mine);
         speedItem.show(model.speed);

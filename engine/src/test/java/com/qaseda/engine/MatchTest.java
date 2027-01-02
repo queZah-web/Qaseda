@@ -35,7 +35,7 @@ public class MatchTest {
     }
 
     @Test public void firstPotDecidesTheGroups() {
-        Match m = table(Match.OPEN, new double[][] {{0, 800, 265}, {3, 900, 365}, {12, 100, 100}, {8, 300, 300}});
+        Match m = table(Match.OPEN, new double[][] {{0, 800, 300}, {3, 900, 400}, {12, 100, 100}, {8, 300, 300}});
         assertEquals(Match.Call.SOLIDS, shoot(m, 1, 1, 0.3));
         assertEquals(Match.SOLIDS, m.group[0]);
         assertEquals(Match.STRIPES, m.group[1]);
@@ -57,11 +57,11 @@ public class MatchTest {
     }
 
     @Test public void blackWinsOnlyAfterOwnGroup() {
-        double[][] early = {{0, 800, 265}, {8, 900, 365}, {3, 100, 100}, {12, 300, 100}};
+        double[][] early = {{0, 800, 300}, {8, 900, 400}, {3, 100, 100}, {12, 300, 100}};
         Match m = table(Match.SOLIDS, early);
         assertEquals(Match.Call.LOST, shoot(m, 1, 1, 0.3));
         assertEquals(1, m.winner);
-        m = table(Match.SOLIDS, new double[][] {{0, 800, 265}, {8, 900, 365}, {12, 300, 100}});
+        m = table(Match.SOLIDS, new double[][] {{0, 800, 300}, {8, 900, 400}, {12, 300, 100}});
         assertEquals(Match.Call.WON, shoot(m, 1, 1, 0.3));
         assertEquals(0, m.winner);
     }

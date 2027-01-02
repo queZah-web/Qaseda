@@ -48,6 +48,9 @@ public final class Sim {
         }
     }
 
+    /** The measures of a usual game: a table of 254 by 127, its balls and its pockets, all in table widths. */
+    public static final double BALL = 3.800475 / 254, POCKET = 8.0 / 254;
+
     /** What differs from game to game, each relative to the usual. */
     public static final class Physics {
         /** How fast balls come off a cushion, across it and along it. */
@@ -56,6 +59,8 @@ public final class Sim {
         public double ball = 1;
         /** How much side spin does, beside what the same amount of top or back spin does. */
         public double side = 1;
+        /** How near its middle a pocket takes a ball, in table widths; 0 for the usual. */
+        public double pocket;
 
         public Physics copy() {
             Physics p = new Physics();
@@ -63,6 +68,7 @@ public final class Sim {
             p.along = along;
             p.ball = ball;
             p.side = side;
+            p.pocket = pocket;
             return p;
         }
     }
@@ -329,7 +335,8 @@ public final class Sim {
     private boolean inPocket(int i) {
         double py = y[i] < height / 2 ? y[i] : height - y[i];
         double px = Math.min(x[i], 1 - x[i]);
-        return length(px, py) < CORNER_POCKET * r || length(x[i] - 0.5, py) < SIDE_POCKET * r;
+        double corner = physics.pocket > 0 ? physics.pocket : CORNER_POCKET * r, middle = physics.pocket > 0 ? physics.pocket : SIDE_POCKET * r;
+        return length(px, py) < corner || length(x[i] - 0.5, py) < middle;
     }
 
     private void note(int type, double strength) {

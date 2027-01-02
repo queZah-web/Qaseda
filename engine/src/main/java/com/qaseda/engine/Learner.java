@@ -61,6 +61,7 @@ public final class Learner {
     public void fit(Planner.Scene s, int budgetMs) {
         if (lessons.isEmpty()) return;
         long deadline = System.nanoTime() + budgetMs * 1000000L;
+        pocket = s.physics.pocket;
         double[] at = {s.maxSpeed, s.curve, s.physics.rail, s.physics.along, s.physics.ball, s.spin, s.physics.side};
         if (first == null) first = at.clone();
         double best = misfit(at);
@@ -121,8 +122,12 @@ public final class Learner {
         s.spin = at[5];
     }
 
-    private static Sim.Physics physics(double[] at) {
+    /** Not learned, only kept. */
+    private double pocket;
+
+    private Sim.Physics physics(double[] at) {
         Sim.Physics p = new Sim.Physics();
+        p.pocket = pocket;
         p.rail = at[2];
         p.along = at[3];
         p.ball = at[4];
