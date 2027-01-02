@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -200,14 +201,28 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Opens the chosen game, or null if there is none any more. */
+    static Intent game(Context c) {
+        String id = c.getSharedPreferences(PREFS, MODE_PRIVATE).getString(GAME, null);
+        if (id == null) return null;
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        for (ResolveInfo r : c.getPackageManager().queryIntentActivities(launcher, 0)) {
+            if (!r.activityInfo.packageName.equals(id)) continue;
+            return launcher.setComponent(new ComponentName(id, r.activityInfo.name))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        }
+        return null;
+    }
+
+    /** The game with its lines: Android's question comes first, so that nothing interrupts the game. */
     private void openGame() {
-        for (App a : apps()) {
-            if (!a.id.equals(prefs.getString(GAME, null))) continue;
-            if (!startOverlay()) return;
-            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setComponent(new ComponentName(a.id, a.info.activityInfo.name))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+        Intent game = game(this);
+        if (game == null || !startOverlay()) return;
+        if (!OverlayService.sharing) {
+            startActivity(new Intent(this, ScanActivity.class).putExtra(ScanActivity.GAME, true));
             return;
         }
+        startForegroundService(new Intent(this, OverlayService.class).putExtra(OverlayService.LINES, true));
+        startActivity(game);
     }
 }

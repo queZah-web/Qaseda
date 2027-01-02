@@ -306,8 +306,20 @@ public class OverlayTest {
                 .putString(MainActivity.GAME, "some.pool").commit();
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
         click((ViewGroup) a.findViewById(android.R.id.content), R.string.open_game);
-        assertEquals("some.pool", shadowOf(a).getNextStartedActivity().getComponent().getPackageName());
         assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());
+        // Android asks about the screen first; whatever the answer, the game opens and lines are wanted.
+        Intent ask = shadowOf(a).getNextStartedActivity();
+        assertEquals(ScanActivity.class.getName(), ask.getComponent().getClassName());
+        for (int answer : new int[] {android.app.Activity.RESULT_OK, android.app.Activity.RESULT_CANCELED}) {
+            ScanActivity scan = Robolectric.buildActivity(ScanActivity.class, ask).create().get();
+            scan.onActivityResult(1, answer, new Intent());
+            Intent told = shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService();
+            assertEquals(answer == android.app.Activity.RESULT_OK ? OverlayService.CONSENT : OverlayService.DECLINED, told.getAction());
+            assertTrue(told.getBooleanExtra(OverlayService.LINES, false));
+            Intent opened = shadowOf(scan).getNextStartedActivity();
+            assertEquals("some.pool", opened.getComponent().getPackageName());
+            assertTrue(scan.isFinishing());
+        }
 
         ServiceController<OverlayService> c = Robolectric.buildService(OverlayService.class).create();
         int others = windows(c.get()).size(); // the activity's own

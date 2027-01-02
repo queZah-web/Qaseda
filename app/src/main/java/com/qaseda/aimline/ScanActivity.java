@@ -19,14 +19,21 @@ public class ScanActivity extends Activity {
                 : m.createScreenCaptureIntent(), 1);
     }
 
+    /** Set to open the chosen game once Android has its answer, with lines over it. */
+    static final String GAME = "game";
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        Intent game = getIntent().getBooleanExtra(GAME, false) ? MainActivity.game(this) : null;
+        boolean lines = game != null;
         if (result == RESULT_OK && data != null) {
             startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.CONSENT)
-                    .putExtra("code", result).putExtra("data", data));
+                    .putExtra("code", result).putExtra("data", data).putExtra(OverlayService.LINES, lines));
         } else {
-            startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.DECLINED));
+            startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.DECLINED)
+                    .putExtra(OverlayService.LINES, lines));
         }
+        if (game != null) startActivity(game);
         finish();
     }
 }

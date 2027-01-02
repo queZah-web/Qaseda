@@ -45,7 +45,7 @@ public class WholeAppTest {
     private OverlayService service;
     private int looks, touches, pulls;
     private long lastLook;
-    private boolean drawnOver;
+    private boolean drawnOver, inMenus;
 
     /** Stands where Android would: pictures of the game go in, touches on it come out. */
     private final class Hands extends GestureService {
@@ -85,6 +85,20 @@ public class WholeAppTest {
     }
 
     private int[] pixels() {
+        if (inMenus) {
+            // A game's start page: a banner, buttons and round pictures.
+            Bitmap page = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(page);
+            android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            c.drawColor(0xFF143A6B);
+            p.setColor(0xFF1E8A3C);
+            c.drawRoundRect(500, 300, 1500, 480, 30, 30, p);
+            p.setColor(0xFFFFFFFF);
+            for (int i = 0; i < 5; i++) c.drawCircle(600 + 200 * i, 650, 24, p);
+            int[] px = new int[W * H];
+            page.getPixels(px, 0, W, 0, 0, W, H);
+            return px;
+        }
         Bitmap b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         game.view().draw(new Canvas(b));
         if (drawnOver) {
@@ -260,6 +274,39 @@ public class WholeAppTest {
     }
 
     /** Our lines lie over the game in every picture, and still follow each move of the cue, the power and the spin. */
+    /** Opened with a game, nothing is to be pressed: lines wait out the menus, and come back after them. */
+    @Test public void linesComeOnByThemselves() throws Exception {
+        drawnOver = true;
+        inMenus = true;
+        service.onStartCommand(new android.content.Intent().putExtra(OverlayService.LINES, true), 0, 2);
+        lines().layout(0, 0, W, H);
+        waitFor(() -> looks > 6, 90);
+        assertTrue("looks out for the table", looks > 6);
+        assertNotEquals("nothing drawn over menus", View.VISIBLE, lines().getVisibility());
+        inMenus = false;
+        long shown = SystemClock.uptimeMillis();
+        waitFor(() -> lines().getVisibility() == View.VISIBLE && !lines().faded() && !lines().tracks().isEmpty(), 90);
+        System.out.printf("auto lines: after %d ms%n", SystemClock.uptimeMillis() - shown);
+        assertEquals(View.VISIBLE, lines().getVisibility());
+        assertEquals(15, service.model.balls);
+        waitFor(() -> false, 2);
+        assertEquals(0, Math.sin(drawnAngle() - game.angle()), 0.01);
+        shot("auto-lines");
+        // Turned upright and back, as when leaving the game for a moment.
+        RuntimeEnvironment.setQualifiers("w450dp-h1000dp-port-xhdpi");
+        service.onConfigurationChanged(service.getResources().getConfiguration());
+        assertNotEquals(View.VISIBLE, lines().getVisibility());
+        RuntimeEnvironment.setQualifiers("w1000dp-h450dp-land-xhdpi");
+        service.onConfigurationChanged(service.getResources().getConfiguration());
+        lines().layout(0, 0, W, H);
+        waitFor(() -> lines().getVisibility() == View.VISIBLE && !lines().faded(), 90);
+        assertEquals("back after turning", View.VISIBLE, lines().getVisibility());
+        press(R.string.live_off);
+        int after = looks;
+        waitFor(() -> false, 4);
+        assertTrue("stays off", looks <= after + 1);
+    }
+
     @Test public void linesFollowTheGameWhileLyingOverIt() throws Exception {
         drawnOver = true;
         press(R.string.live);

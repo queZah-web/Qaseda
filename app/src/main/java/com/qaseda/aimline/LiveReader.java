@@ -121,7 +121,6 @@ final class LiveReader {
                     r.spin = spin != null ? spin : popupSpin;
                     r.veiled = true;
                     r.guide = guide;
-                r.guide = guide;
                     return r;
                 }
             }

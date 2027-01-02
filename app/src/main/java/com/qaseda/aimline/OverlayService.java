@@ -47,6 +47,8 @@ import java.util.function.Supplier;
 /** Owns the overlay windows: the lines, one small window per handle, the power/spin pad and the menu. */
 public class OverlayService extends Service {
     static final String STOP = "com.qaseda.aimline.STOP";
+    /** With an intent: show the lines by themselves as soon as a table comes up. */
+    static final String LINES = "lines";
     static final String CONSENT = "com.qaseda.aimline.CONSENT", DECLINED = "com.qaseda.aimline.DECLINED";
     private static final String CHANNEL = "overlay";
     /**
@@ -88,6 +90,12 @@ public class OverlayService extends Service {
     private String lastMessage = "";
     /** Whether the balls are being found and marked all the time. */
     private boolean live;
+    /** Opened together with a game: lines come on by themselves whenever its table is in sight. */
+    private boolean always;
+    /** What the last look for a table found, {balls, cue ball x, y}; twice the same is a table at rest. */
+    private double[] sighted;
+    /** Whether the screen is being shared with us now. */
+    static volatile boolean sharing;
     private LiveReader reader;
     /** The power to show lines for while the game's own control is at rest. */
     private float restPower;
@@ -134,6 +142,17 @@ public class OverlayService extends Service {
             afterConsent = null;
             // Where there is another way of looking it goes on without.
             if (canLook()) main.postDelayed(next, 500);
+        }
+        if (intent != null && intent.getBooleanExtra(LINES, false)) {
+            always = true;
+            sighted = null;
+            afterConsent = null;
+            model.pad = false;
+            model.locked = true;
+            refresh();
+            main.removeCallbacks(seekTick);
+            main.postDelayed(seekTick, 1000);
+            if (declined && !canLook()) Toast.makeText(this, R.string.need_screen, Toast.LENGTH_LONG).show();
         }
         if (consent) openScreen(intent);
         return START_STICKY;
@@ -306,10 +325,83 @@ public class OverlayService extends Service {
     private void openScreen(Intent consent) {
         if (screen != null) screen.close();
         Intent data = consent.getParcelableExtra("data");
-        screen = new Screen(this, consent.getIntExtra("code", 0), data, w, h, () -> screen = null);
+        screen = new Screen(this, consent.getIntExtra("code", 0), data, w, h, this::unshared);
+        sharing = true;
+        if (always && afterConsent == null) return;
         // Give the consent dialog time to leave the screen.
         main.postDelayed(afterConsent == null ? this::scan : afterConsent, 700);
         afterConsent = null;
+    }
+
+    /** Android or the user ended the sharing, as happens when the phone is locked. */
+    private void unshared() {
+        screen = null;
+        sharing = false;
+        if (!live || lines == null) return;
+        if (canLook()) {
+            main.post(liveTick);
+            return;
+        }
+        stopLive();
+        refresh();
+        Toast.makeText(this, R.string.need_screen, Toast.LENGTH_LONG).show();
+    }
+
+    private final Runnable seekTick = this::seek;
+
+    /** Looks out for the table while the game is still in its menus, and then starts the lines. */
+    private void seek() {
+        main.removeCallbacks(seekTick);
+        if (!always || lines == null) return;
+        boolean busy = live || scanning || auto != null || teach != null || items.getVisibility() == View.VISIBLE;
+        if (busy || !canLook()) {
+            sighted = null;
+            main.postDelayed(seekTick, 1000);
+            return;
+        }
+        grab(px -> {
+            if (lines == null || !always) return;
+            int gw = w, gh = h;
+            if (px == null) {
+                main.postDelayed(seekTick, 1000);
+                return;
+            }
+            Model m = new Model();
+            m.copy(model);
+            m.looks = model.looks;
+            worker.execute(() -> {
+                double[] found = null;
+                try {
+                    found = table(m, px, gw, gh);
+                } catch (RuntimeException e) {
+                    android.util.Log.e("AimLine", "seek", e);
+                }
+                double[] now = found;
+                main.post(() -> {
+                    boolean sure = now != null && sighted != null && now[0] == sighted[0]
+                            && Math.hypot(now[1] - sighted[1], now[2] - sighted[2]) < 3;
+                    sighted = now;
+                    boolean free = always && lines != null && !live && !scanning && auto == null && teach == null
+                            && items.getVisibility() != View.VISIBLE;
+                    if (sure && free && gw == w && gh == h) {
+                        sighted = null;
+                        live = true;
+                        refresh();
+                        begin(px);
+                    }
+                    main.postDelayed(seekTick, now == null ? 600 : 250);
+                });
+            });
+        });
+    }
+
+    /** {balls, cue ball x, y} if a table with balls and a cue is to be seen, else null. */
+    private static double[] table(Model m, int[] px, int w, int h) {
+        if (!m.known(w, h) && Layout.find(px, w, h) == null) return null;
+        m.prepare(px, w, h);
+        Detector d = m.detect(px, w, h, false);
+        if (!d.cueFound || d.aim == null || d.balls.size() < 2) return null;
+        return new double[] {d.balls.size(), d.balls.get(0).x, d.balls.get(0).y};
     }
 
     /** Hides the overlay for a moment, so the picture holds only the game. */
@@ -400,6 +492,7 @@ public class OverlayService extends Service {
         if (live && model.power != restPower) model.power = restPower;
         live = false;
         reader = null;
+        delay = 0;
         if (screen != null) screen.follow(w, h, null);
         main.removeCallbacks(liveTick);
         if (lines == null) return;
@@ -424,27 +517,34 @@ public class OverlayService extends Service {
                 message(getString(R.string.auto_no_picture));
                 return;
             }
-            restPower = model.power;
-            int gw = w, gh = h;
-            worker.execute(() -> {
-                java.util.List<double[][]> bars = model.prepare(px, gw, gh);
-                main.post(() -> {
-                    if (!live || lines == null) return;
-                    placeHandles();
-                    LiveReader by = new LiveReader(model, bars);
-                    reader = by;
-                    lead = new Lead();
-                    delay = 0;
-                    ringsUntil = SystemClock.uptimeMillis() + 2500;
-                    // Until the first picture is read, nothing old is to be seen.
-                    lines.setFaded(true);
-                    lines.setLive(true);
-                    if (screen == null) Toast.makeText(OverlayService.this, R.string.live_slow, Toast.LENGTH_LONG).show();
-                    spots = new int[][] {place(pad), place(menu)};
-                    worker.execute(() -> {
-                        look(by, px, gw, gh, false, SystemClock.uptimeMillis());
-                        main.post(() -> watch(by, gw, gh));
-                    });
+            begin(px);
+        });
+    }
+
+    /** Sets out from a picture of the table. */
+    private void begin(int[] px) {
+        restPower = model.power;
+        int gw = w, gh = h;
+        worker.execute(() -> {
+            java.util.List<double[][]> bars = model.prepare(px, gw, gh);
+            main.post(() -> {
+                if (!live || lines == null) return;
+                placeHandles();
+                LiveReader by = new LiveReader(model, bars);
+                reader = by;
+                lead = new Lead();
+                delay = 0;
+                ringsUntil = SystemClock.uptimeMillis() + 2500;
+                // Until the first picture is read, nothing old is to be seen.
+                lines.setFaded(true);
+                lines.setLive(true);
+                setShown(true);
+                lines.setAlpha(0);
+                if (screen == null) Toast.makeText(OverlayService.this, R.string.live_slow, Toast.LENGTH_LONG).show();
+                spots = new int[][] {place(pad), place(menu)};
+                worker.execute(() -> {
+                    look(by, px, gw, gh, false, SystemClock.uptimeMillis());
+                    main.post(() -> watch(by, gw, gh));
                 });
             });
         });
@@ -452,6 +552,12 @@ public class OverlayService extends Service {
 
     /** Smoothest with the screen shared, which shows every change at once; asks for that once. */
     private void liveByHand() {
+        if (always) {
+            // Off, whether already drawing or still waiting for a table.
+            always = false;
+            if (live) stopLive();
+            return;
+        }
         if (!live && screen == null && !askedToShare && !scanning && auto == null && teach == null) {
             askedToShare = true;
             afterConsent = this::startLive;
@@ -1012,7 +1118,7 @@ public class OverlayService extends Service {
 
     private void setShown(boolean shown) {
         int v = shown ? View.VISIBLE : View.GONE;
-        lines.setVisibility(v);
+        lines.setVisibility(always && reader == null && auto == null ? View.GONE : v);
         lines.animate().cancel();
         lines.setAlpha(1);
         menu.setVisibility(v);
@@ -1151,6 +1257,7 @@ public class OverlayService extends Service {
             buttonAt = null;
             return;
         }
+        if (live && delay > 0) liveItem.setText(getString(R.string.live_off) + " · " + Math.round(delay) + " ms");
         buttonAt = new Point(menuParams.x, menuParams.y);
         shade.tallest = h - Math.round(16 * dp);
         items.setVisibility(View.VISIBLE);
@@ -1240,7 +1347,9 @@ public class OverlayService extends Service {
     private void refresh() {
         Ui ui = new Ui(this);
         liveItem.setText(live ? getString(R.string.live_off) + (delay > 0 ? " · " + Math.round(delay) + " ms" : "") : getString(R.string.live));
-        liveItem.setBackground(live ? ui.pressable(Ui.BLUE, Ui.BLUE_2, 12, 0) : ui.pressable(Ui.FIELD, Ui.FIELD, 12, Ui.LINE));
+        if (always && !live) liveItem.setText(R.string.live_waiting);
+        menuButton.setBackground(ui.box(0xFF1B2A55, 0xFF0F1838, BUTTON / 2, live ? Ui.GREEN : always ? Ui.YELLOW : 0x66FFFFFF));
+        liveItem.setBackground(live || always ? ui.pressable(Ui.BLUE, Ui.BLUE_2, 12, 0) : ui.pressable(Ui.FIELD, Ui.FIELD, 12, Ui.LINE));
         lockItem.show(model.locked);
         tableItem.show(model.table);
         padItem.show(model.pad);
@@ -1271,6 +1380,15 @@ public class OverlayService extends Service {
         measureScreen();
         if (w == oldW && h == oldH) return;
         if (auto != null) auto.stop();
+        if (live) {
+            // Everything known belongs to the old shape: wait for the table anew.
+            stopLive();
+            always = true;
+            sighted = null;
+            refresh();
+            main.removeCallbacks(seekTick);
+            main.postDelayed(seekTick, 500);
+        }
         lines.mark(null, 0);
         if (teach != null) {
             stopTeaching();
@@ -1292,6 +1410,7 @@ public class OverlayService extends Service {
         worker.shutdown();
         main.removeCallbacksAndMessages(null);
         if (screen != null) screen.close();
+        sharing = false;
         if (lines != null) {
             getSystemService(DisplayManager.class).unregisterDisplayListener(rotation);
             stopTeaching();
